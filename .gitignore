@@ -1,0 +1,56 @@
+# 构建目录与 CMake / Ninja 产物
+build/
+build-*/
+out/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+compile_commands.json
+install_manifest.txt
+.ninja_deps
+.ninja_log
+.ninja_rules
+build.ninja
+
+# MSVC / Visual Studio
+.vs/
+*.user
+*.obj
+*.pdb
+*.ilk
+*.idb
+*.tlog
+*.lastbuildstate
+Debug/
+Release/
+RelWithDebInfo/
+MinSizeRel/
+x64/
+x86/
+
+# Qt 自动生成文件（正常都落在 build/ 内，此处兜住源码树内的意外产物）
+moc_*.cpp
+moc_*.h
+moc_predefs.h
+qrc_*.cpp
+ui_*.h
+*.qm
+
+# 不忽略 *.exe / *.dll / *.lib：ADR-0003 允许把 yt-dlp、wx_channels_download
+# 这类单文件后端二进制入库捆绑，构建产物已由上面的 build/ 等目录规则覆盖。
+
+# Python（自备 douyin-downloader 环境时可能落在仓库内）
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 技能装 .agents/skills/，不要装到工具私有目录
+.qoder/skills/
+
+# 操作系统
+Thumbs.db
+Desktop.ini

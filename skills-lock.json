@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "skills": {
+    "qt-cmake-project": {
+      "source": "theqtcompanyrnd/agent-skills",
+      "sourceType": "github",
+      "skillPath": "skills/qt-cmake-project/SKILL.md",
+      "computedHash": "676525c1baf62aa618e39198f42061aa9e3cd8c340c6cdf4a23071293b31fd54"
+    }
+  }
+}
