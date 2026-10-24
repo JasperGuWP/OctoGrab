@@ -1,0 +1,35 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 22,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "msvc-ninja",
+      "displayName": "MSVC + Ninja (Qt 6.8)",
+      "description": "需要先进入 scripts/devenv.bat 提供的 MSVC 与 Qt 环境（CMAKE_PREFIX_PATH 由该脚本给出）",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "msvc-ninja",
+      "configurePreset": "msvc-ninja"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "msvc-ninja",
+      "configurePreset": "msvc-ninja",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

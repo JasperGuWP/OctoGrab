@@ -1,0 +1,4 @@
+# Windows-only 项目（spec: Out of Scope — macOS 与 Linux）。
+# cmd.exe 只能可靠解析 CRLF 的批处理文件，与 core.autocrlf 设置无关。
+*.bat text eol=crlf
+*.ps1 text eol=crlf

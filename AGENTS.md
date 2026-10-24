@@ -4,13 +4,24 @@
 
 ## 现状
 
-Greenfield：尚无代码、尚未选定技术栈。本文件刻意精简，随决策落地逐节填充。
+工程骨架已就位（票 01）：Qt 6.8 LTS + MSVC（VS 2026 工具集）+ CMake/Ninja + C++20，CTest 接入 Qt Test，应用服务层主接缝与适配器注入点已可测。本文件刻意精简，随决策落地逐节填充。
 
 不要在此添加目录树或代码风格段落。领域词汇见 `CONTEXT.md`，已敲定的决策见 `docs/adr/`，工程约定见 `docs/agents/`。
 
 ## 命令
 
-待首次 `/implement` 跑通真实工具链后填写：安装 / 运行 / 测试 / lint / 类型检查的确切命令，写清包管理器的准确名字。在此之前不要猜测或编造命令。
+所有命令都要在 `scripts\devenv.bat` 提供的环境里跑 —— 它负责 MSVC 工具链、Qt 6.8 与 CMake/Ninja 的 PATH 以及 `CMAKE_PREFIX_PATH`。从 Git Bash 调用写作 `cmd //c "scripts\\devenv.bat <命令>"`。
+
+- 配置（首次、或改了 CMakeLists 之后）：`scripts\devenv.bat cmake --preset msvc-ninja`
+- 构建：`scripts\devenv.bat cmake --build --preset msvc-ninja`
+- 全部测试：`scripts\devenv.bat ctest --preset msvc-ninja`
+- 单个测试（看逐条断言输出）：`scripts\devenv.bat ctest --test-dir build/msvc-ninja -R tst_applicationservice -V`
+- 运行 GUI：`build\msvc-ninja\octograb.exe`（同样要在 devenv 环境里，Qt DLL 才在 PATH 上）
+- 交互式 shell：`scripts\devenv.bat` 不带参数
+
+没有包管理器。唯一依赖是 Qt 6.8.3 的 `msvc2022_64`（Qt Online Installer 安装），靠 `CMAKE_PREFIX_PATH` 定位。`devenv.bat` 默认 `C:\Qt\6.8.3\msvc2022_64` 与 Visual Studio 2026 Community，可用 `OCTOGRAB_QTDIR` / `OCTOGRAB_VSPATH` 覆盖。
+
+lint、格式化、静态分析均未配置。
 
 ## 硬性约束
 
