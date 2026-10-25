@@ -131,6 +131,18 @@ QtObject {
     readonly property int hitAreaIcon: 24
     readonly property int hitAreaToolbar: 32
 
+    // ---- 条目行与缩略图 ----
+    //
+    // ui.md「条目行的密度」的基准值：单档，不做舒适 / 紧凑开关。
+    // 这三个不是间距档（space.1..6 管 padding 与 spacing），是组件尺寸，跟控件高度 32 同类。
+    readonly property int entryRowHeight: 64
+    readonly property int thumbnailWidth: 96
+    readonly property int thumbnailHeight: 54
+    // 进度压在缩略图下沿的 overlay 厚度，契约写死 3px。
+    readonly property int thumbnailProgressThickness: 3
+    // 元数据数值列的固定列宽。ui.md 屏幕骨架 5：超宽屏上的扫读靠固定列位右对齐，不靠居中。
+    readonly property int metadataColumnWidth: 64
+
     // ---- 动效 ----
 
     readonly property int durationFast: 120

@@ -23,10 +23,26 @@ target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+# 第一屏的 QML 面前那一层。只依赖 QtCore（QML_ELEMENT 在 AppSession 上，那个类型不编进来），
+# 所以这个测试是无 GUI 的；两个 .cpp 直接编进来，跟 fakebackendadapter 同一个做法。
+qt_add_executable(tst_entrylist
+    tst_entrylist.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/entrylistmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/entrylistmodel.h
+    ${CMAKE_SOURCE_DIR}/src/app/tierchoices.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/tierchoices.h
+)
+
+target_include_directories(tst_entrylist PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+
+target_link_libraries(tst_entrylist PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
 qt_add_executable(tst_visualfoundation
     tst_visualfoundation.cpp
 )
-
 target_link_libraries(tst_visualfoundation PRIVATE
     Qt6::QuickTest
     Qt6::QuickControls2
@@ -38,7 +54,7 @@ target_compile_definitions(tst_visualfoundation PRIVATE
     OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_entrylist)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

@@ -11,6 +11,11 @@ qt_add_qml_module(octograb_ui
     # plugin octograb_uiplugin，而静态库形态下引擎在 :/qt/qml/OctoGrab/UI 找不到这个动态插件，
     # 整个 import 连带 OctoGrab 一起失败。
     NO_PLUGIN
+    # Thumbnail 的圆角遮罩用 QtQuick.Effects 的 MultiEffect。声明在 IMPORTS 里，
+    # qmldir 与 windeployqt 才看得到这条依赖；Effects 的类型名不与任何控件重名，
+    # 不会像 QtQuick.Controls 那样透过 qmldir 给消费方制造二义性。
+    IMPORTS
+        QtQuick.Effects
     QML_FILES
         Theme.qml
         ControlSurface.qml
@@ -21,6 +26,10 @@ qt_add_qml_module(octograb_ui
         ProgressBar.qml
         ScrollBar.qml
         TextField.qml
+        # 领域层（ui.md 组件归属表）：票 02 首建这三个，03/05 在上面扩展。
+        Thumbnail.qml
+        ProvenanceBadge.qml
+        EntryRow.qml
 )
 
 # 纯 QML 模块：控件基线（QtQuick.Controls.Basic）是运行时按模块名加载的，

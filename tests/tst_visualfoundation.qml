@@ -248,6 +248,9 @@ TestCase {
         buttonPrimary.enabled = false
         compare(primary.interactive, false)
         verify(Qt.colorEqual(buttonPrimary.fill, Theme.buttonBgDisabled))
+        // 算出来的降级色必须真接在背景上：只验控件属性会放过「背景接了 fillRest」这种错。
+        verify(Qt.colorEqual(primary.color, Theme.buttonBgDisabled))
+        verify(Qt.colorEqual(primary.border.color, Theme.buttonBgDisabled))
         buttonPrimary.enabled = true
 
         // 文本框走 activeFocus：点一下就该显环，不必等键盘聚焦

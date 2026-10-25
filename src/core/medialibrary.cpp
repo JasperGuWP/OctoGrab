@@ -97,6 +97,9 @@ bool writeSidecar(const QString &sidecarPath,
     sidecar.insert(QStringLiteral("contentId"), entry.contentId);
     sidecar.insert(QStringLiteral("title"), entry.title);
     sidecar.insert(QStringLiteral("sourceUrl"), entry.sourceUrl.toString());
+    // 缩略图地址跟着一起存：票 03 只靠扫描库目录重建索引，不存就重建不出条目行的图。
+    if (entry.thumbnailUrl.isValid())
+        sidecar.insert(QStringLiteral("thumbnailUrl"), entry.thumbnailUrl.toString());
     sidecar.insert(QStringLiteral("mediaType"), mediaTypeName(entry.mediaType));
     // 媒体文件名单独存一份：sidecar 与媒体文件同主名但不同扩展名，
     // 只靠 sidecar 自己的名字推不出媒体文件叫什么。

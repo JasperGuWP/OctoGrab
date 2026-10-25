@@ -30,6 +30,9 @@ struct MediaEntry {
     QString title;
     QString author;
     QUrl sourceUrl;
+    // 缩略图是平台上的远端地址，不是本地文件：条目行异步加载，取不到就停在骨架占位上。
+    // 无效即「后端没报」，与下面那些 optional 字段同一个意思（QUrl 自己就有空态，不套 optional）。
+    QUrl thumbnailUrl;
 
     MediaType mediaType = MediaType::Video;
     std::optional<qint64> durationSeconds;

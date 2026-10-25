@@ -1,7 +1,10 @@
 #include <core/ytdlpoutput.h>
 
+#include <limits>
+
 #include <QDate>
 #include <QDir>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -64,6 +67,50 @@ std::optional<QString> optionalString(const QJsonObject &info, const QString &ke
     return text.isEmpty() ? std::nullopt : std::optional{text};
 }
 
+// 不是运行时查询——服务层只链 QtCore，问不了 QImageReader——而是一份格式白名单：
+// jpeg 与 png 是 QtGui 保证在的格式。带 WebP 插件的构建也会被挑到 jpeg，那不算降级：
+// jpeg 变体在任何机器上都解得开，地址存进 sidecar 之后换一台机器也不会瞎。
+bool isDecodableHere(const QUrl &url)
+{
+    const QString path = url.path().toLower();
+    return path.endsWith(QLatin1StringView{".jpg"}) || path.endsWith(QLatin1StringView{".jpeg"})
+           || path.endsWith(QLatin1StringView{".png"});
+}
+
+// 上游首选的 thumbnail 在 YouTube 上是 .webp，而 Qt 6.8 的 msvc 构建不带 WebP 图像插件
+// （plugins/imageformats 里只有 gif / ico / jpeg / svg）：照原样上报，缩略图就永远停在占位骨架上。
+// 所以从 thumbnails[] 里按上游自己的 preference 从高往低挑一个白名单内的变体。
+std::optional<QUrl> pickThumbnail(const QJsonObject &info)
+{
+    if (const QJsonValue thumbnails = info.value(QStringLiteral("thumbnails"));
+        thumbnails.isArray()) {
+        std::optional<QUrl> best;
+        double bestPreference = std::numeric_limits<double>::lowest();
+        for (const QJsonValue &value : thumbnails.toArray()) {
+            const QJsonObject thumbnail = value.toObject();
+            const QUrl url{optionalString(thumbnail, QStringLiteral("url")).value_or(QString())};
+            if (!url.isValid() || !isDecodableHere(url))
+                continue;
+            const double preference = thumbnail.value(QStringLiteral("preference")).toDouble(
+                std::numeric_limits<double>::lowest());
+            if (!best || preference > bestPreference) {
+                best = url;
+                bestPreference = preference;
+            }
+        }
+        if (best)
+            return best;
+    }
+
+    // 没有可解的变体就照原样上报首选图：换一台带 WebP 插件的 Qt，它就能用。
+    if (const auto thumbnail = optionalString(info, QStringLiteral("thumbnail"))) {
+        const QUrl url{*thumbnail};
+        if (url.isValid())
+            return url;
+    }
+    return std::nullopt;
+}
+
 std::optional<qint64> optionalInteger(const QJsonObject &info, const QString &key)
 {
     const QJsonValue value = info.value(key);
@@ -89,6 +136,9 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
 
     const QUrl webpageUrl{optionalString(info, QStringLiteral("webpage_url")).value_or(QString())};
     entry.sourceUrl = webpageUrl.isValid() ? webpageUrl : requestUrl;
+
+    // thumbnail 是上游挑好的那一张，但它的格式本机未必解得了，所以走 pickThumbnail。
+    entry.thumbnailUrl = pickThumbnail(info).value_or(QUrl());
 
     // vcodec 缺失或为 "none" 即纯音频格式。
     const auto videoCodec = optionalString(info, QStringLiteral("vcodec"));

@@ -28,6 +28,10 @@ public:
 
     void scriptResolution(QList<MediaEntry> entries);
 
+    // 默认同步应答（一调用 resolve 就把结果发完）。要断言「有一次解析在飞」这个中间态，
+    // 就得让它先不应答，由测试自己挑时机 emit resolved。
+    void holdResolution(bool hold);
+
     // 最近一次 download 收到的档位。档位翻译发生在适配器内部，主接缝只负责把用户的选择递进来。
     const std::optional<TierSelection> &lastRequestedTier() const;
 
@@ -36,6 +40,7 @@ private:
     QString m_acceptedHost;
     QString m_stagingDirectory;
     QList<MediaEntry> m_scriptedResolution;
+    bool m_holdResolution = false;
     std::optional<TierSelection> m_lastRequestedTier;
     bool m_watermarkFree = true;
 };

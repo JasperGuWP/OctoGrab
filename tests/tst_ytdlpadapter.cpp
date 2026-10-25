@@ -93,6 +93,14 @@ void TstYtDlpAdapter::dumpJsonFixtureProducesEntryWithRealMetadata()
     QVERIFY(entry.sizeBytes.has_value());
     QVERIFY(*entry.sizeBytes > 0);
 
+    // 缩略图断言两件事：是这条内容的远端地址（地址里带内容 ID），且是本机能解的格式——
+    // 上游首选的 maxresdefault.webp 在 Qt 6.8 的 msvc 构建上解不了（没有 WebP 插件），
+    // 解析器得从 thumbnails[] 里挑一个 jpeg 变体，否则条目行永远停在占位骨架上。
+    QVERIFY(entry.thumbnailUrl.isValid());
+    QCOMPARE(entry.thumbnailUrl.scheme(), QStringLiteral("https"));
+    QVERIFY(entry.thumbnailUrl.toString().contains(kContentId));
+    QVERIFY(entry.thumbnailUrl.path().endsWith(QStringLiteral(".jpg")));
+
     // 解析出来还没入库。
     QVERIFY(!entry.provenance.has_value());
     QVERIFY(entry.libraryPath.isEmpty());

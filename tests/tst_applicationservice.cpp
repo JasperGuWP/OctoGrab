@@ -59,6 +59,17 @@ std::optional<MediaEntry> ingestThroughService(ApplicationService &service,
     return service.library().entries().last();
 }
 
+// 入库条目的 sidecar：与媒体文件同主名、扩展名换成 .json。读不出来就是空对象。
+QJsonObject readSidecar(const MediaEntry &ingested)
+{
+    const QFileInfo mediaFile(ingested.libraryPath);
+    QFile sidecarFile(mediaFile.dir().filePath(mediaFile.completeBaseName()
+                                               + QStringLiteral(".json")));
+    if (!sidecarFile.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(sidecarFile.readAll()).object();
+}
+
 // 主接缝夹具：临时库目录 + 临时临时区 + 假适配器已经接好。
 class MainSeam
 {
@@ -98,6 +109,8 @@ private slots:
     void longFieldsAreTruncatedWithinTheBaseNameBudget();
     void secondVersionOfSameContentGetsItsOwnName();
     void sidecarSitsBesideMediaFileWithSameStem();
+    void sidecarOmitsFieldsTheBackendDidNotReport();
+    void resolvingStateSpansTheRequest();
     void downloadProgressReachesTheMainSeam();
     void tierSelectionIsHandedToTheAdapter();
     void staleResolutionDoesNotReplaceCurrentEntries();
@@ -257,6 +270,7 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
     scripted.sizeBytes = 243768398;
     scripted.resolutionHeight = 2160;
     scripted.uploadDate = QDate{2009, 10, 25};
+    scripted.thumbnailUrl = QUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
 
     const auto ingested = seam.ingest(scripted);
     QVERIFY(ingested.has_value());
@@ -267,12 +281,8 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
     const QByteArray missingSidecar = sidecarPath.toUtf8();
     QVERIFY2(QFileInfo::exists(sidecarPath), missingSidecar.constData());
 
-    QFile sidecarFile(sidecarPath);
-    QVERIFY(sidecarFile.open(QIODevice::ReadOnly));
-    const QJsonDocument document = QJsonDocument::fromJson(sidecarFile.readAll());
-    QVERIFY(document.isObject());
-
-    const QJsonObject sidecar = document.object();
+    const QJsonObject sidecar = readSidecar(*ingested);
+    QVERIFY(!sidecar.isEmpty());
     QCOMPARE(sidecar.value(QStringLiteral("platform")).toString(), kPlatform);
     QCOMPARE(sidecar.value(QStringLiteral("contentId")).toString(), kContentId);
     QCOMPARE(sidecar.value(QStringLiteral("title")).toString(), kTitle);
@@ -287,6 +297,9 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
     QCOMPARE(sidecar.value(QStringLiteral("resolutionHeight")).toInt(), 2160);
     QCOMPARE(sidecar.value(QStringLiteral("uploadDate")).toString(),
              QStringLiteral("2009-10-25"));
+    // 缩略图地址也要存：票 03 只靠扫描库目录重建索引，不存就重建不出条目行的图。
+    QCOMPARE(sidecar.value(QStringLiteral("thumbnailUrl")).toString(),
+             scripted.thumbnailUrl.toString());
 
     const QJsonObject provenance = sidecar.value(QStringLiteral("provenance")).toObject();
     QCOMPARE(provenance.value(QStringLiteral("backend")).toString(), QStringLiteral("yt-dlp"));
@@ -294,6 +307,58 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
 
     // 库目录里只有媒体文件与它的 sidecar，没别的残留。
     QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 2);
+}
+
+// 缺的字段整段省略、不写 null：票 03 读回来时「没有这个键」就是「后端没报」，
+// 写成 null 就成了「后端报了一个空值」，两件事在库目录里必须能分开。
+void TstApplicationService::sidecarOmitsFieldsTheBackendDidNotReport()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate(kTitle, QString()));
+    QVERIFY(ingested.has_value());
+
+    const QJsonObject sidecar = readSidecar(*ingested);
+    QVERIFY(!sidecar.isEmpty());
+
+    // 认得出这条内容、找得到媒体文件、说得清出处，这四样任何时候都在。
+    QVERIFY(sidecar.contains(QStringLiteral("platform")));
+    QVERIFY(sidecar.contains(QStringLiteral("contentId")));
+    QVERIFY(sidecar.contains(QStringLiteral("fileName")));
+    QVERIFY(sidecar.contains(QStringLiteral("provenance")));
+
+    for (const char *key : {"author",
+                            "durationSeconds",
+                            "sizeBytes",
+                            "resolutionHeight",
+                            "uploadDate",
+                            "thumbnailUrl"}) {
+        QVERIFY2(!sidecar.contains(QLatin1StringView{key}), key);
+    }
+}
+
+// 「有一次解析在飞」是服务层的状态，不是调用方按调用前后推断出来的：
+// 真适配器异步、假适配器同步，推断在同步那条路上永远收不了尾（界面卡在骨架行）。
+void TstApplicationService::resolvingStateSpansTheRequest()
+{
+    MainSeam seam;
+    seam.adapter.holdResolution(true);
+
+    const QSignalSpy resolving{&seam.service, &ApplicationService::resolvingChanged};
+    const QSignalSpy entries{&seam.service, &ApplicationService::resolvedEntriesChanged};
+
+    QCOMPARE(seam.service.isResolving(), false);
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QCOMPARE(seam.service.isResolving(), true);
+    // 新请求一开始，上一次的条目就先从列表里下去。
+    QVERIFY(seam.service.resolvedEntries().isEmpty());
+    QVERIFY(resolving.size() >= 1);
+    QVERIFY(entries.size() >= 1);
+
+    emit seam.adapter.resolved(kYouTubeUrl, {candidate()});
+
+    QCOMPARE(seam.service.isResolving(), false);
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QCOMPARE(resolving.size(), 2);
 }
 
 void TstApplicationService::downloadProgressReachesTheMainSeam()

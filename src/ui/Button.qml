@@ -68,7 +68,9 @@ Basic.Button {
     background: ControlSurface {
         implicitHeight: Theme.controlHeight
         cornerRadius: Theme.radiusMd
-        fill: control.fillRest
+        // 底要接算好的 fill 而不是 fillRest：fill 里才有禁用态的降级，
+        // 接 fillRest 会让禁用的主按钮画成和静置一模一样（票 02 的第一屏上抓到的）。
+        fill: control.fill
         fillHover: control.fillHover
         fillActive: control.fillActive
         edge: control.edgeColor

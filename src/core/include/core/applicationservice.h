@@ -23,11 +23,20 @@ public:
     const MediaLibrary &library() const;
     const QList<MediaEntry> &resolvedEntries() const;
 
+    // 有一次解析在飞。界面据此显示骨架行，而这个状态只能由服务层给：真适配器是异步的、
+    // 测试里的假适配器是同步的，调用方按「调用前设真、事件里设假」推断，在同步那条路上
+    // 会在事件已经发完之后才把标志立起来，于是永远收不了尾。
+    bool isResolving() const;
+
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
     bool download(const MediaEntry &entry, const TierSelection &tier);
 
 signals:
+    void resolvingChanged();
+    // 解析出的条目列表变了：一次新解析开始时清空、解析结果到达时重填。
+    // QML 绑不上 const 引用，条目列表要有通知才算能被界面消费。
+    void resolvedEntriesChanged();
     void libraryChanged();
     void downloadProgressed(const DownloadProgress &progress);
 

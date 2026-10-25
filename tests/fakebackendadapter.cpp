@@ -31,6 +31,11 @@ void FakeBackendAdapter::scriptResolution(QList<MediaEntry> entries)
     m_scriptedResolution = std::move(entries);
 }
 
+void FakeBackendAdapter::holdResolution(bool hold)
+{
+    m_holdResolution = hold;
+}
+
 const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() const
 {
     return m_lastRequestedTier;
@@ -38,6 +43,8 @@ const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() cons
 
 void FakeBackendAdapter::resolve(const QUrl &url)
 {
+    if (m_holdResolution)
+        return;
     emit resolved(url, m_scriptedResolution);
 }
 

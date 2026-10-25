@@ -18,7 +18,12 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 // 解析是异步子进程：过期的一次解析不能覆盖当前请求的结果。
                 if (requestUrl != m_pendingResolveUrl)
                     return;
+                // 在飞的那一次到此结束（哪怕一条都没解析出来）：不清掉这个标记，
+                // 界面就会一直停在骨架行上。
+                m_pendingResolveUrl.clear();
                 m_resolvedEntries = entries;
+                emit resolvedEntriesChanged();
+                emit resolvingChanged();
             });
 
     connect(adapter,
@@ -57,6 +62,11 @@ const QList<MediaEntry> &ApplicationService::resolvedEntries() const
     return m_resolvedEntries;
 }
 
+bool ApplicationService::isResolving() const
+{
+    return !m_pendingResolveUrl.isEmpty();
+}
+
 bool ApplicationService::resolveUrl(const QUrl &url)
 {
     BackendAdapter *adapter = adapterFor(url);
@@ -65,6 +75,10 @@ bool ApplicationService::resolveUrl(const QUrl &url)
 
     m_resolvedEntries.clear();
     m_pendingResolveUrl = url;
+    // 两个通知都必须在 adapter->resolve() 之前发：同步的假适配器会在这一句里就把结果发完。
+    emit resolvedEntriesChanged();
+    emit resolvingChanged();
+
     adapter->resolve(url);
     return true;
 }

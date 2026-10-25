@@ -33,6 +33,21 @@ bool succeeded(int exitCode, QProcess::ExitStatus exitStatus)
     return exitCode == 0 && exitStatus == QProcess::NormalExit;
 }
 
+// finished 回调的起手式，两个动作共用：成败、失败描述，然后把进程所有权交还事件循环。
+// 失败描述必须在 deleteLater 之前取：errorString 问的是还活着的进程。
+struct FinishedReport {
+    bool ok;
+    QString failure;
+};
+
+FinishedReport takeFinished(QProcess *process, int exitCode, QProcess::ExitStatus exitStatus)
+{
+    const bool ok = succeeded(exitCode, exitStatus);
+    const QString failure = ok ? QString() : process->errorString();
+    process->deleteLater();
+    return FinishedReport{ok, failure};
+}
+
 // 进程起不来（可执行文件路径没配、被杀软拦了）在界面上要到票 04 才有可读的失败原因，
 // 但至少在日志里留一条，否则人工验收时只看得见「什么都没发生」。
 void warnOnStartFailure(QProcess *process)
@@ -85,11 +100,26 @@ void YtDlpAdapter::resolve(const QUrl &url)
             this,
             [this, url, process](int exitCode, QProcess::ExitStatus exitStatus) {
                 const QByteArray output = process->readAllStandardOutput();
-                process->deleteLater();
-                // 失败路径（可读原因与一键重试）属票 04。
-                if (!succeeded(exitCode, exitStatus))
+                const FinishedReport report = takeFinished(process, exitCode, exitStatus);
+                if (!report.ok) {
+                    qWarning() << "yt-dlp 解析失败:" << url.toString() << report.failure;
+                    // 失败也要发 resolved 收尾（空列表）：不发，界面就永远停在「正在解析…」。
+                    // 空结果不是失败原因，可读的失败原因与一键重试属票 04。
+                    emit resolved(url, {});
                     return;
+                }
                 emit resolved(url, ytdlp::parseDumpJson(output, url));
+            });
+
+    // 进程起不来时 finished 不会发（只有 errorOccurred），同样要收尾。
+    connect(process,
+            &QProcess::errorOccurred,
+            this,
+            [this, url, process](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart)
+                    return;
+                process->deleteLater();
+                emit resolved(url, {});
             });
 
     process->start();
@@ -98,8 +128,10 @@ void YtDlpAdapter::resolve(const QUrl &url)
 void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 {
     QDir staging(m_stagingDirectory);
-    if (!staging.mkpath(QStringLiteral(".")))
+    if (!staging.mkpath(QStringLiteral("."))) {
+        qWarning() << "临时区建不出来:" << m_stagingDirectory;
         return;
+    }
 
     // 合并多格式时产物名与扩展名都由 yt-dlp 决定，所以让它自己把最终路径写进这个文件。
     const QString resultFilePath = staging.absoluteFilePath(entry.contentId + kResultFileSuffix);
@@ -122,19 +154,29 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
             &QProcess::finished,
             this,
             [this, entry, resultFilePath, process](int exitCode, QProcess::ExitStatus exitStatus) {
-                process->deleteLater();
-                if (!succeeded(exitCode, exitStatus))
+                const FinishedReport report = takeFinished(process, exitCode, exitStatus);
+
+                // 下载失败一条事件都不发：失败态、可读原因与一键重试属票 04。
+                // 后果是界面上那一行会停在「下载中」，所以这里至少在日志里留下三条线索。
+                if (!report.ok) {
+                    qWarning() << "yt-dlp 下载失败:" << entry.sourceUrl.toString()
+                               << report.failure;
                     return;
+                }
 
                 QFile result(resultFilePath);
-                if (!result.open(QIODevice::ReadOnly))
+                if (!result.open(QIODevice::ReadOnly)) {
+                    qWarning() << "yt-dlp 没写出产物路径文件:" << resultFilePath;
                     return;
+                }
                 const QString stagedFilePath = QString::fromUtf8(result.readAll()).trimmed();
                 result.close();
                 QFile::remove(resultFilePath);
 
-                if (stagedFilePath.isEmpty() || !QFileInfo::exists(stagedFilePath))
+                if (stagedFilePath.isEmpty() || !QFileInfo::exists(stagedFilePath)) {
+                    qWarning() << "yt-dlp 报的产物不在临时区里:" << stagedFilePath;
                     return;
+                }
 
                 emit downloadCompleted(DownloadOutcome{
                     entry.platform,
