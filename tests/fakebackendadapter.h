@@ -1,9 +1,12 @@
 #pragma once
 
+#include <optional>
+
 #include <QList>
 #include <QString>
 
 #include <core/backendadapter.h>
+#include <core/tier.h>
 
 namespace octograb {
 
@@ -21,15 +24,19 @@ public:
     bool accepts(const QUrl &url) const override;
 
     void resolve(const QUrl &url) override;
-    void download(const MediaEntry &entry) override;
+    void download(const MediaEntry &entry, const TierSelection &tier) override;
 
     void scriptResolution(QList<MediaEntry> entries);
+
+    // 最近一次 download 收到的档位。档位翻译发生在适配器内部，主接缝只负责把用户的选择递进来。
+    const std::optional<TierSelection> &lastRequestedTier() const;
 
 private:
     BackendId m_id;
     QString m_acceptedHost;
     QString m_stagingDirectory;
     QList<MediaEntry> m_scriptedResolution;
+    std::optional<TierSelection> m_lastRequestedTier;
     bool m_watermarkFree = true;
 };
 

@@ -11,9 +11,20 @@ ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
 
 void ApplicationService::addAdapter(BackendAdapter *adapter)
 {
-    connect(adapter, &BackendAdapter::resolved, this, [this](const QList<MediaEntry> &entries) {
-        m_resolvedEntries = entries;
-    });
+    connect(adapter,
+            &BackendAdapter::resolved,
+            this,
+            [this](const QUrl &requestUrl, const QList<MediaEntry> &entries) {
+                // 解析是异步子进程：过期的一次解析不能覆盖当前请求的结果。
+                if (requestUrl != m_pendingResolveUrl)
+                    return;
+                m_resolvedEntries = entries;
+            });
+
+    connect(adapter,
+            &BackendAdapter::downloadProgressed,
+            this,
+            &ApplicationService::downloadProgressed);
 
     connect(adapter,
             &BackendAdapter::downloadCompleted,
@@ -53,17 +64,18 @@ bool ApplicationService::resolveUrl(const QUrl &url)
         return false;
 
     m_resolvedEntries.clear();
+    m_pendingResolveUrl = url;
     adapter->resolve(url);
     return true;
 }
 
-bool ApplicationService::download(const MediaEntry &entry)
+bool ApplicationService::download(const MediaEntry &entry, const TierSelection &tier)
 {
     BackendAdapter *adapter = adapterFor(entry.sourceUrl);
     if (!adapter)
         return false;
 
-    adapter->download(entry);
+    adapter->download(entry, tier);
     return true;
 }
 

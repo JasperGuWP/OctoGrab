@@ -1,0 +1,37 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+[youtube] dQw4w9WgXcQ: Downloading webpage
+[youtube] dQw4w9WgXcQ: Downloading visionos player API JSON
+[youtube] dQw4w9WgXcQ: Downloading m3u8 information
+[info] dQw4w9WgXcQ: Downloading 1 format(s): 160+139
+[download] Destination: C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\dQw4w9WgXcQ.f160.mp4
+downloading|1024|2058142|NA|91018.21005340341|22|youtube|dQw4w9WgXcQ
+downloading|3072|2058142|NA|253664.76794960134|8|youtube|dQw4w9WgXcQ
+downloading|7168|2058142|NA|385782.1058358569|5|youtube|dQw4w9WgXcQ
+downloading|15360|2058142|NA|400463.15114219114|5|youtube|dQw4w9WgXcQ
+downloading|31744|2058142|NA|404977.31287317234|5|youtube|dQw4w9WgXcQ
+downloading|64512|2058142|NA|406563.33103644126|4|youtube|dQw4w9WgXcQ
+downloading|130048|2058142|NA|407515.5951028873|4|youtube|dQw4w9WgXcQ
+downloading|261120|2058142|NA|408911.6367342824|4|youtube|dQw4w9WgXcQ
+downloading|523264|2058142|NA|405771.93538275687|3|youtube|dQw4w9WgXcQ
+downloading|925956|2058142|NA|405768.87984166853|2|youtube|dQw4w9WgXcQ
+downloading|1331720|2058142|NA|407358.8176523951|1|youtube|dQw4w9WgXcQ
+downloading|1742754|2058142|NA|408564.6792369559|0|youtube|dQw4w9WgXcQ
+downloading|2058142|2058142|NA|409399.72462681314|0|youtube|dQw4w9WgXcQ
+finished|2058142|2058142|NA|370667.0560561968|NA|youtube|dQw4w9WgXcQ
+[download] Destination: C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\dQw4w9WgXcQ.f139.m4a
+downloading|1024|1300631|NA|5119.6264920934245|253|youtube|dQw4w9WgXcQ
+downloading|3072|1300631|NA|15358.879476280274|84|youtube|dQw4w9WgXcQ
+downloading|7168|1300631|NA|35837.38544465397|36|youtube|dQw4w9WgXcQ
+downloading|15360|1300631|NA|76794.39738140137|16|youtube|dQw4w9WgXcQ
+downloading|31744|1300631|NA|118980.86137991863|10|youtube|dQw4w9WgXcQ
+downloading|64512|1300631|NA|157956.67280475417|7|youtube|dQw4w9WgXcQ
+downloading|130048|1300631|NA|226118.47410353445|5|youtube|dQw4w9WgXcQ
+downloading|261120|1300631|NA|320404.3318521587|3|youtube|dQw4w9WgXcQ
+downloading|523264|1300631|NA|381221.68071241525|2|youtube|dQw4w9WgXcQ
+downloading|993369|1300631|NA|405834.242619724|0|youtube|dQw4w9WgXcQ
+downloading|1300631|1300631|NA|408063.2572360135|0|youtube|dQw4w9WgXcQ
+finished|1300631|1300631|NA|349808.33890879387|NA|youtube|dQw4w9WgXcQ
+[Merger] Merging formats into "C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\dQw4w9WgXcQ.mp4"
+Deleting original file C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\dQw4w9WgXcQ.f139.m4a (pass -k to keep)
+Deleting original file C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\dQw4w9WgXcQ.f160.mp4 (pass -k to keep)
+[info] Writing '%(filepath)s' to: C:\Users\qiuku\AppData\Local\Temp\tmp1tuejkcn\.result

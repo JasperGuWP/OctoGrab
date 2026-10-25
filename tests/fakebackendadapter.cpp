@@ -2,7 +2,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 
 namespace octograb {
 
@@ -32,14 +31,20 @@ void FakeBackendAdapter::scriptResolution(QList<MediaEntry> entries)
     m_scriptedResolution = std::move(entries);
 }
 
-void FakeBackendAdapter::resolve(const QUrl &url)
+const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() const
 {
-    Q_UNUSED(url);
-    emit resolved(m_scriptedResolution);
+    return m_lastRequestedTier;
 }
 
-void FakeBackendAdapter::download(const MediaEntry &entry)
+void FakeBackendAdapter::resolve(const QUrl &url)
 {
+    emit resolved(url, m_scriptedResolution);
+}
+
+void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &tier)
+{
+    m_lastRequestedTier = tier;
+
     QDir staging(m_stagingDirectory);
     if (!staging.mkpath(QStringLiteral(".")))
         return;
@@ -52,6 +57,15 @@ void FakeBackendAdapter::download(const MediaEntry &entry)
         return;
     staged.write("fake media bytes");
     staged.close();
+
+    emit downloadProgressed(DownloadProgress{
+        entry.platform,
+        entry.contentId,
+        8,
+        qint64{16},
+        1024.0,
+        1,
+    });
 
     emit downloadCompleted(DownloadOutcome{
         entry.platform,

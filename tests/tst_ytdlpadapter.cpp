@@ -1,0 +1,238 @@
+#include <QDate>
+#include <QDir>
+#include <QFile>
+#include <QUrl>
+
+#include <QtTest>
+
+#include <core/backendadapter.h>
+#include <core/mediaentry.h>
+#include <core/tier.h>
+#include <core/ytdlpoutput.h>
+
+using namespace octograb;
+
+namespace {
+
+const QUrl kYouTubeUrl{QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgXcQ")};
+const QString kPlatform = QStringLiteral("youtube");
+const QString kContentId = QStringLiteral("dQw4w9WgXcQ");
+
+// 录制 fixture 的目录由 CMake 以 OCTOGRAB_FIXTURE_DIR 传进来，测试不联网、不复制文件。
+QByteArray readFixture(const char *relativePath)
+{
+    QFile file{QDir{QStringLiteral(OCTOGRAB_FIXTURE_DIR)}.filePath(QString::fromUtf8(relativePath))};
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.readAll();
+}
+
+QByteArray firstLineStartingWith(const QByteArray &log, const char *prefix)
+{
+    for (const QByteArray &line : log.split('\n')) {
+        if (line.startsWith(prefix))
+            return line.trimmed();
+    }
+    return {};
+}
+
+// -f 后面那一个参数就是档位翻译的结果。
+QString formatSelectorFor(const TierSelection &tier)
+{
+    const QStringList arguments = ytdlp::downloadArguments(tier,
+                                                           QDir::tempPath(),
+                                                           QStringLiteral("result.txt"),
+                                                           kYouTubeUrl);
+    return arguments.value(arguments.indexOf(QStringLiteral("-f")) + 1);
+}
+
+} // namespace
+
+class TstYtDlpAdapter : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void dumpJsonFixtureProducesEntryWithRealMetadata();
+    void dumpJsonSkipsLinesThatAreNotInfoObjects();
+    void progressFixtureProducesProgressEvents();
+    void progressFixtureNonProgressLinesAreIgnored();
+    void tierSelectionTranslatesToFormatArguments();
+    void downloadArgumentsCarryStagingAndResultFile();
+    void resolveArgumentsAskForSingleLinkOnly();
+};
+
+// 适配器接缝：给定录制的真实后端输出，产出的条目是什么。
+// 断言的是视频固有的元数据（ID、标题、作者、时长、上传日期、分辨率）——它们在重录后不变。
+// 大小只断言存在且为正：filesize_approx 是上游的估算，会随 YouTube 重新转码漂移。
+void TstYtDlpAdapter::dumpJsonFixtureProducesEntryWithRealMetadata()
+{
+    const QByteArray output = readFixture("ytdlp/youtube-watch-dump-json.json");
+    QVERIFY(!output.isEmpty());
+
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, kYouTubeUrl);
+    QCOMPARE(entries.size(), qsizetype{1});
+
+    const MediaEntry &entry = entries.first();
+    QCOMPARE(entry.platform, kPlatform);
+    QCOMPARE(entry.contentId, kContentId);
+    QCOMPARE(entry.title,
+             QStringLiteral("Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"));
+    QCOMPARE(entry.author, QStringLiteral("Rick Astley"));
+    QCOMPARE(entry.sourceUrl, kYouTubeUrl);
+    QVERIFY(entry.mediaType == MediaType::Video);
+
+    QVERIFY(entry.durationSeconds.has_value());
+    QCOMPARE(*entry.durationSeconds, qint64{213});
+    QVERIFY(entry.resolutionHeight.has_value());
+    QCOMPARE(*entry.resolutionHeight, 2160);
+    QVERIFY(entry.uploadDate.has_value());
+    // 具名变量而不是就地 QDate{2009, 10, 25}：QCOMPARE 是宏，构造参数里的逗号会被当成宏分隔符。
+    const QDate expectedUploadDate{2009, 10, 25};
+    QCOMPARE(*entry.uploadDate, expectedUploadDate);
+    QVERIFY(entry.sizeBytes.has_value());
+    QVERIFY(*entry.sizeBytes > 0);
+
+    // 解析出来还没入库。
+    QVERIFY(!entry.provenance.has_value());
+    QVERIFY(entry.libraryPath.isEmpty());
+}
+
+// 同一份解析器喂另一种真实输出（进度日志）：一行都不该被当成条目，也不该崩。
+void TstYtDlpAdapter::dumpJsonSkipsLinesThatAreNotInfoObjects()
+{
+    const QByteArray log = readFixture("ytdlp/download-progress.log");
+    QVERIFY(!log.isEmpty());
+    QVERIFY(ytdlp::parseDumpJson(log, kYouTubeUrl).isEmpty());
+}
+
+void TstYtDlpAdapter::progressFixtureProducesProgressEvents()
+{
+    const QByteArray log = readFixture("ytdlp/download-progress.log");
+    QVERIFY(!log.isEmpty());
+
+    QList<DownloadProgress> events;
+    for (const QByteArray &line : log.split('\n')) {
+        if (auto progress = ytdlp::parseProgressLine(QString::fromUtf8(line)))
+            events.append(*progress);
+    }
+
+    // 至少两段（视频 + 音频）各有进度；具体行数每次重录都会变，不断言。
+    QVERIFY(events.size() >= 2);
+
+    for (const DownloadProgress &progress : events) {
+        QCOMPARE(progress.platform, kPlatform);
+        QCOMPARE(progress.contentId, kContentId);
+        QVERIFY(progress.downloadedBytes >= 0);
+        if (progress.totalBytes.has_value())
+            QVERIFY(*progress.totalBytes >= progress.downloadedBytes);
+    }
+
+    // 第一条进度行：字段顺序错了（比如把估算值当成总大小）这里就会露出来。
+    const DownloadProgress first = events.first();
+    QVERIFY(first.totalBytes.has_value());
+    QVERIFY(*first.totalBytes > 0);
+    QVERIFY(first.bytesPerSecond.has_value());
+    QVERIFY(*first.bytesPerSecond > 0.0);
+
+    const QByteArray firstLine = firstLineStartingWith(log, "downloading|");
+    QVERIFY(!firstLine.isEmpty());
+    const QList<QByteArray> fields = firstLine.split('|');
+    QCOMPARE(first.downloadedBytes, fields.at(1).toLongLong());
+    QCOMPARE(*first.totalBytes, fields.at(2).toLongLong());
+}
+
+// yt-dlp 自己打的行与 finished 行都不产事件：前者是噪音，后者在多格式合并时会在中途出现，
+// 当成完成会让进度条提前跳到 100%。
+void TstYtDlpAdapter::progressFixtureNonProgressLinesAreIgnored()
+{
+    const QByteArray log = readFixture("ytdlp/download-progress.log");
+    QVERIFY(!log.isEmpty());
+
+    bool sawNoise = false;
+    bool sawFinished = false;
+    for (const QByteArray &line : log.split('\n')) {
+        const QByteArray trimmed = line.trimmed();
+        if (trimmed.startsWith("downloading|"))
+            continue;
+
+        QVERIFY2(!ytdlp::parseProgressLine(QString::fromUtf8(trimmed)).has_value(),
+                 trimmed.constData());
+        sawFinished = sawFinished || trimmed.startsWith("finished|");
+        sawNoise = sawNoise || trimmed.startsWith('[');
+    }
+
+    // 上面这个循环真扫到了它该扫的两种行，而不是碰巧一份空日志全过。
+    QVERIFY(sawNoise);
+    QVERIFY(sawFinished);
+}
+
+void TstYtDlpAdapter::tierSelectionTranslatesToFormatArguments()
+{
+    // 1080p 档必须是 1080p 上限，视频与音频两侧都封顶，否则 bestaudio 会把整体拉回最高。
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Video, QualityTier::Resolution1080}),
+             QStringLiteral("bestvideo[height<=1080]+bestaudio/best[height<=1080]"));
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Video, QualityTier::Resolution2160}),
+             QStringLiteral("bestvideo[height<=2160]+bestaudio/best[height<=2160]"));
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Video, QualityTier::Resolution720}),
+             QStringLiteral("bestvideo[height<=720]+bestaudio/best[height<=720]"));
+
+    // yt-dlp 的默认选择器就是「最高可用」，所以原始档与最高可用档在它这里同值。
+    const QString best = QStringLiteral("bestvideo*+bestaudio/best");
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Video, QualityTier::BestAvailable}), best);
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Video, QualityTier::Original}), best);
+
+    // 音频档不看画质档：分辨率对纯音频没有意义。
+    const QString audio = QStringLiteral("bestaudio/best");
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Audio, QualityTier::BestAvailable}), audio);
+    QCOMPARE(formatSelectorFor(TierSelection{MediaType::Audio, QualityTier::Resolution720}), audio);
+
+    // 翻译结果确实落在 -f 上，且只有一个 -f。
+    const QStringList arguments = ytdlp::downloadArguments(
+        TierSelection{MediaType::Video, QualityTier::Resolution1080},
+        QDir::tempPath(),
+        QStringLiteral("result.txt"),
+        kYouTubeUrl);
+    QCOMPARE(arguments.count(QStringLiteral("-f")), 1);
+}
+
+void TstYtDlpAdapter::downloadArgumentsCarryStagingAndResultFile()
+{
+    const QString staging = QDir::tempPath();
+    const QString resultFile = QDir{staging}.filePath(QStringLiteral("dQw4w9WgXcQ.result"));
+
+    const QStringList arguments = ytdlp::downloadArguments(
+        TierSelection{MediaType::Video, QualityTier::Resolution1080}, staging, resultFile, kYouTubeUrl);
+
+    // 一行一条进度，不然读到的是被回车覆写的同一行。
+    QVERIFY(arguments.contains(QStringLiteral("--newline")));
+    // --print 会吞掉进度，只能走 --print-to-file 把最终产物路径单独落一个文件。
+    const int printIndex = arguments.indexOf(QStringLiteral("--print-to-file"));
+    QVERIFY(printIndex >= 0);
+    QCOMPARE(arguments.value(printIndex + 1), QStringLiteral("after_move:filepath"));
+    QCOMPARE(arguments.value(printIndex + 2), resultFile);
+    QVERIFY(!arguments.contains(QStringLiteral("--print")));
+
+    // 临时区里的输出名由内容 ID 决定，扩展名交给 yt-dlp。
+    const int outputIndex = arguments.indexOf(QStringLiteral("-o"));
+    QVERIFY(outputIndex >= 0);
+    QCOMPARE(arguments.value(outputIndex + 1),
+             QDir{staging}.filePath(QStringLiteral("%(id)s.%(ext)s")));
+
+    // URL 必须是最后一个：混在中间会被 yt-dlp 当成第二个位置参数。
+    QCOMPARE(arguments.last(), kYouTubeUrl.toString());
+}
+
+void TstYtDlpAdapter::resolveArgumentsAskForSingleLinkOnly()
+{
+    const QStringList arguments = ytdlp::resolveArguments(kYouTubeUrl);
+
+    QVERIFY(arguments.contains(QStringLiteral("--dump-json")));
+    // 带 list= 参数的 watch 链接会被 yt-dlp 展开成整个播放列表；本票只吃单链接。
+    QVERIFY(arguments.contains(QStringLiteral("--no-playlist")));
+    QCOMPARE(arguments.last(), kYouTubeUrl.toString());
+}
+
+QTEST_GUILESS_MAIN(TstYtDlpAdapter)
+
+#include "tst_ytdlpadapter.moc"

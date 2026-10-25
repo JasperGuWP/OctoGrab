@@ -6,6 +6,7 @@
 
 #include <core/backendadapter.h>
 #include <core/medialibrary.h>
+#include <core/tier.h>
 
 namespace octograb {
 
@@ -24,10 +25,11 @@ public:
 
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
-    bool download(const MediaEntry &entry);
+    bool download(const MediaEntry &entry, const TierSelection &tier);
 
 signals:
     void libraryChanged();
+    void downloadProgressed(const DownloadProgress &progress);
 
 private:
     BackendAdapter *adapterFor(const QUrl &url) const;
@@ -35,6 +37,7 @@ private:
     MediaLibrary m_library;
     QList<BackendAdapter *> m_adapters;
     QList<MediaEntry> m_resolvedEntries;
+    QUrl m_pendingResolveUrl;
 };
 
 } // namespace octograb

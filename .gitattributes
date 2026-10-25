@@ -2,3 +2,7 @@
 # cmd.exe 只能可靠解析 CRLF 的批处理文件，与 core.autocrlf 设置无关。
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+
+# fixture 是真实后端输出的录制，要能当上游变更的报警就得逐字节可比；
+# 行尾交给 git 转换会让重录的差异里混进整片 CRLF 噪音。
+tests/fixtures/** text eol=lf

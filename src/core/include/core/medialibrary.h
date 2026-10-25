@@ -18,7 +18,8 @@ public:
     const QString &directory() const;
     const QList<MediaEntry> &entries() const;
 
-    // 把临时区里的产物移入库目录并登记为条目。移动失败时不登记，返回 std::nullopt。
+    // 把临时区里的产物移入库目录、按统一模板重命名、写同主名 sidecar，然后登记为条目。
+    // 移动或写 sidecar 失败时不登记，返回 std::nullopt（库目录里不留索引不到的孤儿文件）。
     std::optional<MediaEntry> ingest(const MediaEntry &candidate,
                                      const QString &stagedFilePath,
                                      const Provenance &provenance);

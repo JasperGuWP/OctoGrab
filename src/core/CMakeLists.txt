@@ -4,8 +4,14 @@ qt_add_library(octograb_core STATIC
     include/core/mediaentry.h
     include/core/medialibrary.h
     include/core/applicationservice.h
+    include/core/tier.h
+    include/core/ytdlpoutput.h
+    include/core/ytdlpadapter.h
     applicationservice.cpp
+    backendid.cpp
     medialibrary.cpp
+    ytdlpoutput.cpp
+    ytdlpadapter.cpp
 )
 
 target_include_directories(octograb_core
@@ -13,7 +19,7 @@ target_include_directories(octograb_core
         ${CMAKE_CURRENT_SOURCE_DIR}/include
 )
 
-# 应用服务层只依赖 QtCore：不链接 Gui / Quick / Qml。
+# 应用服务层与适配器只依赖 QtCore：QProcess、QJsonDocument 都在这里，不链接 Gui / Quick / Qml。
 target_link_libraries(octograb_core
     PUBLIC
         Qt6::Core
