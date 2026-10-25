@@ -63,6 +63,7 @@
 - 适配器接缝用录制的真实 fixture 断言解析结果与档位翻译，测试不联网。
 - 主接缝在假适配器路径下断言入库、命名、撞名顺延、sidecar 字段、进度到达、档位递到适配器、过期解析结果被丢弃。
 - **真后端端到端冒烟跑过一次**（临时测试目标，跑完删掉，不进仓库也不进 ctest——它要联网）。yt-dlp 2026.10.21，`https://www.youtube.com/watch?v=dQw4w9WgXcQ`，档位 720p：解析出真实标题 / 作者 / 时长 213s / 高度 2160 / 上传日期 2009-10-25；39 条进度事件；yt-dlp 选中 `398+251` 合并成 21MB `.webm`；产物按模板落进库目录、sidecar 同主名生成、临时区清空。复现方式：`OCTOGRAB_YTDLP` 指向 yt-dlp，跑一个把 `YtDlpAdapter` 接进 `ApplicationService` 的 QTest，用 `QTRY_VERIFY_WITH_TIMEOUT` 等异步完成。
+- **冒烟顺带暴露的一个命名观感问题，记下来但没动**：真实 YouTube 标题常常自己就带了频道名，这条视频解析出 `title = "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"`、`uploader = "Rick Astley"`，于是入库名是 `[youtube] Rick Astley - Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster) [dQw4w9WgXcQ].webm`——作者出现两次。这是选定模板与真实数据的正常相遇，不是 bug：模板不知道标题里已经含了作者，去猜（比如发现标题以作者名开头就删掉）会在作者名与频道名不一致时切错。要不要处理、怎么处理，等票 03 把库列表做出来、能一眼看到几十条真实名字时再定。
 
 **刻意留给后续票的缺口**
 
