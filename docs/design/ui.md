@@ -18,6 +18,8 @@
 
 命名照搬 Primer（`@primer/primitives` 的 functional themes），不重新发明词汇：看到 `accent.fg` 可直接查 Primer 权威定义，本文件不必解释每个词是什么。QML 属性名不能带点，映射规则固定为 `group.role` → `groupRole`。
 
+**8 位十六进制的顺序**：本表按 Primer/CSS 写 `#RRGGBBAA`；QML 的 8 位十六进制是 `#AARRGGBB`，直接粘会把 alpha 当红通道（`#d1d9e0b3` 在 Qt 里是 alpha=0xd1 的 `#d9e0b3` 黄绿）。`Theme.qml` 已换成 Qt 顺序，行尾注释留本表原值对照。
+
 判据：下表每一行都必须能指出界面上哪一处用它。Primer 有但本表没收的 token 一律不用——遇到缺 token 就回到这张表加一行，而不是在 QML 里写字面色值。
 
 ### 底、字、边框
@@ -28,8 +30,8 @@
 | `canvas.subtle` | `canvasSubtle` | `#f6f8fa` | `#151b23` | 工具条、tab 栏、Card 底 |
 | `canvas.inset` | `canvasInset` | `#f6f8fa` | `#010409` | 粘贴框与搜索框的内凹底 |
 | `fg.default` | `fgDefault` | `#1f2328` | `#f0f6fc` | 条目标题、正文、控件文字 |
-| `fg.muted` | `fgMuted` | `#59636e` | `#9198a1` | 元数据行、分组说明、图标次要态 |
-| `fg.disabled` | `fgDisabled` | `#818b98` | `#656c76` | 灰掉的档位项、禁用按钮文字 |
+| `fg.muted` | `fgMuted` | `#59636e` | `#9198a1` | 元数据行、分组说明、图标次要态、滚动条滑块悬停与拖动 |
+| `fg.disabled` | `fgDisabled` | `#818b98` | `#656c76` | 灰掉的档位项、禁用按钮文字、滚动条滑块静置态 |
 | `fg.onEmphasis` | `fgOnEmphasis` | `#ffffff` | `#ffffff` | 主按钮与强调徽章上的字 |
 | `border.default` | `borderDefault` | `#d1d9e0` | `#3d444d` | 控件边框、Card 边框、进度条底槽 |
 | `border.muted` | `borderMuted` | `#d1d9e0b3` | `#3d444db3` | 条目行分隔线 |
@@ -69,10 +71,12 @@
 | `button-default-fgColor-rest` | `buttonDefaultFg` | `#25292e` | `#f0f6fc` |
 | `button-default-borderColor-rest` | `buttonDefaultBorder` | `#d1d9e0` | `#3d444d` |
 | `button-invisible-bgColor-hover` | `buttonInvisibleBgHover` | `#818b981a` | `#656c7633` |
+| `button-invisible-bgColor-active` | `buttonInvisibleBgActive` | `#818b9826` | `#656c7640` |
 
 ### 偏离与新增
 
-- **`[本项目偏离]` 主按钮不用 Primer 的 `button-primary-*`。** Primer 的主按钮是绿的（`#1f883d` / `#238636`，即 GitHub 的 merge 按钮色），与 `success.fg` 同色系。若照搬，同一屏上"下载"按钮的绿和"后端可用"的绿会互相抢注意力，状态语义被稀释。本项目的 `buttonPrimary*` 一律由 `accent.emphasis` 派生（hover 加深、disabled 降 `fg.disabled`），不取 Primer 原值。
+- **`[本项目偏离]` 主按钮不用 Primer 的 `button-primary-*`。** Primer 的主按钮是绿的（`#1f883d` / `#238636`，即 GitHub 的 merge 按钮色），与 `success.fg` 同色系。若照搬，同一屏上"下载"按钮的绿和"后端可用"的绿会互相抢注意力，状态语义被稀释。本项目的 `buttonPrimary*` 一律由 `accent.emphasis` 派生，不取 Primer 原值：浅色 hover/active 用 `Qt.darker` 加深；**深色反向用 `Qt.lighter` 提亮**——深色的 accent 已接近底色，再加深就看不出状态变化。disabled 降 `fg.disabled`。
+- **`[本项目偏离]` `buttonDanger*` 同理，由 `danger.fg` 派生**（填充型，字色 `fg.onEmphasis`）。禁用态一律降到 `fg.disabled`：填充型换底、字留 `fg.onEmphasis`（灰字压灰底等于没字）；非填充型只换字色。
 - **`[本项目新增]` `row.hover` / `rowHover`**：浅 `#818b981a`、深 `#656c7633`。与 Primer 的 `button-invisible-bgColor-hover` 同值，单独立名是为了条目行不借用按钮的语义。
 - **`[本项目新增]` `thumbnail.scrim` / `thumbnailScrim`**：浅 `#00000099`、深 `#000000b3`。缩略图上时长角标的底与下沿进度条的衬底。Primer 没有图片遮罩类 token。
 - GitHub 品牌绿 `#0FBF3E` **不进功能色**，只出现在应用图标、标题栏与空态插画的品牌位。品牌灰阶（`#F2F5F3` 等）带绿相，是营销用色，不作 UI 中性色。
@@ -81,29 +85,36 @@
 
 | 用途 | 字体族 |
 |---|---|
-| UI 与拉丁数字 | `Segoe UI Variable Text` |
-| 中文 | `Microsoft YaHei UI` |
+| UI 与拉丁数字 | `Segoe UI Variable` |
+| 中文 | 不设族，靠回退（中文系统落到 `Microsoft YaHei UI`） |
 | 路径与命令 | `Cascadia Mono` |
-| 图标 | `"Segoe Fluent Icons", "Segoe MDL2 Assets"` |
+| 图标 | `Segoe Fluent Icons` |
 
 全部 Windows 自带，不打包字体。
 
+- **UI 族原写 `Segoe UI Variable Text`，那是可变字体的实例名，Qt 6.8 匹配不到**（静默掉 Tahoma）；总族名 `Segoe UI Variable` 能匹配，实体档齐全（Light / 350 / Regular / SemiBold / Bold / Black，600 拿到真 SemiBold）。
+- **QML 的 font 只有单值 `family`**：没有 `families`，逗号回退列表实测无效（整串当一个族名，匹配不到就掉 Tahoma）。所以中文不设第二个族，靠 `contextFontMerging` 加系统回退。
+- **族缺失直接报错退出，不做回退**：Qt 匹配不到族名时静默换族，整界面掉 Tahoma、图标变豆腐块，而画面上看不出原因。Theme 启动时用隐藏 Text 的 `fontInfo.family` 体检，缺哪个族就报哪个族。Win10 没有 Segoe Fluent Icons，要跑就装。
 - **字号五档**：12 / 14 / 16 / 20 / 24 px。12 给元数据行与徽章，14 给条目标题与正文，16 给分组标题，20 给设置页区块标题，24 只给空态与关于页标题。**不设 13 档**——多一档就会让每票重猜"这行 12 还是 13"。
-- **字重两档**：400 与 600。中文文本不用 700：Windows 中文字族实体字重比拉丁少，缺字重时 Qt 做合成粗体，12–14px 中文会糊。**强调优先靠颜色差（`fg.default` vs `fg.muted`）和 600，不靠更粗。**
+- **字重两档**：400 与 600。中文文本不用 700：Windows 中文字族实体字重比拉丁少，缺字重时 Qt 做合成粗体，12–14px 中文会糊。**强调优先靠颜色差（`fg.default` vs `fg.muted`）和 600，不靠更粗。** 实测 `Microsoft YaHei UI` 实体档只有 290 / 400 / 700：请求 600 匹配到实体 Bold（不是合成，不糊），请求 500 才触发合成——所以不取 400 与 600 之间的档。
 - **一律用 `font.pixelSize`，不用 `pointSize`。** `pointSize` 依赖 logicalDPI，同一份 UI 会随缩放漂；`pixelSize` 本就是设备无关像素。
 - 数字列（时长、大小、速度）开 `font.features: { "tnum": 1 }`，否则行间左右晃。
 - 中英混排设 `font.contextFontMerging: true`（Qt 6.8 起）。
-- 行高用 `lineHeightMode: Text.FixedHeight` 配固定像素值，必要时试 `font.preferTypoLineMetrics`（6.8 起）——YaHei 的 win metrics 偏大，比例行高会白吞行高。
+- 行高用 `lineHeightMode: Text.FixedHeight` 配固定像素值，五档 **16 / 20 / 24 / 28 / 32** 对应字号五档。不用比例行高：YaHei 的 win metrics 偏大会白吞行高（实测 14px 字默认行高 18，开 `font.preferTypoLineMetrics` 后 15）。
 
 ## 间距、圆角、边框、阴影、动效
 
 **间距 `space.1..6` = 4 / 8 / 12 / 16 / 24 / 32 px。** 所有 padding 与 spacing 只取这六档，10px、14px、20px 这类魔法数字不进 QML 文件。
 
+**控件高度统一 32px**（= 工具条按钮命中区下限）；图标按钮命中区下限 24×24——视觉尺寸可以更小，命中区不许缩。
+
+**控件尺寸档**（票 10 落地，跨票不变）：TextField / ComboBox / ProgressBar 的隐式宽 200；勾选框方块 16；进度条轨道 4；滚动条 16（含 4px 内边距，滑块 8）；半选横杠 2。
+
 **圆角四档**：`radius.sm`=4（徽章、输入框内小元素、**缩略图固定用这一档**）、`radius.md`=6（按钮、Card）、`radius.lg`=8（对话框、弹出面板）、`radius.full`（状态圆点）。16:9 小图用 8px 圆角会啃掉一圈画面。
 
 **边框统一 1px。** 焦点环是 2px 描边 + 2px 外偏移，颜色 `accent.fg`。**绝不靠"聚焦时把边框加粗"表达焦点**——会在 Tab 导航时让内容抖动，搜索框加粗边框还会顶歪同行布局。
 
-**阴影三档，仅浅色主题**：静置 Card / 下拉菜单 / 对话框。深色主题不用阴影，改用 `border.default` + `canvas` 亮度差分层。渲染走 `QtQuick.Effects` 的 `MultiEffect`。
+**分层不出阴影，两个主题都是。** 本节约定原为"阴影三档仅浅色、渲染走 `QtQuick.Effects` 的 `MultiEffect`"；票 10 实测 MultiEffect 的阴影在本机（Windows + D3D11）三种文档配置下都画不出来：`anchors.fill` 钉死尺寸时阴影被裁没（`autoPaddingEnabled` 要按 `blurMax` 自己撑 item，和 anchors 打架），手工 `paddingRect` 出一圈硬边，`anchors.centerIn` 交给 autoPadding 则整圈不画。按本票验收项给的退路降级：**层级一律靠 1px `border.default` 与 `canvas` 亮度差**（Primer 深色 floating 阴影本来也只是 1px 的 `#3d444d` 描边）。要恢复真阴影，先修通 MultiEffect 或换渲染路径，再回改这一节。
 
 **动效**：`duration.fast`=120ms（悬停、按压）、`base`=180ms（展开、tab 切换）、`slow`=240ms（对话框进出）；缓动统一 `cubic-bezier(0.2, 0, 0, 1)`。两条硬规则：
 
@@ -150,6 +161,10 @@
 
 **基础层**（对 Basic style 的 visual 覆写，无领域知识）：Button（primary / default / ghost / danger 四种角色变体）、IconButton、TextField、ComboBox、CheckBox、ProgressBar、TabBar、Menu、Dialog、ToolTip、ScrollBar、Card。
 
+**基础层内部件（不是控件，不给票面直接用）**：`ControlSurface`（标准底：1px 边框 + 圆角 + 悬停/按压叠加层 + 焦点环）与 `FocusRing`（2px 描边 + 2px 外偏移）。基础层控件的背景一律用 `ControlSurface`——焦点环跟着底走，忘画环和忘画底是同一件事，而后者一眼就看得见。
+
+**ComboBox 只支持选择型**：`editable` 走不通（Basic 的可编辑 contentItem 是 `T.TextField` 加 palette 配色，与 Theme 是两套来源）。要可编辑输入用 TextField。
+
 **领域层**：
 
 | 组件 | 内容 | 归属票 |
@@ -169,11 +184,11 @@
 
 ## 图标
 
-- UI 单色图标走系统图标字体，字体族写回退列表 `"Segoe Fluent Icons", "Segoe MDL2 Assets"`，Qt 的字体匹配自动挑第一个存在的，Win10 用户也有图标（观感旧一点）。可随 `Theme` 着色、可缩放、零新依赖。
+- UI 单色图标走系统图标字体 `Segoe Fluent Icons`，可随 `Theme` 着色、可缩放、零新依赖。原写"回退列表 `"Segoe Fluent Icons", "Segoe MDL2 Assets"`"：QML 的 font 没有 families，逗号列表实测无效，回退做不了；本程序对字体族不做回退（见「字体」一节），Win10 要跑就装 Fluent Icons。
 - 品牌标识与状态图形自绘 SVG 打进 qrc（Qt 自带 SVG 图像格式插件，`windeployqt` 会自动带上）。
 - **不打包第三方图标集**（Lucide / Tabler / Font Awesome）：AGENTS.md 规定不新增依赖，票 02–09 没有一票要求图标库。
 - **不要用 `AbstractButton.icon` 的 `icon.name`**：它走 `QIcon::fromTheme`，依赖 freedesktop 图标主题，Windows 上默认没有，结果是图标静默变空白、按钮只剩内边距。图标一律用 `Label` + 字形码点，作为 `contentItem` 的一部分自己摆。
-- 用到的图标清单与码点表 `[待票 02 控件定型后填]`；Win10 上 MDL2 的回退观感 `[待实机确认]`。平台标识一律用文字（YouTube / 抖音 / 视频号），不做平台 logo——参考图的频道名也是文字，且省掉商标问题。
+- 图标码点清单初版（Segoe Fluent Icons 与 Segoe MDL2 Assets 实测都覆盖这些码点，回退只换字形风格不换码点）：已用 `E70D` 下拉箭头、`E73E` 勾；票 02 起候选 `E711` 关闭/清除、`E72C` 播放、`E74D` 删除、`E777` 设置、`E838` 文件夹、`E8CB` 链接、`E946` 信息、`E9CE` 警告。平台标识一律用文字（YouTube / 抖音 / 视频号），不做平台 logo——参考图的频道名也是文字，且省掉商标问题。
 
 ## 无障碍
 
@@ -200,7 +215,6 @@
 
 以下不预先写值，实测后回写本文件：
 
-- `Microsoft YaHei UI` 在 Qt 6.8 + DirectWrite 下实际可取到的实体字重档位。
 - 条目行基准值（64px 行高 / 96×54 缩略图）在第一屏落地后的校准。
-- 图标字形清单与码点，以及 Win10 上 Segoe MDL2 Assets 的回退观感。
-- `MultiEffect` 阴影在百条规模列表上的开销；不可接受则降级为纯边框分层。
+
+字重档位、图标码点、MultiEffect 阴影三项已在票 10 实测回写，分别见「字体」「图标」「间距、圆角、边框、阴影、动效」三节。

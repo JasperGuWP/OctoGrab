@@ -1,0 +1,57 @@
+# 视觉地基样张
+
+`preview.qml` 是票 10 的人工验收物：把 `OctoGrab.UI` 的基础控件按 **一个控件 × 一个状态 × 一套主题**
+铺开，每格截一张小图，用来对照 `docs/design/ui.md` 逐项过。它不是断言测试（断言在
+`tests/tst_visualfoundation.qml`），跑完不判定对错，图给人看。
+
+## 跑
+
+先构建，再跑（会开真窗口、真移鼠标，别用 `-platform offscreen`，见下面的限制）：
+
+```bat
+scripts\devenv.bat cmake --build --preset msvc-ninja
+scripts\devenv.bat ctest --test-dir build/msvc-ninja -R gallery_preview -V
+```
+
+已经挂进 ctest（名字 `gallery_preview`），所以跑全量 `ctest` 也会顺带出图，代价是窗口闪十几秒。
+
+不走 ctest 直接跑（截图落在当前目录，所以先 cd 过去）：
+
+```bat
+cd build\msvc-ninja\tests\shots
+..\..\tst_visualfoundation.exe -input ..\..\..\..\tests\gallery\preview.qml
+```
+
+## 产物
+
+`build/<preset>/tests/shots/`（构建目录，不入库）：
+
+| 文件 | 内容 |
+|---|---|
+| `<控件>-<状态>-<light\|dark>.png` | 单格小图，如 `button-primary-hover-dark.png` |
+| `combobox-popup-<主题>.png` | 下拉弹出层整窗截图（分层只靠 1px 边框，见 ui.md「阴影」一节） |
+| `page-<主题>.png` | 整页截图，看密度与对齐 |
+
+状态名固定五个：`rest / hover / active / focus / disabled`。ProgressBar 与 ScrollBar 没有
+hover/active 语义，同名文件里放的是各自有意义的档（进度 0 / 35% / 100% / 不定态 / 停用，
+滚动条 静置 / 悬停 / 拖动 / 挂在 ScrollView 上），文件名不变，看图时按控件读。
+
+## 为什么每格垫一层底色
+
+控件本身有透明的部分（ghost 按钮的静置底、焦点环外圈）。不垫 `canvas.default` 的话 PNG 是
+透明背景，深色那批在任何看图器里都会被衬成白底，看起来像颜色错了。
+
+## 已知限制
+
+- **hover 只能靠真鼠标**：`Control.hovered` 是只读的，QtTest 用 `mouseMove` 移过去才生效，
+  所以这个样张必须有真窗口，跑 offscreen 出不来 hover 那一列。
+- **深色主题也只能在真平台上切**：offscreen 忽略 `Qt.styleHints.colorScheme` 的写入，
+  两套主题会出一样的图。
+- 跑的时候别动鼠标：脚本在逐格移鼠标，抢焦点会让 hover 那一列抓空。
+- 一轮约 50 秒、出 94 张图。
+
+## 加一格
+
+在 `preview.qml` 的 `Grid` 里加一个 `Cell { <控件> { anchors.centerIn: parent; ... } }`，
+然后把控件 id 追加到 `matrix` 里对应控件的 `cells` 数组。抓图抓的是 `control.parent`
+（也就是那个 `Cell`），所以控件必须是 Cell 的唯一子项。

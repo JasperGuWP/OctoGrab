@@ -1,0 +1,356 @@
+import QtQuick
+import QtTest
+import OctoGrab.UI
+
+// 视觉契约里机器可查的部分：一条断言对 docs/design/ui.md 的一条判据。
+// 眼睛看的部分（六控件 × 浅/深 × 五态铺开截图）在 gallery/preview.qml。
+//
+// 跑真平台，不跑 offscreen：offscreen 既不认 setColorScheme 覆盖（深色那半边验不到），
+// 也没有字体库（字体族与 tnum 验不到）。代价是 ctest 时会闪一个测试窗口。
+TestCase {
+    id: testCase
+    name: "visualfoundation"
+
+    // ---- 被测控件 ----
+    Button { id: buttonPrimary; text: "下载"; role: Button.Primary }
+    Button { id: buttonGhost; text: "重试"; role: Button.Ghost }
+    Button { id: buttonDanger; text: "删除"; role: Button.Danger }
+    Button { id: buttonIconOnly }
+    TextField { id: textField }
+    ComboBox { id: comboBox; model: ListModel { ListElement { text: "1080p · 245 MB" } } }
+    CheckBox { id: checkBox; text: "已勾选"; checked: true }
+    ProgressBar { id: progressBar; value: 0.35 }
+    ScrollBar { id: scrollBar; orientation: Qt.Vertical; size: 0.4; position: 0.2; policy: ScrollBar.AlwaysOn }
+
+    Item { id: ringTarget; width: 100; height: Theme.controlHeight }
+    FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
+
+    // 五态直接在标准底上驱动：ControlSurface 的 hovered / pressed / focused 都是可写的，
+    // 而真控件上的 hovered 只读（只能靠真鼠标），所以状态机在这一层验最全。
+    ControlSurface {
+        id: surface
+        width: 100
+        height: Theme.controlHeight
+        fill: Theme.canvasDefault
+        fillHover: Theme.canvasSubtle
+        fillActive: Theme.canvasInset
+        edge: Theme.borderDefault
+    }
+
+    // 只用来问系统"这个族到底有没有"：fontInfo.family 给的是匹配结果，不是请求值。
+    Text { id: uiFontProbe; visible: false; text: "Aa"; font.family: Theme.fontFamilyUi; font.pixelSize: Theme.fontSizeBody }
+    Text { id: iconFontProbe; visible: false; text: Theme.iconCheck; font.family: Theme.fontFamilyIcon; font.pixelSize: Theme.fontSizeBody }
+
+    // tnum 有没有生效：等宽字形下 1111 与 0000 同宽，比例字形下 1 比 0 窄。
+    Text { id: onesProportional; visible: false; text: "1111"; font.family: Theme.fontFamilyUi; font.pixelSize: Theme.fontSizeBody }
+    Text { id: zerosProportional; visible: false; text: "0000"; font.family: Theme.fontFamilyUi; font.pixelSize: Theme.fontSizeBody }
+    Text { id: onesTabular; visible: false; text: "1111"; font.family: Theme.fontFamilyUi; font.pixelSize: Theme.fontSizeBody; font.features: Theme.fontFeaturesTabular }
+    Text { id: zerosTabular; visible: false; text: "0000"; font.family: Theme.fontFamilyUi; font.pixelSize: Theme.fontSizeBody; font.features: Theme.fontFeaturesTabular }
+    TextMetrics { id: onesProportionalMetrics; font: onesProportional.font; text: onesProportional.text }
+    TextMetrics { id: zerosProportionalMetrics; font: zerosProportional.font; text: zerosProportional.text }
+    TextMetrics { id: onesTabularMetrics; font: onesTabular.font; text: onesTabular.text }
+    TextMetrics { id: zerosTabularMetrics; font: zerosTabular.font; text: zerosTabular.text }
+
+    Text {
+        id: labelBody
+        visible: false
+        text: "条目标题"
+        font.family: Theme.fontFamilyUi
+        font.pixelSize: Theme.fontSizeBody
+        font.contextFontMerging: true
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Theme.lineHeightBody
+    }
+
+    // ui.md 颜色表逐行落地值：QML 属性名 / 浅色 / 深色。改契约就得改这里，跑偏当场红。
+    readonly property var contractColors: [
+        ["canvasDefault", "#ffffff", "#0d1117"],
+        ["canvasSubtle", "#f6f8fa", "#151b23"],
+        ["canvasInset", "#f6f8fa", "#010409"],
+        ["fgDefault", "#1f2328", "#f0f6fc"],
+        ["fgMuted", "#59636e", "#9198a1"],
+        ["fgDisabled", "#818b98", "#656c76"],
+        ["fgOnEmphasis", "#ffffff", "#ffffff"],
+        ["borderDefault", "#d1d9e0", "#3d444d"],
+        ["borderMuted", "#d1d9e0b3", "#3d444db3"],
+        ["borderTransparent", "#ffffff00", "#00000000"],
+        ["accentFg", "#0969da", "#4493f8"],
+        ["accentEmphasis", "#0969da", "#1f6feb"],
+        ["accentMuted", "#ddf4ff", "#388bfd1a"],
+        ["successFg", "#1a7f37", "#3fb950"],
+        ["successMuted", "#dafbe1", "#2ea04326"],
+        ["dangerFg", "#d1242f", "#f85149"],
+        ["dangerMuted", "#ffebe9", "#f851491a"],
+        ["severeFg", "#bc4c00", "#db6d28"],
+        ["severeMuted", "#fff1e5", "#db6d281a"],
+        ["attentionFg", "#9a6700", "#d29922"],
+        ["doneFg", "#8250df", "#ab7df8"],
+        ["doneMuted", "#fbefff", "#ab7df826"],
+        ["neutralEmphasis", "#59636e", "#656c76"],
+        ["neutralMuted", "#818b981f", "#656c7633"],
+        ["buttonDefaultBg", "#f6f8fa", "#212830"],
+        ["buttonDefaultBgHover", "#eff2f5", "#262c36"],
+        ["buttonDefaultBgActive", "#e6eaef", "#2a313c"],
+        ["buttonDefaultFg", "#25292e", "#f0f6fc"],
+        ["buttonDefaultBorder", "#d1d9e0", "#3d444d"],
+        ["buttonInvisibleBgHover", "#818b981a", "#656c7633"],
+        ["buttonInvisibleBgActive", "#818b9826", "#656c7640"],
+        ["rowHover", "#818b981a", "#656c7633"],
+        ["thumbnailScrim", "#00000099", "#000000b3"]
+    ]
+
+    // 亮度：只用来断言"浅色越按越暗、深色越按越亮"，不给界面用。
+    function luminance(c) {
+        return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+    }
+
+    // ui.md 抄的是 Primer/CSS 的 #RRGGBBAA，Qt 的 8 位十六进制是 #AARRGGBB：
+    // 断言前把契约里的字符串换序，两边才可比。
+    function qtArgb(css) {
+        return css.length === 9 ? "#" + css.substring(7, 9) + css.substring(1, 7) : css
+    }
+
+    // column：1 = 浅色，2 = 深色
+    function checkColumn(column) {
+        for (var i = 0; i < contractColors.length; ++i) {
+            var row = contractColors[i]
+            var actual = Theme[row[0]]
+            verify(actual !== undefined, row[0] + " 在 Theme 里不存在")
+            verify(Qt.colorEqual(actual, qtArgb(row[column])),
+                   row[0] + " 应为 " + row[column] + "（Qt 写法 " + qtArgb(row[column]) + "），实为 " + actual)
+        }
+    }
+
+    // 契约表逐行对上，浅/深两套都验。
+    function test_color_tokens_match_contract() {
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Light
+        compare(Theme.dark, false)
+        checkColumn(1)
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
+        compare(Theme.dark, true)
+        checkColumn(2)
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
+    }
+
+    // 切主题不重启即变色：colorScheme 一写，token 与控件上派生出来的颜色当场跟着变
+    // （是活绑定，不是启动时算好的常量）。
+    function test_scheme_switch_rebinds_live() {
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Light
+        // 存字符串而不是 color：var 里放 QML 值类型是活引用，会跟着主题一起变，
+        // 那样"切换前后不同"这条断言永远为假。
+        var lightCanvas = String(Theme.canvasDefault)
+        var lightAccent = String(Theme.accentEmphasis)
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
+        verify(lightCanvas !== String(Theme.canvasDefault), "切到深色后 canvas.default 必须当场变")
+        verify(Qt.colorEqual(Theme.canvasDefault, "#0d1117"))
+        verify(lightAccent !== String(Theme.accentEmphasis), "切到深色后 accent.emphasis 必须当场变")
+        verify(Qt.colorEqual(buttonPrimary.fillRest, Theme.accentEmphasis), "控件上的派生色也要跟着换")
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
+    }
+
+    // 主按钮由 accent.emphasis 派生，不取 Primer 的绿色 button-primary。
+    function test_primary_button_derives_from_accent() {
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Light
+        verify(Qt.colorEqual(Theme.buttonPrimaryBg, Theme.accentEmphasis))
+        verify(Qt.colorEqual(Theme.buttonPrimaryFg, Theme.fgOnEmphasis))
+        verify(Qt.colorEqual(Theme.buttonBgDisabled, Theme.fgDisabled))
+        // Primer 的 button-primary-bgColor-rest 是绿的 #1f883d，一律不许出现。
+        verify(!Qt.colorEqual(Theme.buttonPrimaryBg, "#1f883d"))
+        verify(luminance(Theme.buttonPrimaryBgHover) < luminance(Theme.buttonPrimaryBg), "浅色 hover 该比 rest 暗")
+        verify(luminance(Theme.buttonPrimaryBgActive) < luminance(Theme.buttonPrimaryBgHover), "浅色 active 该比 hover 暗")
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
+        verify(Qt.colorEqual(Theme.buttonPrimaryBg, Theme.accentEmphasis))
+        // Primer 深色那一档是 #238636，同样不许出现。
+        verify(!Qt.colorEqual(Theme.buttonPrimaryBg, "#238636"))
+        verify(luminance(Theme.buttonPrimaryBgHover) > luminance(Theme.buttonPrimaryBg),
+               "深色 accent 已接近底色，hover 只能提亮")
+        verify(luminance(Theme.buttonPrimaryBgActive) > luminance(Theme.buttonPrimaryBgHover), "深色 active 该比 hover 更亮")
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
+    }
+
+    // rest / hover / active / focus / disabled 五态：底色、叠加层、焦点环各归各位。
+    function test_five_states() {
+        // rest：叠加层与焦点环都不出现，底就是 rest 色
+        surface.hovered = false
+        surface.pressed = false
+        surface.focused = false
+        surface.interactive = true
+        compare(surface.overlay.opacity, 0)
+        compare(surface.ring.opacity, 0)
+        verify(Qt.colorEqual(surface.color, Theme.canvasDefault))
+        compare(surface.border.width, Theme.borderWidth)
+
+        // hover：叠加层淡入到 hover 色（动的是 opacity，不是 color）
+        surface.hovered = true
+        tryVerify(function () { return surface.overlay.opacity === 1 })
+        verify(Qt.colorEqual(surface.overlay.color, Theme.canvasSubtle))
+        compare(surface.ring.opacity, 0)
+
+        // active：同一层叠加换成 active 色
+        surface.pressed = true
+        verify(Qt.colorEqual(surface.overlay.color, Theme.canvasInset))
+
+        // focus：环显形，宿主边框仍是 1px（不许靠加粗表达焦点）
+        surface.focused = true
+        compare(surface.ring.opacity, 1)
+        compare(surface.ring.border.width, Theme.focusRingWidth)
+        compare(surface.border.width, Theme.borderWidth)
+
+        // disabled：悬停按压一律不出叠加层
+        surface.interactive = false
+        tryVerify(function () { return surface.overlay.opacity === 0 })
+        compare(surface.ring.opacity, 1, "禁用与聚焦是两件事，环不该跟着消失")
+
+        surface.interactive = true
+        surface.hovered = false
+        surface.pressed = false
+        surface.focused = false
+    }
+
+    // 真控件上的接线：down / enabled / 键盘焦点都可写，hovered 只读（只能真鼠标，那一格交给样张页）。
+    function test_control_states_are_wired() {
+        var primary = buttonPrimary.background
+
+        // rest
+        compare(primary.overlay.opacity, 0)
+        verify(Qt.colorEqual(primary.color, Theme.buttonPrimaryBg))
+        verify(Qt.colorEqual(buttonPrimary.labelColor, Theme.fgOnEmphasis))
+
+        // hover 的配色由标准底保证，这里只验透传
+        compare(primary.hovered, buttonPrimary.hovered)
+
+        // active
+        buttonPrimary.down = true
+        compare(primary.pressed, true)
+        verify(Qt.colorEqual(primary.overlay.color, Theme.buttonPrimaryBgActive))
+        buttonPrimary.down = false
+
+        // focus
+        buttonPrimary.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return buttonPrimary.visualFocus })
+        compare(primary.ring.opacity, 1)
+        compare(primary.ring.border.width, Theme.borderWidth * 2, "环是 2px 描边")
+        compare(primary.ring.width, primary.width + (Theme.focusRingOffset + Theme.focusRingWidth) * 2,
+                "环要比宿主外扩 offset+width 一圈")
+        compare(primary.ring.height, primary.height + (Theme.focusRingOffset + Theme.focusRingWidth) * 2)
+        compare(primary.border.width, Theme.borderWidth, "焦点不许靠加粗边框表达")
+        buttonPrimary.focus = false
+        tryVerify(function () { return !buttonPrimary.visualFocus })
+        compare(primary.ring.opacity, 0)
+
+        // disabled
+        buttonPrimary.enabled = false
+        compare(primary.interactive, false)
+        verify(Qt.colorEqual(buttonPrimary.fill, Theme.buttonBgDisabled))
+        buttonPrimary.enabled = true
+
+        // 文本框走 activeFocus：点一下就该显环，不必等键盘聚焦
+        var field = textField.background
+        compare(field.ring.opacity, 0)
+        textField.forceActiveFocus()
+        tryVerify(function () { return textField.activeFocus })
+        compare(field.ring.opacity, 1)
+        textField.focus = false
+    }
+
+    // 间距六档、圆角四档、边框 1px、动效三档：魔法数字的唯一出处。
+    function test_scale_tokens() {
+        compare([Theme.space1, Theme.space2, Theme.space3, Theme.space4, Theme.space5, Theme.space6],
+                [4, 8, 12, 16, 24, 32])
+        compare([Theme.radiusSm, Theme.radiusMd, Theme.radiusLg], [4, 6, 8])
+        compare(Theme.borderWidth, 1)
+        compare([Theme.focusRingWidth, Theme.focusRingOffset], [2, 2])
+        compare([Theme.durationFast, Theme.durationBase, Theme.durationSlow], [120, 180, 240])
+        compare(Theme.easingBezier, [0.2, 0, 0, 1])
+        compare([Theme.fontSizeMeta, Theme.fontSizeBody, Theme.fontSizeSection,
+            Theme.fontSizePageTitle, Theme.fontSizeDisplay], [12, 14, 16, 20, 24])
+        compare([Theme.fontWeightRegular, Theme.fontWeightSemibold], [400, 600])
+    }
+
+    // 字号一律 pixelSize（pointSize 会随 logicalDPI 漂），中英混排靠 contextFontMerging，
+    // 数字列用 tnum 才不会行间左右晃。
+    function test_typography_rules() {
+        var controls = [buttonPrimary, buttonGhost, buttonDanger, textField, comboBox, checkBox]
+        for (var i = 0; i < controls.length; ++i) {
+            var c = controls[i]
+            compare(c.font.pixelSize, Theme.fontSizeBody, "字号必须走 pixelSize 且取 body 档")
+            compare(c.font.contextFontMerging, true, "中英混排要开 contextFontMerging")
+            compare(c.font.family, Theme.fontFamilyUi)
+            compare(c.font.weight, Theme.fontWeightRegular)
+        }
+
+        // 两个字体族都必须真在这台机器上：Theme 启动时会报错退出，这里再给一条清楚的断言。
+        compare(uiFontProbe.fontInfo.family, Theme.fontFamilyUi, "系统里没有 UI 字体族")
+        compare(iconFontProbe.fontInfo.family, Theme.fontFamilyIcon, "系统里没有图标字体族")
+
+        verify(onesProportionalMetrics.advanceWidth < zerosProportionalMetrics.advanceWidth,
+               "前提：比例字形下 1 比 0 窄，否则这条 tnum 断言没有意义")
+        compare(onesTabularMetrics.advanceWidth, zerosTabularMetrics.advanceWidth)
+    }
+
+    // 行高走 FixedHeight：比例行高在 YaHei 上会白吞行高（win metrics 偏大）。
+    function test_fixed_line_height() {
+        compare(labelBody.lineHeightMode, Text.FixedHeight)
+        compare(labelBody.lineHeight, Theme.lineHeightBody)
+        compare([Theme.lineHeightMeta, Theme.lineHeightBody, Theme.lineHeightSection,
+            Theme.lineHeightPageTitle, Theme.lineHeightDisplay], [16, 20, 24, 28, 32])
+    }
+
+    // 命中区下限：图标按钮 24×24，工具条按钮 32 高。视觉尺寸可以更小，命中区不许缩。
+    function test_hit_areas() {
+        compare(buttonPrimary.implicitHeight, Theme.controlHeight)
+        compare(textField.implicitHeight, Theme.controlHeight)
+        compare(comboBox.implicitHeight, Theme.controlHeight)
+        verify(Theme.controlHeight >= Theme.hitAreaToolbar)
+
+        // 空文字的按钮就是图标按钮：只靠 padding 也必须撑到 24×24。
+        verify(buttonIconOnly.implicitWidth >= Theme.hitAreaIcon,
+               "图标按钮命中区宽 " + buttonIconOnly.implicitWidth + " < " + Theme.hitAreaIcon)
+        verify(buttonIconOnly.implicitHeight >= Theme.hitAreaIcon,
+               "图标按钮命中区高 " + buttonIconOnly.implicitHeight + " < " + Theme.hitAreaIcon)
+        verify(checkBox.implicitHeight >= Theme.hitAreaIcon)
+        compare(checkBox.indicator.implicitWidth, Theme.indicatorSize)
+        compare(progressBar.implicitHeight, Theme.trackHeight)
+        compare(scrollBar.implicitWidth, Theme.scrollBarThickness)
+    }
+
+    // 焦点环 = 2px 描边 + 2px 外偏移，环内透明。
+    function test_focus_ring_geometry() {
+        var outset = Theme.focusRingOffset + Theme.focusRingWidth
+        compare(ring.width, ringTarget.width + outset * 2)
+        compare(ring.height, ringTarget.height + outset * 2)
+        compare(ring.border.width, Theme.focusRingWidth)
+        compare(ring.radius, Theme.radiusMd + outset)
+        verify(Qt.colorEqual(ring.border.color, Theme.accentFg))
+        compare(ring.color.a, 0, "环内部必须透明，只留描边")
+    }
+
+    // 四变体的角色分工：ghost 静置透明（占位边框防跳版），danger 是填充型，primary 由 accent 派生。
+    function test_button_roles() {
+        compare(buttonGhost.fillRest.a, 0, "ghost 静置必须透明")
+        verify(Qt.colorEqual(buttonGhost.edgeColor, Theme.borderTransparent))
+        verify(Qt.colorEqual(buttonGhost.fillHover, Theme.buttonInvisibleBgHover))
+        verify(Qt.colorEqual(buttonGhost.fillActive, Theme.buttonInvisibleBgActive))
+        verify(Qt.colorEqual(buttonDanger.fillRest, Theme.buttonDangerBg))
+        verify(Qt.colorEqual(buttonDanger.fillRest, Theme.dangerFg))
+        verify(Qt.colorEqual(buttonPrimary.fillRest, Theme.accentEmphasis))
+        verify(Qt.colorEqual(buttonPrimary.edgeColor, Theme.accentEmphasis))
+
+        // 禁用态：填充型换底到 fg.disabled，ghost 保持透明只降字色。
+        buttonDanger.enabled = false
+        verify(Qt.colorEqual(buttonDanger.fill, Theme.buttonBgDisabled))
+        verify(Qt.colorEqual(buttonDanger.labelColor, Theme.fgOnEmphasis))
+        buttonDanger.enabled = true
+
+        buttonGhost.enabled = false
+        compare(buttonGhost.fill.a, 0)
+        verify(Qt.colorEqual(buttonGhost.labelColor, Theme.fgDisabled))
+        buttonGhost.enabled = true
+    }
+}

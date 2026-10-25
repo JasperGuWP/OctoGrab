@@ -1,0 +1,210 @@
+pragma Singleton
+
+import QtQuick
+
+// docs/design/ui.md 的 token 表在这里落成响应式属性。命名按 group.role → groupRole（ADR-0006）；
+// 一律扁平——嵌进 var 对象里的颜色不会随主题切换重绑。
+QtObject {
+    // ---- 主题 ----
+
+    // 跟随系统 colorScheme；设置页要覆盖时直接给 Qt.styleHints.colorScheme 赋值（Qt 6.8 起可写）。
+    // 该属性带 NOTIFY，所以下面每个 token 都是活绑定：切主题不用重启窗口。
+    readonly property bool dark: Qt.styleHints.colorScheme === Qt.ColorScheme.Dark
+
+    // ---- 字体族 ----
+
+    // UI 字体不探测也不回退：契约定的就是这个族，机器上没有就去装（Qt 会掉到 Tahoma，
+    // 那是环境问题，代码不替它兜）。tests/tst_visualfoundation.qml 里有一条断言盯着这件事。
+    //
+    // 写 Segoe UI Variable 而不是契约原文的 Segoe UI Variable Text：后者是可变字体的实例名，
+    // Qt 6.8 匹配不到（实测掉 Tahoma），总族名能匹配，实体 Regular / Semibold / Bold 三档都在。
+    readonly property string fontFamilyUi: "Segoe UI Variable"
+
+    // QML 的 font 值类型只有单值 family，没有 families，逗号列表实测也不生效
+    // （"甲, 乙" 直接掉到 Tahoma），所以中英混排只能靠 contextFontMerging 加系统回退
+    // （中文系统上落到 Microsoft YaHei UI），界面上不设第二个族。
+
+    // 图标字体同样不回退：Win10 只有 Segoe MDL2 Assets，没有 Segoe Fluent Icons，
+    // 那是环境缺字体，装上即可（两者共用同一批码点，装上哪个都能出字形）。
+    readonly property string fontFamilyIcon: "Segoe Fluent Icons"
+
+    // 路径与命令用等宽族；中文路径靠 contextFontMerging 回退。
+    readonly property string fontFamilyMono: "Cascadia Mono"
+
+    // 启动体检用，不参与选族。隐藏的 Text 不挂到场景也能解析出 fontInfo.family——
+    // 那是 Qt 的匹配结果，跟请求的族名一比就知道系统里到底有没有：
+    // 匹配不到时 Qt 会静默换成别的族（界面掉进 Tahoma、图标变豆腐块），画面上看不出原因。
+    readonly property Text probeUiFont: Text {
+        text: "Aa"
+        font.family: fontFamilyUi
+    }
+    readonly property Text probeIconFont: Text {
+        text: iconCheck
+        font.family: fontFamilyIcon
+    }
+    readonly property Text probeMonoFont: Text {
+        text: "Aa"
+        font.family: fontFamilyMono
+    }
+    // 保底字体：有字体库的 Windows 上一定在（Tahoma 从 NT 4 起就是系统字体）。
+    // 连它都解析不出来，说明这是个没有字体库的环境（-platform offscreen、精简 CI 镜像），
+    // 那不是"缺字体"，体检要跳过——否则 Qt.quit() 会掐死测试进程，而退出码 0 让 ctest 显示成通过。
+    readonly property Text probeBaselineFont: Text {
+        text: "Aa"
+        font.family: "Tahoma"
+    }
+    readonly property bool fontsAvailable: probeBaselineFont.fontInfo.family === "Tahoma"
+
+    Component.onCompleted: {
+        if (!fontsAvailable)
+            return
+
+        var missing = []
+        if (probeUiFont.fontInfo.family !== fontFamilyUi)
+            missing.push(fontFamilyUi + "（Qt 实际匹配到 " + probeUiFont.fontInfo.family + "）")
+        if (probeIconFont.fontInfo.family !== fontFamilyIcon)
+            missing.push(fontFamilyIcon + "（Qt 实际匹配到 " + probeIconFont.fontInfo.family + "）")
+        if (probeMonoFont.fontInfo.family !== fontFamilyMono)
+            missing.push(fontFamilyMono + "（Qt 实际匹配到 " + probeMonoFont.fontInfo.family + "）")
+        if (missing.length > 0) {
+            console.error("OctoGrab: 缺少字体族 " + missing.join("、") + "。装上再启动，本程序不做字体回退。")
+            Qt.quit()
+        }
+    }
+
+    readonly property var fontFeaturesTabular: ({ "tnum": 1 })
+
+    // ---- 图标字形 ----
+
+    // Segoe Fluent Icons 沿用了 Segoe MDL2 Assets 的码点，所以 Win10 回退过去字形不缺。
+    readonly property string iconCheck: "\ue73e"
+    readonly property string iconChevronDown: "\ue70d"
+
+    // ---- 字号五档 / 字重两档 / 行高 ----
+
+    readonly property int fontSizeMeta: 12
+    readonly property int fontSizeBody: 14
+    readonly property int fontSizeSection: 16
+    readonly property int fontSizePageTitle: 20
+    readonly property int fontSizeDisplay: 24
+
+    readonly property int fontWeightRegular: 400
+    // YaHei UI 只有 Regular 与 Bold 两档实体字重，请求 600 会匹配到实体 Bold（不是合成粗体）；
+    // 合成只发生在请求 500 这类没有对应字面的档位上，12–14px 中文会糊，所以不取 500/700 之间。
+    readonly property int fontWeightSemibold: 600
+
+    readonly property int lineHeightMeta: 16
+    readonly property int lineHeightBody: 20
+    readonly property int lineHeightSection: 24
+    readonly property int lineHeightPageTitle: 28
+    readonly property int lineHeightDisplay: 32
+
+    // ---- 间距六档 / 圆角四档 / 边框 ----
+
+    readonly property int space1: 4
+    readonly property int space2: 8
+    readonly property int space3: 12
+    readonly property int space4: 16
+    readonly property int space5: 24
+    readonly property int space6: 32
+
+    readonly property int radiusSm: 4
+    readonly property int radiusMd: 6
+    readonly property int radiusLg: 8
+    // Rectangle 会把 radius 夹到短边一半，给个大值即可当"全圆"用（状态圆点）。
+    readonly property int radiusFull: 999
+
+    readonly property int borderWidth: 1
+    readonly property int focusRingWidth: 2
+    readonly property int focusRingOffset: 2
+
+    // ---- 控件尺寸 ----
+
+    readonly property int controlHeight: 32
+    readonly property int controlImplicitWidth: 200
+    readonly property int indicatorSize: 16
+    readonly property int indicatorDashThickness: 2
+    readonly property int trackHeight: 4
+    readonly property int scrollBarThickness: 16
+
+    // 命中区下限：视觉尺寸可以更小，命中区不许缩。
+    readonly property int hitAreaIcon: 24
+    readonly property int hitAreaToolbar: 32
+
+    // ---- 动效 ----
+
+    readonly property int durationFast: 120
+    readonly property int durationBase: 180
+    readonly property int durationSlow: 240
+    readonly property var easingBezier: [0.2, 0, 0, 1]
+
+    // ---- 底、字、边框 ----
+    //
+    // 8 位十六进制在这里必须按 Qt 的 #AARRGGBB 写；ui.md 抄的是 Primer/CSS 的 #RRGGBBAA，
+    // 直接粘过来会把 alpha 当红通道（"#d1d9e0b3" 在 Qt 里是 alpha=0xd1 的 #d9e0b3 黄绿）。
+    // 行尾注释是 ui.md 里的原值，两边跑偏时照着对。
+
+    // 纯透明单独给一个 token：Qt.transparent 实测给出不透明黑（alpha=1），不能用。
+    readonly property color transparent: Qt.rgba(0, 0, 0, 0)
+
+    readonly property color canvasDefault: dark ? "#0d1117" : "#ffffff"
+    readonly property color canvasSubtle: dark ? "#151b23" : "#f6f8fa"
+    readonly property color canvasInset: dark ? "#010409" : "#f6f8fa"
+    readonly property color fgDefault: dark ? "#f0f6fc" : "#1f2328"
+    readonly property color fgMuted: dark ? "#9198a1" : "#59636e"
+    readonly property color fgDisabled: dark ? "#656c76" : "#818b98"
+    readonly property color fgOnEmphasis: dark ? "#ffffff" : "#ffffff"
+    readonly property color borderDefault: dark ? "#3d444d" : "#d1d9e0"
+    readonly property color borderMuted: dark ? "#b33d444d" : "#b3d1d9e0" // #3d444db3 / #d1d9e0b3
+    readonly property color borderTransparent: dark ? "#00000000" : "#00ffffff" // #00000000 / #ffffff00
+
+    // ---- 交互强调 ----
+
+    readonly property color accentFg: dark ? "#4493f8" : "#0969da"
+    readonly property color accentEmphasis: dark ? "#1f6feb" : "#0969da"
+    readonly property color accentMuted: dark ? "#1a388bfd" : "#ddf4ff" // #388bfd1a
+
+    // ---- 状态色 ----
+
+    readonly property color successFg: dark ? "#3fb950" : "#1a7f37"
+    readonly property color successMuted: dark ? "#262ea043" : "#dafbe1" // #2ea04326
+    readonly property color dangerFg: dark ? "#f85149" : "#d1242f"
+    readonly property color dangerMuted: dark ? "#1af85149" : "#ffebe9" // #f851491a
+    readonly property color severeFg: dark ? "#db6d28" : "#bc4c00"
+    readonly property color severeMuted: dark ? "#1adb6d28" : "#fff1e5" // #db6d281a
+    readonly property color attentionFg: dark ? "#d29922" : "#9a6700"
+    readonly property color doneFg: dark ? "#ab7df8" : "#8250df"
+    readonly property color doneMuted: dark ? "#26ab7df8" : "#fbefff" // #ab7df826
+    readonly property color neutralEmphasis: dark ? "#656c76" : "#59636e"
+    readonly property color neutralMuted: dark ? "#33656c76" : "#1f818b98" // #656c7633 / #818b981f
+
+    // ---- 按钮态 ----
+
+    readonly property color buttonDefaultBg: dark ? "#212830" : "#f6f8fa"
+    readonly property color buttonDefaultBgHover: dark ? "#262c36" : "#eff2f5"
+    readonly property color buttonDefaultBgActive: dark ? "#2a313c" : "#e6eaef"
+    readonly property color buttonDefaultFg: dark ? "#f0f6fc" : "#25292e"
+    readonly property color buttonDefaultBorder: dark ? "#3d444d" : "#d1d9e0"
+    readonly property color buttonInvisibleBgHover: dark ? "#33656c76" : "#1a818b98" // #656c7633 / #818b981a
+    readonly property color buttonInvisibleBgActive: dark ? "#40656c76" : "#26818b98" // #656c7640 / #818b9826
+
+    // 主按钮不取 Primer 的绿色 button-primary，一律由 accent.emphasis 派生（ui.md「偏离与新增」）。
+    // 浅色越按越深；深色的 accent 本就接近底色，只能反向提亮才看得出状态变化。
+    readonly property color buttonPrimaryBg: accentEmphasis
+    readonly property color buttonPrimaryBgHover: dark ? Qt.lighter(accentEmphasis, 1.25) : Qt.darker(accentEmphasis, 1.15)
+    readonly property color buttonPrimaryBgActive: dark ? Qt.lighter(accentEmphasis, 1.4) : Qt.darker(accentEmphasis, 1.3)
+    readonly property color buttonPrimaryFg: fgOnEmphasis
+
+    readonly property color buttonDangerBg: dangerFg
+    readonly property color buttonDangerBgHover: dark ? Qt.lighter(dangerFg, 1.2) : Qt.darker(dangerFg, 1.15)
+    readonly property color buttonDangerBgActive: dark ? Qt.lighter(dangerFg, 1.35) : Qt.darker(dangerFg, 1.3)
+    readonly property color buttonDangerFg: fgOnEmphasis
+
+    // 禁用态一律降到 fg.disabled（填充型换底，非填充型只换字色）。
+    readonly property color buttonBgDisabled: fgDisabled
+
+    // ---- 条目行与缩略图 ----
+
+    readonly property color rowHover: dark ? "#33656c76" : "#1a818b98" // #656c7633 / #818b981a
+    readonly property color thumbnailScrim: dark ? "#b3000000" : "#99000000" // #000000b3 / #00000099
+}

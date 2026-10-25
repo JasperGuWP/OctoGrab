@@ -23,6 +23,21 @@ target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+qt_add_executable(tst_visualfoundation
+    tst_visualfoundation.cpp
+)
+
+target_link_libraries(tst_visualfoundation PRIVATE
+    Qt6::QuickTest
+    Qt6::QuickControls2
+    octograb_ui
+)
+
+# 断言页 tst_visualfoundation.qml 从源码目录找（quick_test_main 的 sourceDir），不依赖当前工作目录。
+target_compile_definitions(tst_visualfoundation PRIVATE
+    OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
 foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter)
     add_test(NAME ${test} COMMAND ${test})
 
@@ -31,3 +46,22 @@ foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter)
         ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1"
     )
 endforeach()
+
+# 视觉契约的两个测试都跑真平台：offscreen 既不认 setColorScheme 覆盖（深色验不到），
+# 也没有字体库（字体族与 tnum 验不到）。代价是 ctest 时会闪窗口。
+add_test(NAME tst_visualfoundation COMMAND tst_visualfoundation)
+set_tests_properties(tst_visualfoundation PROPERTIES
+    ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1"
+)
+
+# 样张页：逐格移鼠标、按主题截图，落在 tests/shots/ 下供人工对照 ui.md。
+# 文件名不带 tst_ 前缀，quicktest 扫源码目录时不会把它当测试重复捡走，只能这样显式 -input。
+add_test(NAME gallery_preview
+    COMMAND tst_visualfoundation -input "${CMAKE_CURRENT_SOURCE_DIR}/gallery/preview.qml"
+)
+set_tests_properties(gallery_preview PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shots"
+    ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1"
+)
+
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shots")
