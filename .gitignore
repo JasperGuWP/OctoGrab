@@ -54,3 +54,6 @@ venv/
 # 操作系统
 Thumbs.db
 Desktop.ini
+
+# VS Code 的启动/任务配置写死了本机 Qt 路径，各机器自备，不入库
+.vscode/

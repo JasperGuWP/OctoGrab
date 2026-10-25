@@ -17,6 +17,9 @@
 - 全部测试：`scripts\devenv.bat ctest --preset msvc-ninja`
 - 单个测试（看逐条断言输出）：`scripts\devenv.bat ctest --test-dir build/msvc-ninja -R tst_applicationservice -V`
 - 运行 GUI：`build\msvc-ninja\octograb.exe`（同样要在 devenv 环境里，Qt DLL 才在 PATH 上）
+- VS 2026 里 F5 调 GUI：先在交互式 shell 里 `start` 一个 `devenv.exe`（VS 继承 Qt 的 PATH 与
+  `CMAKE_PREFIX_PATH`），打开本文件夹、配置选 `msvc-ninja`、启动项选 octograb。VS 自带的
+  `x64-Debug` 配置不走 devenv 环境，找不到 Qt，别用。VS 断点只覆盖 C++，QML 靠日志与测试。
 - 交互式 shell：`scripts\devenv.bat` 不带参数
 
 没有包管理器。唯一依赖是 Qt 6.8.3 的 `msvc2022_64`（Qt Online Installer 安装），靠 `CMAKE_PREFIX_PATH` 定位。`devenv.bat` 默认 `C:\Qt\6.8.3\msvc2022_64` 与 Visual Studio 2026 Community，可用 `OCTOGRAB_QTDIR` / `OCTOGRAB_VSPATH` 覆盖。
