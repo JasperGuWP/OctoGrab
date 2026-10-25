@@ -6,7 +6,7 @@
 
 工程骨架已就位（票 01）：Qt 6.8 LTS + MSVC（VS 2026 工具集）+ CMake/Ninja + C++20，CTest 接入 Qt Test，应用服务层主接缝与适配器注入点已可测。本文件刻意精简，随决策落地逐节填充。
 
-不要在此添加目录树或代码风格段落。领域词汇见 `CONTEXT.md`，已敲定的决策见 `docs/adr/`，工程约定见 `docs/agents/`。
+不要在此添加目录树或代码风格段落。领域词汇见 `CONTEXT.md`，已敲定的决策见 `docs/adr/`，工程约定见 `docs/agents/`，界面契约（颜色/字体/密度/组件归属）见 `docs/design/ui.md`。
 
 ## 命令
 

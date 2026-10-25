@@ -2,7 +2,7 @@
 
 **What to build:** 第一个真后端纵切：粘贴 YouTube 链接 → 路由到 yt-dlp 适配器 → 子进程解析出条目（标题、时长、大小、分辨率）→ 选档位（本票只做 yt-dlp 的参数翻译）→ 下载并显示进度 → 产物从临时区移入库目录、按统一模板命名并写 sidecar → 媒体库列表可见且带出处。yt-dlp 可执行文件位置本票由设置项手动指定。
 
-**Blocked by:** 01 — 工程骨架与主接缝测试 harness
+**Blocked by:** 01 — 工程骨架与主接缝测试 harness, 10 — 视觉地基
 
 **Status:** ready-for-agent
 
