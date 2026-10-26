@@ -86,6 +86,13 @@ description: Qt 6.8 QML 视觉层已实测确认的陷阱与验证手法——�
   阴影被裁没；关掉 autoPadding 手工给 `paddingRect` 会出一圈硬边；`anchors.centerIn` 交给
   autoPadding 则什么都不画。票 10 最终按 ui.md 的退路降级成纯边框分层。要再用 MultiEffect，
   先拿样张页的阴影格验一遍再写进控件。
+- **Basic 的 `TabBar` 会把不足一屏的 tab 均分拉宽**（票 03 实测）：它的 contentItem 是 ListView，
+  窗口一撑开四个 tab 各占四分之一，选中指示条变成 250px 宽的蓝条。给 `TabButton` 显式
+  `width: implicitWidth` 才钉得住。也别想着把 contentItem 换成 `Row` 省事：TabBar 的按钮在
+  `contentModel`（ObjectModel）里，**只有 view 会领养它们**，Row 当 contentItem 的结果是
+  一个 tab 都不画。
+- **图标码点别信记忆，`E72C` 是刷新不是播放**（ui.md 的候选清单就写错过，票 03 在真窗口抓到）。
+  播放是 `E768`。新码点进 Theme 之前先在真窗口或样张页看一眼字形。
 
 ## 测试
 

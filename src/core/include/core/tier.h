@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 #include <QString>
 
 namespace octograb {
@@ -20,6 +22,17 @@ inline QString mediaTypeName(MediaType mediaType)
         return QStringLiteral("audio");
     }
     return {};
+}
+
+// 名字 → 枚举，读回 sidecar 时用。认不出的名字返回 std::nullopt：类型是分类 tabs 的依据，
+// 猜错会把音频列进视频里，所以宁可这条不索引。
+inline std::optional<MediaType> mediaTypeForName(const QString &name)
+{
+    if (name == mediaTypeName(MediaType::Video))
+        return MediaType::Video;
+    if (name == mediaTypeName(MediaType::Audio))
+        return MediaType::Audio;
+    return std::nullopt;
 }
 
 // 画质档。名字直接写分辨率数字，不写 4K / Full HD 这类营销叫法：

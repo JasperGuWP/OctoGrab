@@ -5,6 +5,7 @@
 #include <QAbstractListModel>
 #include <QHash>
 #include <QList>
+#include <QStringList>
 #include <QVariant>
 
 #include <core/backendadapter.h>
@@ -12,9 +13,11 @@
 
 namespace octograb {
 
-// 第一屏那一个通栏列表的行集合。ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个
+// 通栏列表的行集合。ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个
 // 常驻列表——所以行是「解析结果 ∪ 库条目」，键为平台 + 内容 ID，顺序按首次出现，之后不乱跳
 // （行号会跳的列表点不准）。
+//
+// 分类与搜索在这一层过滤：界面上看得见的是过滤后的行，递进来的行号也是过滤后的行号。
 //
 // 这一层只依赖 QtCore：QML_ELEMENT 不在这里（在 AppSession），所以无 GUI 的测试能直接跑；
 // 界面通过 QAbstractItemModel* 用它，不需要注册类型。
@@ -45,6 +48,20 @@ public:
     static inline const QString stateDownloading = QStringLiteral("downloading");
     static inline const QString stateLibrary = QStringLiteral("library");
 
+    // 分类 tabs。播放列表与频道在 v0.1 没有数据源（合集信息要等票 05 才进 sidecar），
+    // 所以这里没有它们：做出来就是两个永远为空的分类。
+    enum class Category {
+        All,
+        Video,
+        Audio,
+        Processed,
+    };
+
+    // tab 的显示名与「下标 → 分类」出自同一张表，两边不可能跑偏（与 tierchoices 同一个做法）。
+    static QStringList categoryLabels();
+    static std::optional<Category> categoryAt(int index);
+    static int defaultCategoryIndex();
+
     explicit EntryListModel(QObject *parent = nullptr);
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -55,11 +72,16 @@ public:
     // 出处与库路径只有入库后才有值。
     void sync(const QList<MediaEntry> &resolvedEntries, const QList<MediaEntry> &libraryEntries);
 
+    // 过滤条件，两者叠加：先按分类筛，再按搜索词筛。搜索按标题与作者，大小写不算。
+    void setCategory(Category category);
+    void setSearchText(const QString &text);
+
     // 用户点了下载：进度事件还没来之前，行上就得先是下载态，否则还能再点一次。
     void markDownloading(int row);
     void applyProgress(const DownloadProgress &progress);
 
-    // 下载要的是完整条目（服务层按 sourceUrl 重新路由），界面只递行号。
+    // 下载、播放、打开位置、删除要的都是完整条目（服务层按 sourceUrl 重新路由、
+    // 库按 libraryPath 认条目），界面只递行号。
     std::optional<MediaEntry> entryAt(int row) const;
 
 private:
@@ -72,9 +94,18 @@ private:
         QString speedText;
     };
 
-    int rowFor(const QString &platform, const QString &contentId) const;
+    bool matches(const Row &row) const;
+    QList<int> visibleSourceRows() const;
+    void applyFilter();
+    int sourceRowFor(const QString &platform, const QString &contentId) const;
+    int visibleRowFor(int sourceRow) const;
 
     QList<Row> m_rows;
+    // 暴露给界面的行，值是 m_rows 的下标。被过滤掉的行仍然留在 m_rows 里：
+    // 它的进度事件还在来，换个分类回来时状态得是对的。
+    QList<int> m_visible;
+    Category m_category = Category::All;
+    QString m_searchText;
 };
 
 } // namespace octograb

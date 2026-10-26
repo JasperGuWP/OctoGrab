@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtTest
 import OctoGrab.UI
 
@@ -178,6 +179,108 @@ TestCase {
         model: tierModel
     }
 
+    // 票 03 新控件的样张：整列放在窗口左外侧（x 为负），不混进整页图，单独抓这一列。
+    // grabToImage 按子树离屏渲染，位置在不在窗口里都抓得到。
+    Column {
+        id: ticket03Demos
+        x: -600
+        y: 0
+        spacing: Theme.space3
+
+        // tab 行：容器底 + 选中项的字色与下沿指示条。底跟着 tab 自己的宽度走，
+        // 样张里不假装有一整条工具行（整条的样子看真窗口与票 03 的验收记录）。
+        Rectangle {
+            width: tabBarDemo.implicitWidth + Theme.space1 * 2
+            height: Theme.controlHeight + Theme.space2
+            color: Theme.canvasSubtle
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.borderWidth
+                color: Theme.borderDefault
+            }
+
+            TabBar {
+                id: tabBarDemo
+
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.space1
+                anchors.bottom: parent.bottom
+                currentIndex: 0
+                TabButton { text: "全部" }
+                TabButton { text: "视频" }
+                TabButton { text: "音频" }
+                TabButton { text: "已处理" }
+            }
+        }
+
+        // 行尾动作：静置 / 危险 / 禁用 / 键盘聚焦（聚焦那枚在抓图前 forceActiveFocus）。
+        Row {
+            spacing: Theme.space2
+            height: Theme.hitAreaIcon
+
+            IconButton { glyph: Theme.iconPlay; text: "播放" }
+            IconButton { glyph: Theme.iconFolder; text: "打开所在位置" }
+            IconButton { glyph: Theme.iconDelete; text: "删除"; danger: true }
+            IconButton { glyph: Theme.iconDelete; text: "删除"; danger: true; enabled: false }
+            IconButton { id: ibFocusDemo; glyph: Theme.iconFolder; text: "打开所在位置" }
+        }
+
+        Rectangle {
+            width: 460
+            height: 180
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EmptyState {
+                anchors.fill: parent
+                title: "库里还没有条目"
+                hint: "粘贴一条链接开始下载。"
+            }
+        }
+    }
+
+    // 删除确认对话框样张：模态遮罩与居中位置要在整窗上看。
+    Dialog {
+        id: dialogDemo
+        anchors.centerIn: parent
+        title: "删除这个条目？"
+
+        contentItem: ColumnLayout {
+            spacing: Theme.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: "「测试标题 117」的媒体文件与元数据会一起从库目录删掉，不进回收站。"
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeBody
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightBody
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.space2
+
+                Button {
+                    text: "取消"
+                }
+
+                Button {
+                    role: Button.Danger
+                    text: "删除"
+                }
+            }
+        }
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -237,13 +340,24 @@ TestCase {
             popupCombo.popup.close()
             wait(300)
 
+            // 票 03 的新控件：焦点环那枚先真聚焦，再整列抓；对话框要连模态遮罩一起抓整窗。
+            ibFocusDemo.forceActiveFocus(Qt.TabFocusReason)
+            wait(300)
+            grabItem(ticket03Demos, "ticket03-controls-" + schemes[s].name + ".png")
+
+            dialogDemo.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem, "ticket03-dialog-" + schemes[s].name + ".png")
+            dialogDemo.close()
+            wait(300)
+
             grabItem(page, "page-" + schemes[s].name + ".png")
         }
 
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 4   // 每主题 popup 与整页各一张
+        var expected = 8   // 每主题 popup、整页、票 03 控件列与对话框各一张
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

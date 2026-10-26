@@ -7,6 +7,10 @@ namespace octograb {
 ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
     : QObject(parent), m_library(std::move(library))
 {
+    // 启动即重建：库目录是唯一事实来源，内存索引只是它的缓存，所以每次起来都从目录扫一遍，
+    // 不继承上一次进程留下的任何状态。放在构造函数里而不是留给调用方，是因为忘掉这一步的
+    // 后果是「库看起来空了」，而不是一个报错。
+    m_library.rebuild();
 }
 
 void ApplicationService::addAdapter(BackendAdapter *adapter)
@@ -90,6 +94,15 @@ bool ApplicationService::download(const MediaEntry &entry, const TierSelection &
         return false;
 
     adapter->download(entry, tier);
+    return true;
+}
+
+bool ApplicationService::removeFromLibrary(const QString &libraryPath)
+{
+    if (!m_library.remove(libraryPath))
+        return false;
+
+    emit libraryChanged();
     return true;
 }
 

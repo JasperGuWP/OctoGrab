@@ -79,6 +79,7 @@
 - **`[本项目偏离]` `buttonDanger*` 同理，由 `danger.fg` 派生**（填充型，字色 `fg.onEmphasis`）。禁用态一律降到 `fg.disabled`：填充型换底、字留 `fg.onEmphasis`（灰字压灰底等于没字）；非填充型只换字色。
 - **`[本项目新增]` `row.hover` / `rowHover`**：浅 `#818b981a`、深 `#656c7633`。与 Primer 的 `button-invisible-bgColor-hover` 同值，单独立名是为了条目行不借用按钮的语义。
 - **`[本项目新增]` `thumbnail.scrim` / `thumbnailScrim`**：浅 `#00000099`、深 `#000000b3`。缩略图上时长角标的底与下沿进度条的衬底。Primer 没有图片遮罩类 token。
+- **`[本项目新增]` `overlay.backdrop` / `overlayBackdrop`**：与 `thumbnail.scrim` 同值（浅 `#00000099`、深 `#000000b3`），模态对话框背后那一层。Primer 的 `overlayColor-backdrop` 定契约时取不到，按已实测的同族黑遮罩值定；与缩略图遮罩同值不是偷懒——两者都是"压在内容上的黑遮罩"，深浅两档已经验过对比度。
 - GitHub 品牌绿 `#0FBF3E` **不进功能色**，只出现在应用图标、标题栏与空态插画的品牌位。品牌灰阶（`#F2F5F3` 等）带绿相，是营销用色，不作 UI 中性色。
 
 ## 字体
@@ -108,7 +109,7 @@
 
 **控件高度统一 32px**（= 工具条按钮命中区下限）；图标按钮命中区下限 24×24——视觉尺寸可以更小，命中区不许缩。
 
-**控件尺寸档**（票 10 落地，跨票不变）：TextField / ComboBox / ProgressBar 的隐式宽 200；勾选框方块 16；进度条轨道 4；滚动条 16（含 4px 内边距，滑块 8）；半选横杠 2。
+**控件尺寸档**（票 10 落地，跨票不变）：TextField / ComboBox / ProgressBar 的隐式宽 200；勾选框方块 16；进度条轨道 4；滚动条 16（含 4px 内边距，滑块 8）；半选横杠 2；tab 指示条 2（票 03）。
 
 **圆角四档**：`radius.sm`=4（徽章、输入框内小元素、**缩略图固定用这一档**）、`radius.md`=6（按钮、Card）、`radius.lg`=8（对话框、弹出面板）、`radius.full`（状态圆点）。16:9 小图用 8px 圆角会啃掉一圈画面。
 
@@ -162,7 +163,7 @@
 
 **基础层**（对 Basic style 的 visual 覆写，无领域知识）：Button（primary / default / ghost / danger 四种角色变体）、IconButton、TextField、ComboBox、CheckBox、ProgressBar、TabBar、Menu、Dialog、ToolTip、ScrollBar、Card。
 
-**基础层内部件（不是控件，不给票面直接用）**：`ControlSurface`（标准底：1px 边框 + 圆角 + 悬停/按压叠加层 + 焦点环）与 `FocusRing`（2px 描边 + 2px 外偏移）。基础层控件的背景一律用 `ControlSurface`——焦点环跟着底走，忘画环和忘画底是同一件事，而后者一眼就看得见。
+**基础层内部件（不是控件，不给票面直接用）**：`ControlSurface`（标准底：1px 边框 + 圆角 + 悬停/按压叠加层 + 焦点环）与 `FocusRing`（2px 描边 + 2px 外偏移）。基础层控件的背景一律用 `ControlSurface`——焦点环跟着底走，忘画环和忘画底是同一件事，而后者一眼就看得见。`TabButton` 是 `TabBar` 的按钮部分（票 03），同属内部件：票面要 tab 就写 `TabBar` 里放 `TabButton`，不单独拿 `TabButton` 当普通按钮用。
 
 **ComboBox 只支持选择型**：`editable` 走不通（Basic 的可编辑 contentItem 是 `T.TextField` 加 palette 配色，与 Theme 是两套来源）。要可编辑输入用 TextField。
 
@@ -189,7 +190,7 @@
 - 品牌标识与状态图形自绘 SVG 打进 qrc（Qt 自带 SVG 图像格式插件，`windeployqt` 会自动带上）。
 - **不打包第三方图标集**（Lucide / Tabler / Font Awesome）：AGENTS.md 规定不新增依赖，票 02–09 没有一票要求图标库。
 - **不要用 `AbstractButton.icon` 的 `icon.name`**：它走 `QIcon::fromTheme`，依赖 freedesktop 图标主题，Windows 上默认没有，结果是图标静默变空白、按钮只剩内边距。图标一律用 `Label` + 字形码点，作为 `contentItem` 的一部分自己摆。
-- 图标码点清单初版（Segoe Fluent Icons 与 Segoe MDL2 Assets 实测都覆盖这些码点，回退只换字形风格不换码点）：已用 `E70D` 下拉箭头、`E73E` 勾；票 02 起候选 `E711` 关闭/清除、`E72C` 播放、`E74D` 删除、`E777` 设置、`E838` 文件夹、`E8CB` 链接、`E946` 信息、`E9CE` 警告。平台标识一律用文字（YouTube / 抖音 / 视频号），不做平台 logo——参考图的频道名也是文字，且省掉商标问题。
+- 图标码点清单初版（Segoe Fluent Icons 与 Segoe MDL2 Assets 实测都覆盖这些码点，回退只换字形风格不换码点）：已用 `E70D` 下拉箭头、`E73E` 勾、`E768` 播放、`E74D` 删除、`E838` 文件夹（后三个票 03 的行尾动作）；候选 `E711` 关闭/清除、`E777` 设置、`E8CB` 链接、`E946` 信息、`E9CE` 警告。**初版把播放写成 `E72C`，那是刷新**——票 03 在真窗口抓到字形不对后改正。平台标识一律用文字（YouTube / 抖音 / 视频号），不做平台 logo——参考图的频道名也是文字，且省掉商标问题。
 
 ## 无障碍
 

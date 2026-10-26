@@ -1,11 +1,16 @@
 #include <core/medialibrary.h>
 
+#include <algorithm>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QUrl>
+
+#include <core/backendid.h>
 
 namespace octograb {
 
@@ -18,6 +23,24 @@ constexpr int kMaxAuthorLength = 40;
 constexpr int kMaxBaseNameLength = 150;
 
 const QString kSidecarSuffix = QStringLiteral("json");
+
+// sidecar 的键名，写与读共用这一组常量。两边各抄一遍字面量的话，对不上时重建不报错，
+// 只是静默丢掉那个字段——比报错更难查。
+const QString kKeyPlatform = QStringLiteral("platform");
+const QString kKeyContentId = QStringLiteral("contentId");
+const QString kKeyTitle = QStringLiteral("title");
+const QString kKeySourceUrl = QStringLiteral("sourceUrl");
+const QString kKeyThumbnailUrl = QStringLiteral("thumbnailUrl");
+const QString kKeyMediaType = QStringLiteral("mediaType");
+const QString kKeyFileName = QStringLiteral("fileName");
+const QString kKeyAuthor = QStringLiteral("author");
+const QString kKeyDurationSeconds = QStringLiteral("durationSeconds");
+const QString kKeySizeBytes = QStringLiteral("sizeBytes");
+const QString kKeyResolutionHeight = QStringLiteral("resolutionHeight");
+const QString kKeyUploadDate = QStringLiteral("uploadDate");
+const QString kKeyProvenance = QStringLiteral("provenance");
+const QString kKeyBackend = QStringLiteral("backend");
+const QString kKeyWatermarkFree = QStringLiteral("watermarkFree");
 
 // Windows 会静默吃掉文件名末尾的点与空格，留着就会与 sidecar 的主名对不上。
 void stripTrailingDotsAndSpaces(QString &text)
@@ -93,32 +116,32 @@ bool writeSidecar(const QString &sidecarPath,
                   const QString &mediaFileName)
 {
     QJsonObject sidecar;
-    sidecar.insert(QStringLiteral("platform"), entry.platform);
-    sidecar.insert(QStringLiteral("contentId"), entry.contentId);
-    sidecar.insert(QStringLiteral("title"), entry.title);
-    sidecar.insert(QStringLiteral("sourceUrl"), entry.sourceUrl.toString());
+    sidecar.insert(kKeyPlatform, entry.platform);
+    sidecar.insert(kKeyContentId, entry.contentId);
+    sidecar.insert(kKeyTitle, entry.title);
+    sidecar.insert(kKeySourceUrl, entry.sourceUrl.toString());
     // 缩略图地址跟着一起存：票 03 只靠扫描库目录重建索引，不存就重建不出条目行的图。
     if (entry.thumbnailUrl.isValid())
-        sidecar.insert(QStringLiteral("thumbnailUrl"), entry.thumbnailUrl.toString());
-    sidecar.insert(QStringLiteral("mediaType"), mediaTypeName(entry.mediaType));
+        sidecar.insert(kKeyThumbnailUrl, entry.thumbnailUrl.toString());
+    sidecar.insert(kKeyMediaType, mediaTypeName(entry.mediaType));
     // 媒体文件名单独存一份：sidecar 与媒体文件同主名但不同扩展名，
     // 只靠 sidecar 自己的名字推不出媒体文件叫什么。
-    sidecar.insert(QStringLiteral("fileName"), mediaFileName);
+    sidecar.insert(kKeyFileName, mediaFileName);
     if (!entry.author.isEmpty())
-        sidecar.insert(QStringLiteral("author"), entry.author);
+        sidecar.insert(kKeyAuthor, entry.author);
     if (entry.durationSeconds.has_value())
-        sidecar.insert(QStringLiteral("durationSeconds"), *entry.durationSeconds);
+        sidecar.insert(kKeyDurationSeconds, *entry.durationSeconds);
     if (entry.sizeBytes.has_value())
-        sidecar.insert(QStringLiteral("sizeBytes"), *entry.sizeBytes);
+        sidecar.insert(kKeySizeBytes, *entry.sizeBytes);
     if (entry.resolutionHeight.has_value())
-        sidecar.insert(QStringLiteral("resolutionHeight"), *entry.resolutionHeight);
+        sidecar.insert(kKeyResolutionHeight, *entry.resolutionHeight);
     if (entry.uploadDate.has_value())
-        sidecar.insert(QStringLiteral("uploadDate"), entry.uploadDate->toString(Qt::ISODate));
+        sidecar.insert(kKeyUploadDate, entry.uploadDate->toString(Qt::ISODate));
 
     QJsonObject provenanceObject;
-    provenanceObject.insert(QStringLiteral("backend"), backendName(provenance.backend));
-    provenanceObject.insert(QStringLiteral("watermarkFree"), provenance.watermarkFree);
-    sidecar.insert(QStringLiteral("provenance"), provenanceObject);
+    provenanceObject.insert(kKeyBackend, backendName(provenance.backend));
+    provenanceObject.insert(kKeyWatermarkFree, provenance.watermarkFree);
+    sidecar.insert(kKeyProvenance, provenanceObject);
 
     // 缺的字段整段省略，不写 null：读回来的时候「没有这个键」就是「后端没报」。
     QSaveFile file(sidecarPath);
@@ -126,6 +149,68 @@ bool writeSidecar(const QString &sidecarPath,
         return false;
     file.write(QJsonDocument(sidecar).toJson(QJsonDocument::Indented));
     return file.commit();
+}
+
+// sidecar → 条目。键名与 writeSidecar 共用上面那一组常量。
+//
+// 读不出条目就返回 std::nullopt。「缺 sidecar」与「sidecar 读不懂」是同一种待遇：
+// 不索引、不报错、不猜——猜出来的字段会变成一个界面上看得见、库里其实没有的东西。
+std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
+{
+    QFile file(sidecarFile.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QJsonObject sidecar = QJsonDocument::fromJson(file.readAll()).object();
+
+    const QString platform = sidecar.value(kKeyPlatform).toString();
+    const QString contentId = sidecar.value(kKeyContentId).toString();
+    const QString fileName = sidecar.value(kKeyFileName).toString();
+    // 平台与内容 ID 是去重键的两半，fileName 是找到媒体文件的唯一线索：缺一个就认不出
+    // 这是哪条内容，索引里留着只会和别的条目撞键。
+    if (platform.isEmpty() || contentId.isEmpty() || fileName.isEmpty())
+        return std::nullopt;
+
+    const QString libraryPath = sidecarFile.dir().absoluteFilePath(fileName);
+    // 媒体文件不在了（用户在文件管理器里删掉了）：库目录是事实来源，索引跟着它走。
+    if (!QFileInfo::exists(libraryPath))
+        return std::nullopt;
+
+    const auto mediaType = mediaTypeForName(sidecar.value(kKeyMediaType).toString());
+    if (!mediaType)
+        return std::nullopt;
+
+    const QJsonObject provenanceObject = sidecar.value(kKeyProvenance).toObject();
+    const auto backend = backendIdForName(provenanceObject.value(kKeyBackend).toString());
+    if (!backend)
+        return std::nullopt;
+
+    MediaEntry entry;
+    entry.platform = platform;
+    entry.contentId = contentId;
+    entry.title = sidecar.value(kKeyTitle).toString();
+    entry.sourceUrl = QUrl{sidecar.value(kKeySourceUrl).toString()};
+    entry.thumbnailUrl = QUrl{sidecar.value(kKeyThumbnailUrl).toString()};
+    entry.mediaType = *mediaType;
+
+    // 存在的键才读：没有这个键就是「后端没报」，字段留在 nullopt 上，不填零值。
+    if (sidecar.contains(kKeyAuthor))
+        entry.author = sidecar.value(kKeyAuthor).toString();
+    if (sidecar.contains(kKeyDurationSeconds))
+        entry.durationSeconds = sidecar.value(kKeyDurationSeconds).toVariant().toLongLong();
+    if (sidecar.contains(kKeySizeBytes))
+        entry.sizeBytes = sidecar.value(kKeySizeBytes).toVariant().toLongLong();
+    if (sidecar.contains(kKeyResolutionHeight))
+        entry.resolutionHeight = sidecar.value(kKeyResolutionHeight).toInt();
+    // 解析不出来的日期当成没有：存一个无效的 QDate 进去，界面就得多判一种「有值但没意义」。
+    if (const QDate uploadDate =
+            QDate::fromString(sidecar.value(kKeyUploadDate).toString(), Qt::ISODate);
+        uploadDate.isValid())
+        entry.uploadDate = uploadDate;
+
+    entry.provenance = Provenance{*backend,
+                                  provenanceObject.value(kKeyWatermarkFree).toBool()};
+    entry.libraryPath = libraryPath;
+    return entry;
 }
 
 } // namespace
@@ -143,6 +228,23 @@ const QString &MediaLibrary::directory() const
 const QList<MediaEntry> &MediaLibrary::entries() const
 {
     return m_entries;
+}
+
+void MediaLibrary::rebuild()
+{
+    // QDir::Time 是「修改时间新的在前」，正好就是最近入库在前。按 sidecar 的时间排而不是
+    // 按媒体文件的时间：sidecar 是入库那一刻写下的新文件，媒体文件的时间会被移动、复制
+    // 与用户改动带偏。
+    const QFileInfoList sidecars = QDir(m_libraryDirectory).entryInfoList(
+        {QStringLiteral("*.") + kSidecarSuffix}, QDir::Files, QDir::Time);
+
+    QList<MediaEntry> rebuilt;
+    rebuilt.reserve(sidecars.size());
+    for (const QFileInfo &sidecarFile : sidecars) {
+        if (auto entry = entryFromSidecar(sidecarFile))
+            rebuilt.append(std::move(*entry));
+    }
+    m_entries = std::move(rebuilt);
 }
 
 std::optional<MediaEntry> MediaLibrary::ingest(const MediaEntry &candidate,
@@ -184,8 +286,35 @@ std::optional<MediaEntry> MediaLibrary::ingest(const MediaEntry &candidate,
     MediaEntry ingested = candidate;
     ingested.provenance = provenance;
     ingested.libraryPath = destination;
-    m_entries.append(ingested);
+    // 插在最前面：entries() 的顺序是最近入库在前，与 rebuild 扫描出来的顺序一致，
+    // 否则同一个库在重启前后会翻个个儿。
+    m_entries.prepend(ingested);
     return ingested;
+}
+
+bool MediaLibrary::remove(const QString &libraryPath)
+{
+    const auto entry = std::ranges::find_if(m_entries,
+                                           [&libraryPath](const MediaEntry &candidate) {
+                                               return candidate.libraryPath == libraryPath;
+                                           });
+    if (entry == m_entries.end())
+        return false;
+
+    const QFileInfo mediaFile(libraryPath);
+    const QString sidecarPath =
+        mediaFile.dir().filePath(fileNameFor(mediaFile.completeBaseName(), kSidecarSuffix));
+
+    // 已经不在了的文件算删掉了：目标是索引与库目录一致，不是「必须亲手删掉两个文件」。
+    // 顺序是媒体先、sidecar 后，理由见头文件：被占用的媒体文件是最常见的失败，
+    // 那种失败下两个文件都要原样留着。
+    if (mediaFile.exists() && !QFile::remove(mediaFile.absoluteFilePath()))
+        return false;
+    if (QFileInfo::exists(sidecarPath) && !QFile::remove(sidecarPath))
+        return false;
+
+    m_entries.erase(entry);
+    return true;
 }
 
 } // namespace octograb

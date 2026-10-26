@@ -32,6 +32,11 @@ class AppSession : public QObject
     Q_PROPERTY(QStringList qualityTierLabels READ qualityTierLabels CONSTANT)
     Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex CONSTANT)
     Q_PROPERTY(int defaultQualityTierIndex READ defaultQualityTierIndex CONSTANT)
+    // 媒体库的分类 tabs 与搜索（票 03）。过滤本身发生在模型里，这一层只递下标与文本：
+    // 界面认下标、核心认枚举，两者的翻译表在 EntryListModel 里，改一边不会漏另一边。
+    Q_PROPERTY(QStringList categoryLabels READ categoryLabels CONSTANT)
+    Q_PROPERTY(int categoryIndex READ categoryIndex NOTIFY categoryIndexChanged)
+    Q_PROPERTY(QString searchText READ searchText NOTIFY searchTextChanged)
 
 public:
     explicit AppSession(QObject *parent = nullptr);
@@ -46,14 +51,29 @@ public:
     QStringList qualityTierLabels() const;
     int defaultMediaTypeIndex() const;
     int defaultQualityTierIndex() const;
+    QStringList categoryLabels() const;
+    int categoryIndex() const;
+    QString searchText() const;
 
     // 第一屏的两个用户动作。返回 false 时 notice 里有一句能直接显示的话。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
     Q_INVOKABLE bool download(int row, int mediaTypeIndex, int qualityTierIndex);
 
+    // 媒体库的浏览与操作（票 03）。
+    Q_INVOKABLE void setCategoryIndex(int index);
+    Q_INVOKABLE void setSearchText(const QString &text);
+    Q_INVOKABLE void play(int row);
+    Q_INVOKABLE void openContainingFolder(int row);
+    // 删除是破坏性动作，确认对话框在界面上（ui.md：需要确认的走对话框）；
+    // 能走到这里就是已经确认过了。认条目用库路径而不是行号：对话框开着的时候
+    // 模型可能重排，行号会指错人。删不掉时返回 false 并在 notice 里说一句。
+    Q_INVOKABLE bool removeEntry(const QString &libraryPath);
+
 signals:
     void resolvingChanged();
     void noticeChanged();
+    void categoryIndexChanged();
+    void searchTextChanged();
 
 private:
     void syncModel();
@@ -64,6 +84,8 @@ private:
     ApplicationService m_service;
     EntryListModel m_model;
     QString m_notice;
+    int m_categoryIndex = EntryListModel::defaultCategoryIndex();
+    QString m_searchText;
 };
 
 } // namespace octograb

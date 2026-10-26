@@ -23,13 +23,18 @@ qt_add_qml_module(octograb_ui
         Button.qml
         CheckBox.qml
         ComboBox.qml
+        Dialog.qml
+        IconButton.qml
         ProgressBar.qml
         ScrollBar.qml
+        TabBar.qml
+        TabButton.qml
         TextField.qml
-        # 领域层（ui.md 组件归属表）：票 02 首建这三个，03/05 在上面扩展。
+        # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml
+        EmptyState.qml
 )
 
 # 纯 QML 模块：控件基线（QtQuick.Controls.Basic）是运行时按模块名加载的，

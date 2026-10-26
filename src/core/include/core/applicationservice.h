@@ -31,6 +31,9 @@ public:
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
     bool download(const MediaEntry &entry, const TierSelection &tier);
+    // 删除条目：库路径在库里唯一，就拿它认条目（界面递行号的话，模型一重排行号就指错人）。
+    // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
+    bool removeFromLibrary(const QString &libraryPath);
 
 signals:
     void resolvingChanged();

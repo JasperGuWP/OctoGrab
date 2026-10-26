@@ -79,6 +79,9 @@ QtObject {
     // Segoe Fluent Icons 沿用了 Segoe MDL2 Assets 的码点，所以 Win10 回退过去字形不缺。
     readonly property string iconCheck: "\ue73e"
     readonly property string iconChevronDown: "\ue70d"
+    readonly property string iconPlay: "\ue768"
+    readonly property string iconFolder: "\ue838"
+    readonly property string iconDelete: "\ue74d"
 
     // ---- 字号五档 / 字重两档 / 行高 ----
 
@@ -117,6 +120,9 @@ QtObject {
     readonly property int borderWidth: 1
     readonly property int focusRingWidth: 2
     readonly property int focusRingOffset: 2
+    // 选中的 tab 下沿那条指示条。与焦点环同宽不是巧合：都是"2px 的强调线"，
+    // 但语义不同（一个说"这是当前分类"，一个说"焦点在这"），所以单立一个档。
+    readonly property int tabIndicatorThickness: 2
 
     // ---- 控件尺寸 ----
 
@@ -219,4 +225,10 @@ QtObject {
 
     readonly property color rowHover: dark ? "#33656c76" : "#1a818b98" // #656c7633 / #818b981a
     readonly property color thumbnailScrim: dark ? "#b3000000" : "#99000000" // #000000b3 / #00000099
+
+    // ---- 遮罩 ----
+
+    // 模态对话框背后那一层。与 thumbnailScrim 同值：都是压在内容上的黑遮罩。
+    // ui.md 记的是 [本项目新增]——Primer 的 overlayColor-backdrop 取不到时按已实测的同族值定的。
+    readonly property color overlayBackdrop: dark ? "#b3000000" : "#99000000" // #000000b3 / #00000099
 }

@@ -1,4 +1,5 @@
 #include <QDate>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -56,15 +57,21 @@ std::optional<MediaEntry> ingestThroughService(ApplicationService &service,
         return std::nullopt;
     if (!service.download(service.resolvedEntries().first(), tier))
         return std::nullopt;
-    return service.library().entries().last();
+    // 库条目按最近入库在前，刚入库的那条在最前面。
+    return service.library().entries().first();
 }
 
-// 入库条目的 sidecar：与媒体文件同主名、扩展名换成 .json。读不出来就是空对象。
+// 条目的 sidecar 路径：与媒体文件同主名、扩展名换成 .json。
+QString sidecarPathFor(const QString &libraryPath)
+{
+    const QFileInfo mediaFile(libraryPath);
+    return mediaFile.dir().filePath(mediaFile.completeBaseName() + QStringLiteral(".json"));
+}
+
+// 入库条目的 sidecar。读不出来就是空对象。
 QJsonObject readSidecar(const MediaEntry &ingested)
 {
-    const QFileInfo mediaFile(ingested.libraryPath);
-    QFile sidecarFile(mediaFile.dir().filePath(mediaFile.completeBaseName()
-                                               + QStringLiteral(".json")));
+    QFile sidecarFile(sidecarPathFor(ingested.libraryPath));
     if (!sidecarFile.open(QIODevice::ReadOnly))
         return {};
     return QJsonDocument::fromJson(sidecarFile.readAll()).object();
@@ -94,6 +101,50 @@ public:
     FakeBackendAdapter adapter;
 };
 
+// 条目入库时写全的元数据。重建要能把它一样一样读回来，缺一个就是 sidecar 白写了。
+MediaEntry fullyReportedCandidate()
+{
+    MediaEntry scripted = candidate();
+    scripted.durationSeconds = 213;
+    scripted.sizeBytes = 243768398;
+    scripted.resolutionHeight = 2160;
+    scripted.uploadDate = QDate{2009, 10, 25};
+    scripted.thumbnailUrl = QUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
+    return scripted;
+}
+
+// 「不报错」要有断言才算数：装上消息处理器，重建期间一条 warning 都不许出现。
+// 缺 sidecar 的文件是用户自己拷进来的正常情况，日志里冒出一条就是界面上那句「不做猜测」没说住。
+class WarningCollector
+{
+public:
+    WarningCollector()
+    {
+        s_sink = &m_messages;
+        qInstallMessageHandler(&WarningCollector::collect);
+    }
+    ~WarningCollector()
+    {
+        qInstallMessageHandler(nullptr);
+        s_sink = nullptr;
+    }
+
+    const QStringList &messages() const { return m_messages; }
+
+private:
+    static void collect(QtMsgType type, const QMessageLogContext &, const QString &message)
+    {
+        // 不用 type >= QtWarningMsg：QtInfoMsg 的枚举值排在 QtFatalMsg 之后，会被一起收进来。
+        const bool isProblem =
+            type == QtWarningMsg || type == QtCriticalMsg || type == QtFatalMsg;
+        if (isProblem && s_sink)
+            s_sink->append(message);
+    }
+
+    static inline QStringList *s_sink = nullptr;
+    QStringList m_messages;
+};
+
 } // namespace
 
 class TstApplicationService : public QObject
@@ -114,6 +165,12 @@ private slots:
     void downloadProgressReachesTheMainSeam();
     void tierSelectionIsHandedToTheAdapter();
     void staleResolutionDoesNotReplaceCurrentEntries();
+    void libraryIsRebuiltFromTheDirectoryAlone();
+    void mediaFileWithoutSidecarIsNotIndexed();
+    void sidecarWhoseMediaFileIsGoneIsNotIndexed();
+    void rebuiltEntriesComeMostRecentlyIngestedFirst();
+    void removingAnEntryDeletesMediaFileAndSidecar();
+    void removingOneVersionKeepsTheOther();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -398,6 +455,165 @@ void TstApplicationService::staleResolutionDoesNotReplaceCurrentEntries()
 
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
     QCOMPARE(seam.service.resolvedEntries().first().sourceUrl, kOtherYouTubeUrl);
+}
+
+// 库目录是唯一物理事实来源：重启之后只靠扫描它，就要把库内容原样重建出来。
+void TstApplicationService::libraryIsRebuiltFromTheDirectoryAlone()
+{
+    MainSeam seam;
+    const MediaEntry scripted = fullyReportedCandidate();
+    const auto ingested = seam.ingest(scripted);
+    QVERIFY(ingested.has_value());
+
+    // 第二个服务层建在同一个库目录上，不给适配器：它读得到的只有目录里的东西。
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    const MediaEntry rebuilt = restarted.library().entries().first();
+
+    QCOMPARE(rebuilt.platform, scripted.platform);
+    QCOMPARE(rebuilt.contentId, scripted.contentId);
+    QCOMPARE(rebuilt.title, scripted.title);
+    QCOMPARE(rebuilt.author, scripted.author);
+    QCOMPARE(rebuilt.sourceUrl, scripted.sourceUrl);
+    QCOMPARE(rebuilt.thumbnailUrl, scripted.thumbnailUrl);
+    // 比名字而不是比枚举：QCOMPARE 打不出枚举值，打得出名字。
+    QCOMPARE(mediaTypeName(rebuilt.mediaType), mediaTypeName(scripted.mediaType));
+
+    QVERIFY(rebuilt.durationSeconds.has_value());
+    QCOMPARE(*rebuilt.durationSeconds, *scripted.durationSeconds);
+    QVERIFY(rebuilt.sizeBytes.has_value());
+    QCOMPARE(*rebuilt.sizeBytes, *scripted.sizeBytes);
+    QVERIFY(rebuilt.resolutionHeight.has_value());
+    QCOMPARE(*rebuilt.resolutionHeight, *scripted.resolutionHeight);
+    QVERIFY(rebuilt.uploadDate.has_value());
+    QCOMPARE(rebuilt.uploadDate->toString(Qt::ISODate),
+             scripted.uploadDate->toString(Qt::ISODate));
+
+    QVERIFY(rebuilt.provenance.has_value());
+    QCOMPARE(backendName(rebuilt.provenance->backend),
+             backendName(ingested->provenance->backend));
+    QCOMPARE(rebuilt.provenance->watermarkFree, ingested->provenance->watermarkFree);
+
+    // 库路径要指回原来那个文件，界面才打得开位置、删得掉。
+    QCOMPARE(QFileInfo(rebuilt.libraryPath).fileName(),
+             QFileInfo(ingested->libraryPath).fileName());
+    QVERIFY(QFileInfo::exists(rebuilt.libraryPath));
+}
+
+// 用户自己往库目录里拷了个文件：没有 sidecar 就不进索引，不报错，也不动它。
+void TstApplicationService::mediaFileWithoutSidecarIsNotIndexed()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    const QString strayPath =
+        QDir(seam.libraryDir.path()).filePath(QStringLiteral("自己拷进来的.mp4"));
+    {
+        QFile stray(strayPath);
+        QVERIFY(stray.open(QIODevice::WriteOnly));
+        stray.write("not a real video");
+    }
+
+    WarningCollector warnings;
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+
+    const QByteArray why = warnings.messages().join(QStringLiteral("; ")).toUtf8();
+    QVERIFY2(warnings.messages().isEmpty(), why.constData());
+
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    QCOMPARE(restarted.library().entries().first().contentId, kContentId);
+    QVERIFY(QFileInfo::exists(strayPath));
+}
+
+// 反过来：sidecar 还在、媒体文件被用户在文件管理器里删了。索引里没有这一条，
+// 而且重建只读不写——不替用户清理库目录。
+void TstApplicationService::sidecarWhoseMediaFileIsGoneIsNotIndexed()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    QVERIFY(QFile::remove(ingested->libraryPath));
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+
+    QVERIFY(restarted.library().entries().isEmpty());
+    QVERIFY(QFileInfo::exists(sidecarPathFor(ingested->libraryPath)));
+}
+
+// 最近入库在前：排序依据是 sidecar 的修改时间（入库那一刻写下的文件）。
+void TstApplicationService::rebuiltEntriesComeMostRecentlyIngestedFirst()
+{
+    MainSeam seam;
+    const auto older = seam.ingest(candidate(kTitle, kAuthor, QStringLiteral("olderId")));
+    QVERIFY(older.has_value());
+    const auto newer = seam.ingest(candidate(kTitle, kAuthor, QStringLiteral("newerId")));
+    QVERIFY(newer.has_value());
+
+    // 顺序不靠两次写入隔了多少毫秒：把先入库那个 sidecar 的修改时间拨回昨天，
+    // 这条断言就不受文件系统时间分辨率的影响。
+    QFile olderSidecar(sidecarPathFor(older->libraryPath));
+    QVERIFY(olderSidecar.open(QIODevice::ReadWrite));
+    QVERIFY(olderSidecar.setFileTime(QDateTime::currentDateTime().addDays(-1),
+                                     QFile::FileModificationTime));
+    olderSidecar.close();
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+
+    QCOMPARE(restarted.library().entries().size(), qsizetype{2});
+    QCOMPARE(restarted.library().entries().at(0).contentId, QStringLiteral("newerId"));
+    QCOMPARE(restarted.library().entries().at(1).contentId, QStringLiteral("olderId"));
+}
+
+void TstApplicationService::removingAnEntryDeletesMediaFileAndSidecar()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    const QString mediaPath = ingested->libraryPath;
+    const QString sidecarPath = sidecarPathFor(mediaPath);
+    QVERIFY(QFileInfo::exists(sidecarPath));
+
+    // 不在索引里的条目删不动：界面递上来的可能是陈的路径，这时要说「没删成」而不是假装删了。
+    QCOMPARE(seam.service.removeFromLibrary(QString()), false);
+    QVERIFY(QFileInfo::exists(mediaPath));
+
+    const QSignalSpy libraryChanged{&seam.service, &ApplicationService::libraryChanged};
+    QVERIFY(seam.service.removeFromLibrary(ingested->libraryPath));
+    QCOMPARE(libraryChanged.size(), 1);
+
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QVERIFY(!QFileInfo::exists(mediaPath));
+    QVERIFY(!QFileInfo::exists(sidecarPath));
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 0);
+
+    // 删掉的东西不能被重建带回来。
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QVERIFY(restarted.library().entries().isEmpty());
+}
+
+// 同一条内容的两个版本共存为两条条目，删除只动被点的那一条。
+void TstApplicationService::removingOneVersionKeepsTheOther()
+{
+    MainSeam seam;
+    const auto first = seam.ingest(candidate());
+    QVERIFY(first.has_value());
+    const auto second = seam.ingest(candidate());
+    QVERIFY(second.has_value());
+
+    QVERIFY(seam.service.removeFromLibrary(first->libraryPath));
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().first().libraryPath, second->libraryPath);
+    QVERIFY(!QFileInfo::exists(first->libraryPath));
+    QVERIFY(!QFileInfo::exists(sidecarPathFor(first->libraryPath)));
+    QVERIFY(QFileInfo::exists(second->libraryPath));
+    QVERIFY(QFileInfo::exists(sidecarPathFor(second->libraryPath)));
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    QCOMPARE(restarted.library().entries().first().libraryPath, second->libraryPath);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

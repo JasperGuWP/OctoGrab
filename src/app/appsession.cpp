@@ -1,7 +1,9 @@
 #include "appsession.h"
 
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileInfo>
+#include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -71,6 +73,10 @@ AppSession::AppSession(QObject *parent)
             &ApplicationService::downloadProgressed,
             &m_model,
             &EntryListModel::applyProgress);
+
+    // 服务层在构造时已经扫过库目录：把它读出来的条目灌进模型，界面一开就看得见上次的库。
+    // 等信号是不会等的，启动之后没有任何东西会变。
+    syncModel();
 }
 
 QAbstractItemModel *AppSession::entries()
@@ -128,6 +134,21 @@ int AppSession::defaultQualityTierIndex() const
     return octograb::defaultQualityTierIndex();
 }
 
+QStringList AppSession::categoryLabels() const
+{
+    return EntryListModel::categoryLabels();
+}
+
+int AppSession::categoryIndex() const
+{
+    return m_categoryIndex;
+}
+
+QString AppSession::searchText() const
+{
+    return m_searchText;
+}
+
 bool AppSession::resolveUrl(const QString &pastedText)
 {
     setNotice(QString());
@@ -155,6 +176,61 @@ bool AppSession::download(int row, int mediaTypeIndex, int qualityTierIndex)
         return false;
 
     m_model.markDownloading(row);
+    return true;
+}
+
+void AppSession::setCategoryIndex(int index)
+{
+    const auto category = EntryListModel::categoryAt(index);
+    // 认不出的下标不改状态：tab 递上来的下标是唯一输入，拿它去索引枚举表就会越界。
+    if (!category || m_categoryIndex == index)
+        return;
+
+    m_categoryIndex = index;
+    m_model.setCategory(*category);
+    emit categoryIndexChanged();
+}
+
+void AppSession::setSearchText(const QString &text)
+{
+    if (m_searchText == text)
+        return;
+
+    m_searchText = text;
+    m_model.setSearchText(text);
+    emit searchTextChanged();
+}
+
+void AppSession::play(int row)
+{
+    const auto entry = m_model.entryAt(row);
+    if (!entry || entry->libraryPath.isEmpty())
+        return;
+
+    // 交给系统的默认播放器：OctoGrab 不做播放，也不假装能替用户挑播放器。
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(entry->libraryPath)))
+        setNotice(QStringLiteral("打不开这个文件。到库目录里看看它还在不在。"));
+}
+
+void AppSession::openContainingFolder(int row)
+{
+    const auto entry = m_model.entryAt(row);
+    if (!entry || entry->libraryPath.isEmpty())
+        return;
+
+    // explorer 的 /select, 会在打开的窗口里选中这个条目；QDesktopServices 只能打开文件夹，
+    // 几十条条目的库里让用户自己找等于没打开。"/select," 与路径要拆成两个参数，explorer 自己拼。
+    QProcess::startDetached(QStringLiteral("explorer"),
+                            {QStringLiteral("/select,"),
+                             QDir::toNativeSeparators(entry->libraryPath)});
+}
+
+bool AppSession::removeEntry(const QString &libraryPath)
+{
+    if (!m_service.removeFromLibrary(libraryPath)) {
+        setNotice(QStringLiteral("删不掉这个文件。它可能正被别的程序占用，关掉再试一次。"));
+        return false;
+    }
     return true;
 }
 

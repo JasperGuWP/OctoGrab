@@ -28,6 +28,15 @@ Window {
         onActivated: urlField.forceActiveFocus()
     }
 
+    // Ctrl+F 聚焦搜索。已经聚焦时再按一次全选，方便直接换一个新词。
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: {
+            searchField.forceActiveFocus()
+            searchField.selectAll()
+        }
+    }
+
     // 页面级标签。字号五档、行高五档、字体族与混排开关每条都要写一遍，
     // 所以在这个文件里收成一个内联部件。它是 Main.qml 私有的，不进 OctoGrab.UI：
     // 基础层的内部件由票 10 建，别的票不往上添。
@@ -185,10 +194,69 @@ Window {
             }
         }
 
+        // ---- 分类 tabs 与搜索 ----
+        //
+        // 四个分类：播放列表与频道在 v0.1 没有数据源（合集信息要等票 05 才进 sidecar），
+        // 做出来就是两个永远为空的 tab，所以本票不做。
+        //
+        // tab 行的底与下沿边框由这个容器出（TabBar 自己不画底，见 src/ui/TabBar.qml）：
+        // tab 与搜索框共用一条底，画在控件里就会画两遍、搜索框那一段还缺底。
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.controlHeight + Theme.space2
+            color: Theme.canvasSubtle
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.borderWidth
+                color: Theme.borderDefault
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.space1
+                anchors.rightMargin: Theme.space4
+                spacing: Theme.space2
+
+                TabBar {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Theme.controlHeight
+                    // 贴底：选中项下沿那条指示条要压在容器的 1px 边框上。
+                    Layout.alignment: Qt.AlignBottom
+                    // 初值取自会话，之后由 tab 栏自己管。绑成 app.categoryIndex 的话，
+                    // 用户第一次点击就会把绑定打断，留下一条看着还活其实已死的绑定。
+                    Component.onCompleted: currentIndex = app.categoryIndex
+                    onCurrentIndexChanged: app.setCategoryIndex(currentIndex)
+
+                    Repeater {
+                        model: app.categoryLabels
+
+                        TabButton {
+                            required property int index
+                            required property string modelData
+
+                            text: modelData
+                        }
+                    }
+                }
+
+                TextField {
+                    id: searchField
+
+                    Layout.preferredWidth: Theme.controlImplicitWidth + Theme.space5
+                    Layout.alignment: Qt.AlignVCenter
+                    placeholderText: qsTr("搜索标题或作者")
+                    // 每敲一个字就过滤：票面要百条规模下即时响应，模型侧实测 500 条 0.04ms。
+                    onTextChanged: app.setSearchText(text)
+                }
+            }
+        }
+
         // ---- 通栏列表 ----
         //
         // ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个常驻列表。
-        // 空态、分类 tabs 与搜索都属票 03，这里不提前建 EmptyState。
         Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -218,9 +286,39 @@ Window {
                     onDownloadClicked: app.download(index,
                                                     typeCombo.currentIndex,
                                                     qualityCombo.currentIndex)
+                    onPlayClicked: app.play(index)
+                    onOpenFolderClicked: app.openContainingFolder(index)
+                    onRemoveClicked: {
+                        // 记库路径而不是行号：对话框开着的时候模型可能因为下载完成而重排，
+                        // 行号会指错人，库路径不会。标题存一份同理，正文里的名字不该跟着变。
+                        confirmRemove.targetPath = model.libraryPath
+                        confirmRemove.targetTitle = model.title
+                        confirmRemove.open()
+                    }
                 }
 
                 T.ScrollBar.vertical: ScrollBar {}
+            }
+
+            // 空态（EmptyState 归票 03）。三种：搜索没匹配上、这个分类下没有、库里什么都没有。
+            // 解析中不显示——那时候骨架行在说话。
+            // 三种文案收进两张表、状态收成一个下标：title 与 hint 各写一遍三岔判断的话，
+            // 加一种空态就要改两处。
+            readonly property int emptyKind: app.searchText.trim().length > 0 ? 1
+                                             : app.categoryIndex > 0 ? 2 : 0
+            readonly property var emptyTitles: [qsTr("库里还没有条目"),
+                                                qsTr("没有匹配的条目"),
+                                                qsTr("这个分类下还没有条目")]
+            readonly property var emptyHints: [qsTr("粘贴一条链接开始下载。"),
+                                               qsTr("换个词，或清空搜索框看全部。"),
+                                               qsTr("换个分类看看，或粘贴一条链接下载。")]
+
+            EmptyState {
+                anchors.fill: parent
+                visible: !app.resolving && entryList.count === 0
+                // categoryIndex 0 是「全部」：只有它还空着才是真的空库。
+                title: emptyTitles[emptyKind]
+                hint: emptyHints[emptyKind]
             }
 
             // 解析中：3–5 行骨架 + 一行「正在解析…」（ui.md 加载态两种之一）。
@@ -286,6 +384,55 @@ Window {
                             radius: Theme.radiusSm
                             color: Theme.neutralMuted
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // 删除确认（ui.md 反馈三级：需要确认的走对话框）。声明在窗口根上，
+    // 所以 anchors.centerIn: parent 就是居中在窗口内容区。
+    Dialog {
+        id: confirmRemove
+
+        property string targetPath
+        property string targetTitle
+
+        anchors.centerIn: parent
+        title: qsTr("删除这个条目？")
+
+        contentItem: ColumnLayout {
+            spacing: Theme.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("「%1」的媒体文件与元数据会一起从库目录删掉，不进回收站。")
+                          .arg(confirmRemove.targetTitle)
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeBody
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightBody
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.space2
+
+                Button {
+                    text: qsTr("取消")
+                    onClicked: confirmRemove.close()
+                }
+
+                Button {
+                    role: Button.Danger
+                    text: qsTr("删除")
+                    onClicked: {
+                        app.removeEntry(confirmRemove.targetPath)
+                        confirmRemove.close()
                     }
                 }
             }

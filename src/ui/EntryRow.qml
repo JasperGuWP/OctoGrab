@@ -20,10 +20,13 @@ Item {
     property string backendName
     property bool watermarkFree: false
 
-    // 动作槽位：票 03 的「播放 / 打开所在位置」挂进来，不用重造整行（ui.md 组件归属规则）。
-    property alias actions: actionSlot.data
-
+    // 票 03 起库条目的三个动作直接长在行上：播放 / 打开所在位置 / 删除。
+    // 票 02 留的 actions 槽位就此收掉——它唯一的用途就是这三个按钮，
+    // 让每个使用方自己塞一遍只会把同一组图标在票 05 再抄一次。
     signal downloadClicked()
+    signal playClicked()
+    signal openFolderClicked()
+    signal removeClicked()
 
     readonly property bool downloading: downloadState === "downloading"
     readonly property bool inLibrary: downloadState === "library"
@@ -90,14 +93,28 @@ Item {
         height: Theme.controlHeight
         spacing: Theme.space2
 
-        Row {
-            id: actionSlot
+        // 库条目的三个动作。不做「悬停才显形」：契约要求键盘聚焦到该行时动作必须常驻显形，
+        // 常驻是这条要求唯一不会失手的实现，而三枚 24px 图标也占不了多少横向空间。
+        IconButton {
+            glyph: Theme.iconPlay
+            text: qsTr("播放")
+            visible: row.inLibrary
+            onClicked: row.playClicked()
+        }
 
-            height: Theme.controlHeight
-            spacing: Theme.space2
-            // 空槽要整个不参与布局：Row 对可见的子项一律加 spacing，留着会在下载按钮
-            // 右边凭空多出 8px。
-            visible: children.length > 0
+        IconButton {
+            glyph: Theme.iconFolder
+            text: qsTr("打开所在位置")
+            visible: row.inLibrary
+            onClicked: row.openFolderClicked()
+        }
+
+        IconButton {
+            glyph: Theme.iconDelete
+            text: qsTr("删除")
+            danger: true
+            visible: row.inLibrary
+            onClicked: row.removeClicked()
         }
 
         Button {
