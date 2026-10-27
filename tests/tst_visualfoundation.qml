@@ -22,6 +22,12 @@ TestCase {
     ProgressBar { id: progressBar; value: 0.35 }
     ScrollBar { id: scrollBar; orientation: Qt.Vertical; size: 0.4; position: 0.2; policy: ScrollBar.AlwaysOn }
 
+    // 票 04 的两个基础层控件。Menu 是弹出层，不开就不上屏，声明在这里只为了断言它的底与项。
+    Menu { id: menu }
+    MenuItem { id: menuItemRest; text: "douyin-downloader" }
+    MenuItem { id: menuItemChecked; text: "yt-dlp"; checkable: true; checked: true }
+    MenuItem { id: menuItemDisabled; text: "wx_channels_download"; enabled: false }
+
     Item { id: ringTarget; width: 100; height: Theme.controlHeight }
     FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
 
@@ -279,7 +285,8 @@ TestCase {
     // 字号一律 pixelSize（pointSize 会随 logicalDPI 漂），中英混排靠 contextFontMerging，
     // 数字列用 tnum 才不会行间左右晃。
     function test_typography_rules() {
-        var controls = [buttonPrimary, buttonGhost, buttonDanger, textField, comboBox, checkBox]
+        var controls = [buttonPrimary, buttonGhost, buttonDanger, textField, comboBox, checkBox,
+            menuItemRest]
         for (var i = 0; i < controls.length; ++i) {
             var c = controls[i]
             compare(c.font.pixelSize, Theme.fontSizeBody, "字号必须走 pixelSize 且取 body 档")
@@ -355,5 +362,41 @@ TestCase {
         compare(buttonGhost.fill.a, 0)
         verify(Qt.colorEqual(buttonGhost.labelColor, Theme.fgDisabled))
         buttonGhost.enabled = true
+    }
+
+    // 菜单是就地展开的弹出层，同样不出阴影：分层只靠 1px border.default 与 canvas 亮度差
+    // （ui.md「阴影」一节记了 MultiEffect 在本机画不出来的实测，两个主题都是）。
+    function test_menu_surface_follows_the_no_shadow_rule() {
+        var surface = menu.background
+        compare(surface.border.width, Theme.borderWidth)
+        verify(Qt.colorEqual(surface.border.color, Theme.borderDefault))
+        verify(Qt.colorEqual(surface.color, Theme.canvasDefault))
+        compare(surface.radius, Theme.radiusLg)
+    }
+
+    function test_menu_item_states() {
+        // 勾走图标字体而不是 Basic 的 check.png：那张图跟 palette 配色，
+        // 深色主题下会是深色勾压在深色底上。
+        compare(menuItemChecked.indicator.font.family, Theme.fontFamilyIcon)
+        verify(Qt.colorEqual(menuItemChecked.indicator.color, Theme.fgDefault))
+        verify(menuItemChecked.indicator.text.length > 0, "勾选的项必须有勾")
+        // 没勾的项字形必须留空：勾那个 Text 是有宽度的，留着会把不可勾选的项也顶出一格左边距。
+        compare(menuItemRest.indicator.text, "")
+
+        // 选中项的底是 accent.muted，静置项透明：菜单里当前选的是哪一个要一眼看得出。
+        verify(Qt.colorEqual(menuItemChecked.background.color, Theme.accentMuted))
+        compare(menuItemRest.background.color.a, 0, "静置的菜单项不许有底")
+        compare(menuItemRest.background.radius, Theme.radiusSm)
+
+        // 按下与高亮用按钮那套 invisible 叠加色，与 ComboBox 的下拉项同源。
+        menuItemRest.down = true
+        verify(Qt.colorEqual(menuItemRest.background.color, Theme.buttonInvisibleBgActive))
+        menuItemRest.down = false
+
+        verify(Qt.colorEqual(menuItemDisabled.contentItem.color, Theme.fgDisabled))
+
+        // 命中区下限 24：菜单项比它矮就点不准。
+        verify(menuItemRest.implicitHeight >= Theme.hitAreaIcon,
+               "菜单项高 " + menuItemRest.implicitHeight + " < " + Theme.hitAreaIcon)
     }
 }

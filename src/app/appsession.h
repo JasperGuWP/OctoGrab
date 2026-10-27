@@ -8,6 +8,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include <core/applicationservice.h>
+#include <core/douyinadapter.h>
 #include <core/ytdlpadapter.h>
 
 #include "entrylistmodel.h"
@@ -59,6 +60,10 @@ public:
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
     Q_INVOKABLE bool download(int row, int mediaTypeIndex, int qualityTierIndex);
 
+    // 覆盖：用户在出处那一格换选了后端（ui.md 屏幕骨架 2）。下标是那一行的 backendChoices
+    // 里的位置，界面只递下标、不递后端名——名字是显示用的，认后端要靠 id。
+    Q_INVOKABLE void setBackendChoice(int row, int choice);
+
     // 媒体库的浏览与操作（票 03）。
     Q_INVOKABLE void setCategoryIndex(int index);
     Q_INVOKABLE void setSearchText(const QString &text);
@@ -81,6 +86,7 @@ private:
 
     QString m_ytdlpPath;
     YtDlpAdapter m_adapter;
+    DouyinAdapter m_douyinAdapter;
     ApplicationService m_service;
     EntryListModel m_model;
     QString m_notice;

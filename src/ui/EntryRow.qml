@@ -12,13 +12,19 @@ Item {
     property string sizeText
     property string resolutionText
     property url thumbnailSource
-    // 三个取值来自 EntryListModel 的 downloadState 角色：pending / downloading / library。
+    // 四个取值来自 EntryListModel 的 downloadState 角色：pending / downloading / library / failed。
     property string downloadState: "pending"
     // <0 表示没有可显示的进度，缩略图下沿那条 overlay 就不画。
     property real progress: -1
     property string speedText
     property string backendName
     property bool watermarkFree: false
+    // 覆盖（ui.md 屏幕骨架 2）：还没入库时出处那一格能点，就地展开下拉换后端。
+    // choices 少于两个就没有可选的，那一格退回票 02 的静态芯片。
+    property var backendChoices: []
+    property int backendChoiceIndex: 0
+    // 回退穷尽之后的失败原因。适配器翻译好的两句话，行上原样显示（ui.md 反馈三级：内联）。
+    property string failureReason
 
     // 票 03 起库条目的三个动作直接长在行上：播放 / 打开所在位置 / 删除。
     // 票 02 留的 actions 槽位就此收掉——它唯一的用途就是这三个按钮，
@@ -27,9 +33,12 @@ Item {
     signal playClicked()
     signal openFolderClicked()
     signal removeClicked()
+    // 票 04：用户在出处那一格换选了后端。递下标而不是后端名——名字是显示用的，认后端靠 id。
+    signal backendChoiceSelected(int choice)
 
     readonly property bool downloading: downloadState === "downloading"
     readonly property bool inLibrary: downloadState === "library"
+    readonly property bool failed: downloadState === "failed"
 
     // 元数据的数值列。固定列宽、列内右对齐，两个数值列才会在行与行之间对齐。
     component MetricColumn: Text {
@@ -47,6 +56,14 @@ Item {
     }
 
     implicitHeight: Theme.entryRowHeight
+
+    // 失败行的底走 danger.muted——ui.md 状态色表里给这个 token 定的用处就是它。
+    // 声明在悬停层之前，所以悬停仍然盖得住它。
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.dangerMuted
+        visible: row.failed
+    }
 
     // 悬停底色。ui.md 专门为条目行立了 row.hover，不借按钮的 invisible-bg。
     Rectangle {
@@ -121,7 +138,8 @@ Item {
             id: downloadButton
 
             role: Button.Primary
-            text: qsTr("下载")
+            // 失败之后同一个按钮就是重试：位置与尺寸都不动，只换字（ui.md：不换图标位置）。
+            text: row.failed ? qsTr("重试") : qsTr("下载")
             height: Theme.controlHeight
             visible: !row.downloading && !row.inLibrary
             onClicked: row.downloadClicked()
@@ -186,6 +204,11 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 backendName: row.backendName
                 watermarkFree: row.watermarkFree
+                choices: row.backendChoices
+                choiceIndex: row.backendChoiceIndex
+                onChoiceSelected: function (index) {
+                    row.backendChoiceSelected(index)
+                }
             }
 
             Row {
@@ -221,6 +244,25 @@ Item {
                 lineHeight: Theme.lineHeightMeta
                 elide: Text.ElideRight
             }
+        }
+
+        // 失败原因占第三行：12px 字 / 16px 行高，三行合计 52px，仍在 64px 的行高里，
+        // 所以行高不变、密度档不变。就地显示而不是走 toast——契约要求「可读原因 + 一键重试」
+        // 留在原地。原因是适配器翻译好的两句话，这里原样显示，不拼后端原文。
+        Text {
+            id: failureLabel
+
+            width: textColumn.width
+            visible: row.failed && row.failureReason.length > 0
+            text: row.failureReason
+            color: Theme.dangerFg
+            font.family: Theme.fontFamilyUi
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            elide: Text.ElideRight
         }
     }
 }

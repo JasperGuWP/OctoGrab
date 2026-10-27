@@ -31,6 +31,15 @@ const QString kContentId = QStringLiteral("dQw4w9WgXcQ");
 const QString kAuthor = QStringLiteral("Rick Astley");
 const QString kTitle = QStringLiteral("Never Gonna Give You Up");
 
+const QUrl kDouyinUrl{QStringLiteral("https://www.douyin.com/video/7412345678901234567")};
+const QString kDouyinHost = QStringLiteral("www.douyin.com");
+const QString kDouyinPlatform = QStringLiteral("douyin");
+const QString kDouyinContentId = QStringLiteral("7412345678901234567");
+const QString kDouyinTitle = QStringLiteral("抖音作品");
+
+const QString kDouyinBackendName = QStringLiteral("douyin-downloader");
+const QString kGenericBackendName = QStringLiteral("yt-dlp");
+
 MediaEntry candidate(const QString &title = kTitle,
                      const QString &author = kAuthor,
                      const QString &contentId = kContentId,
@@ -45,6 +54,17 @@ MediaEntry candidate(const QString &title = kTitle,
     };
 }
 
+MediaEntry douyinCandidate(const QString &title = kDouyinTitle)
+{
+    return MediaEntry{
+        .platform = kDouyinPlatform,
+        .contentId = kDouyinContentId,
+        .title = title,
+        .author = QStringLiteral("抖音作者"),
+        .sourceUrl = kDouyinUrl,
+    };
+}
+
 // 一次完整的用户动作：粘贴链接 → 条目出现 → 下载 → 入库。
 // 返回入库后的条目，失败返回 std::nullopt。
 std::optional<MediaEntry> ingestThroughService(ApplicationService &service,
@@ -55,7 +75,7 @@ std::optional<MediaEntry> ingestThroughService(ApplicationService &service,
     adapter.scriptResolution({scripted});
     if (!service.resolveUrl(scripted.sourceUrl))
         return std::nullopt;
-    if (!service.download(service.resolvedEntries().first(), tier))
+    if (!service.download(service.resolvedEntries().first().entry, tier))
         return std::nullopt;
     // 库条目按最近入库在前，刚入库的那条在最前面。
     return service.library().entries().first();
@@ -99,6 +119,33 @@ public:
     MediaLibrary library;
     ApplicationService service;
     FakeBackendAdapter adapter;
+};
+
+// 抖音那一纵切的夹具：专用与通用两个适配器都接抖音 host，谁上由路由表决定。
+// 真程序里的通用后端接任何 http/https 链接，所以它也接抖音链接——让假适配器接同一个 host，
+// 断言的就是路由而不是 accepts。
+class DouyinSeam
+{
+public:
+    DouyinSeam()
+        : library(libraryDir.path()),
+          service(library),
+          specialized(BackendId::DouyinDownloader, kDouyinHost, specializedStaging.path()),
+          generic(BackendId::YtDlp, kDouyinHost, genericStaging.path())
+    {
+        service.addAdapter(&specialized);
+        service.addAdapter(&generic);
+        // 通用后端在抖音上带水印、专用后端无水印：出处那一格的两种答案都从这里来。
+        generic.scriptProvenance(Provenance{BackendId::YtDlp, false});
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir specializedStaging;
+    QTemporaryDir genericStaging;
+    MediaLibrary library;
+    ApplicationService service;
+    FakeBackendAdapter specialized;
+    FakeBackendAdapter generic;
 };
 
 // 条目入库时写全的元数据。重建要能把它一样一样读回来，缺一个就是 sidecar 白写了。
@@ -171,6 +218,17 @@ private slots:
     void rebuiltEntriesComeMostRecentlyIngestedFirst();
     void removingAnEntryDeletesMediaFileAndSidecar();
     void removingOneVersionKeepsTheOther();
+
+    // 票 04：路由、抖音默认、回退与出处。
+    void douyinLinkIsRoutedToTheSpecializedBackendByDefault();
+    void platformNotInTheRouteTableGoesToTheGenericBackend();
+    void downloadFailureOnSpecializedBackendFallsBackToGeneric();
+    void resolveFailureFallsBackWithoutChangingTheDownloadRoute();
+    void failureAfterFallbackIsReportedWithTheLastReason();
+    void routeDefaultChangeAppliesToTheNextPaste();
+    void routeDefaultForAnUnknownPlatformIsRejected();
+    void perEntryBackendOverrideIsUsed();
+    void overrideCanPickTheSpecializedBackendBack();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -186,7 +244,7 @@ void TstApplicationService::resolvedEntryIsIngestedIntoLibraryWithProvenance()
     QVERIFY(seam.service.library().entries().isEmpty());
 
     const QSignalSpy libraryChanged{&seam.service, &ApplicationService::libraryChanged};
-    QVERIFY(seam.service.download(seam.service.resolvedEntries().first(), TierSelection{}));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
     QCOMPARE(libraryChanged.size(), 1);
 
     QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
@@ -425,7 +483,7 @@ void TstApplicationService::downloadProgressReachesTheMainSeam()
     QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
 
     const QSignalSpy progress{&seam.service, &ApplicationService::downloadProgressed};
-    QVERIFY(seam.service.download(seam.service.resolvedEntries().first(), TierSelection{}));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
     QVERIFY(progress.size() >= 1);
 
     const DownloadProgress reported = progress.first().at(0).value<DownloadProgress>();
@@ -454,7 +512,7 @@ void TstApplicationService::staleResolutionDoesNotReplaceCurrentEntries()
     emit seam.adapter.resolved(kYouTubeUrl, {candidate()});
 
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
-    QCOMPARE(seam.service.resolvedEntries().first().sourceUrl, kOtherYouTubeUrl);
+    QCOMPARE(seam.service.resolvedEntries().first().entry.sourceUrl, kOtherYouTubeUrl);
 }
 
 // 库目录是唯一物理事实来源：重启之后只靠扫描它，就要把库内容原样重建出来。
@@ -614,6 +672,239 @@ void TstApplicationService::removingOneVersionKeepsTheOther()
     const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
     QCOMPARE(restarted.library().entries().size(), qsizetype{1});
     QCOMPARE(restarted.library().entries().first().libraryPath, second->libraryPath);
+}
+
+// 验收项 1：粘贴抖音链接默认由 douyin 适配器处理。
+// 两个适配器脚本不同标题的条目，谁的条目出现就是谁处理的——断言的是可观察结果，
+// 不是「服务层调了哪个适配器」。
+void TstApplicationService::douyinLinkIsRoutedToTheSpecializedBackendByDefault()
+{
+    DouyinSeam seam;
+    QVERIFY(seam.libraryDir.isValid());
+    QVERIFY(seam.specializedStaging.isValid());
+    QVERIFY(seam.genericStaging.isValid());
+
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.generic.scriptResolution({douyinCandidate(QStringLiteral("通用后端解析的版本"))});
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    const RoutedEntry routed = seam.service.resolvedEntries().first();
+    QCOMPARE(routed.entry.title, kDouyinTitle);
+
+    // 出处那一格在还没下载时就能报：第一个是路由表选定的默认，后面是能覆盖成的其余后端。
+    // 界面上那个下拉就是照这一列画的，所以顺序与水印标记一起断言。
+    QCOMPARE(routed.routes.size(), qsizetype{2});
+    QCOMPARE(backendName(routed.routes.at(0).backend), kDouyinBackendName);
+    QCOMPARE(routed.routes.at(0).watermarkFree, true);
+    QCOMPARE(backendName(routed.routes.at(1).backend), kGenericBackendName);
+    QCOMPARE(routed.routes.at(1).watermarkFree, false);
+
+    // 验收项 3 的「未回退」一半：下载由专用后端完成，出处就是它，且无水印。
+    QVERIFY(seam.service.download(routed.entry, TierSelection{}));
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QVERIFY(ingested.provenance.has_value());
+    QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, true);
+    QVERIFY(QFileInfo::exists(ingested.libraryPath));
+}
+
+// 路由表里没有的平台走通用后端：yt-dlp 覆盖上千个站点，表里只放需要表态的那几个。
+void TstApplicationService::platformNotInTheRouteTableGoesToTheGenericBackend()
+{
+    QTemporaryDir libraryDir;
+    QTemporaryDir stagingDir;
+    QVERIFY(libraryDir.isValid());
+    QVERIFY(stagingDir.isValid());
+
+    ApplicationService service{MediaLibrary{libraryDir.path()}};
+    FakeBackendAdapter specialized{BackendId::DouyinDownloader, kDouyinHost, stagingDir.path()};
+    FakeBackendAdapter generic{BackendId::YtDlp, QStringLiteral("vimeo.com"), stagingDir.path()};
+    service.addAdapter(&specialized);
+    service.addAdapter(&generic);
+
+    const QUrl vimeoUrl{QStringLiteral("https://vimeo.com/148751763")};
+    const MediaEntry vimeoCandidate = MediaEntry{
+        .platform = QStringLiteral("vimeo"),
+        .contentId = QStringLiteral("148751763"),
+        .title = QStringLiteral("Some Vimeo Video"),
+        .sourceUrl = vimeoUrl,
+    };
+    generic.scriptResolution({vimeoCandidate});
+
+    QVERIFY(service.resolveUrl(vimeoUrl));
+    const RoutedEntry routed = service.resolvedEntries().first();
+    // 专用后端不接这个链接，所以候选里只有通用后端一个：界面上不出下拉。
+    QCOMPARE(routed.routes.size(), qsizetype{1});
+    QCOMPARE(backendName(routed.routes.first().backend), kGenericBackendName);
+
+    QVERIFY(service.download(routed.entry, TierSelection{}));
+    QCOMPARE(backendName(service.library().entries().first().provenance->backend),
+             kGenericBackendName);
+}
+
+// 验收项 2 与 3 的「回退」一半：专用后端下载失败时自动改用通用后端，条目照常入库，
+// 出处如实改成 yt-dlp 且标注带水印。
+void TstApplicationService::downloadFailureOnSpecializedBackendFallsBackToGeneric()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.specialized.scriptDownloadFailure(
+        QStringLiteral("抖音的风控挡住了这次下载。稍后再试，或改用 yt-dlp（产物会带水印）。"));
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::downloadFailed};
+    const QSignalSpy libraryChanged{&seam.service, &ApplicationService::libraryChanged};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+
+    // 回退是既成事实而不是待办：用户不需要做任何事，界面上也不单独标（ui.md 状态与反馈 1），
+    // 所以这里不该有失败事件，只该有一条入库了的条目。
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(libraryChanged.size(), 1);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(ingested.title, kDouyinTitle);
+    QVERIFY(ingested.provenance.has_value());
+    QCOMPARE(backendName(ingested.provenance->backend), kGenericBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, false);
+    QVERIFY(QFileInfo::exists(ingested.libraryPath));
+
+    // 产物是从通用后端的临时区移进来的，专用后端那边一个文件都没落。
+    QCOMPARE(QDir(seam.genericStaging.path()).entryList(QDir::Files).size(), 0);
+}
+
+// 真实的 douyin-downloader 就是这种适配器：CLI 一跑就是下载，没有「只取元数据」那一步，
+// 所以解析让给通用后端。但下载的路由不受解析回退的影响——专用后端仍然是首选。
+void TstApplicationService::resolveFailureFallsBackWithoutChangingTheDownloadRoute()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolveFailure(
+        QStringLiteral("douyin-downloader 只能下载、不能只解析。改用通用后端解析这条链接。"));
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.generic.scriptResolution({douyinCandidate()});
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QCOMPARE(seam.service.resolvedEntries().first().entry.title, kDouyinTitle);
+    // 解析回退成功了就不算失败：失败原因是空的，界面不会拿它去显示什么。
+    QVERIFY(seam.service.resolveFailureReason().isEmpty());
+    QCOMPARE(seam.service.isResolving(), false);
+
+    // 路由表说的仍然是专用后端，所以这一条由它下载完成，出处也是它。
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+    QCOMPARE(backendName(seam.service.library().entries().first().provenance->backend),
+             kDouyinBackendName);
+}
+
+// 两个后端都没完成时才把失败报上来。报的是最后一次的原因：那一次才是「文件为什么没到手」
+// 的直接答案。条目留在解析结果里，界面上那一行才有地方显示原因。
+void TstApplicationService::failureAfterFallbackIsReportedWithTheLastReason()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.specialized.scriptDownloadFailure(QStringLiteral("抖音的风控挡住了这次下载。"));
+    seam.generic.scriptDownloadFailure(QStringLiteral("yt-dlp 没能下完这条内容。"));
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::downloadFailed};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+
+    QCOMPARE(failed.size(), 1);
+    const DownloadFailure reported = failed.first().at(0).value<DownloadFailure>();
+    QCOMPARE(reported.platform, kDouyinPlatform);
+    QCOMPARE(reported.contentId, kDouyinContentId);
+    QCOMPARE(reported.reason, QStringLiteral("yt-dlp 没能下完这条内容。"));
+
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+}
+
+// 验收项 4：改了路由默认表，之后新粘贴的按新默认执行；已经解析出来的那一屏也跟着改，
+// 否则出处那一格会继续显示一个已经不作数的默认后端。
+void TstApplicationService::routeDefaultChangeAppliesToTheNextPaste()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.generic.scriptResolution({douyinCandidate(QStringLiteral("通用后端解析的版本"))});
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(backendName(seam.service.resolvedEntries().first().routes.first().backend),
+             kDouyinBackendName);
+
+    const QSignalSpy entriesChanged{&seam.service, &ApplicationService::resolvedEntriesChanged};
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp));
+    QCOMPARE(entriesChanged.size(), 1);
+    QCOMPARE(backendName(seam.service.resolvedEntries().first().routes.first().backend),
+             kGenericBackendName);
+
+    // 新粘贴按新默认执行：解析与下载都落到通用后端上。
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().first().entry.title,
+             QStringLiteral("通用后端解析的版本"));
+
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(backendName(ingested.provenance->backend), kGenericBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, false);
+}
+
+// 表只接受认得出名字的平台：凭空造一个键，设置页上就会多出一行永远查不到的假平台。
+void TstApplicationService::routeDefaultForAnUnknownPlatformIsRejected()
+{
+    DouyinSeam seam;
+    QCOMPARE(seam.service.setRouteDefault(QStringLiteral("不存在的平台"), BackendId::YtDlp), false);
+
+    // 表没被动过：抖音的默认仍然是专用后端。
+    seam.specialized.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(backendName(seam.service.resolvedEntries().first().routes.first().backend),
+             kDouyinBackendName);
+}
+
+// 验收项 5：单条链接的覆盖生效。路由默认是专用后端，用户点名要通用后端。
+void TstApplicationService::perEntryBackendOverrideIsUsed()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::downloadFailed};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry,
+                                  TierSelection{},
+                                  BackendId::YtDlp));
+    QCOMPARE(failed.size(), 0);
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(backendName(ingested.provenance->backend), kGenericBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, false);
+}
+
+// 反方向：表被改成了通用后端，用户仍然可以点名要专用后端拿无水印的那一版。
+void TstApplicationService::overrideCanPickTheSpecializedBackendBack()
+{
+    DouyinSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp));
+    seam.generic.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    // 覆盖的下拉里两个后端都在，默认选中的是路由表给的那个。
+    const QList<Provenance> routes = seam.service.resolvedEntries().first().routes;
+    QCOMPARE(routes.size(), qsizetype{2});
+    QCOMPARE(backendName(routes.at(0).backend), kGenericBackendName);
+    QCOMPARE(backendName(routes.at(1).backend), kDouyinBackendName);
+
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry,
+                                  TierSelection{},
+                                  BackendId::DouyinDownloader));
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, true);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

@@ -30,11 +30,17 @@ cd build\msvc-ninja\tests\shots
 |---|---|
 | `<控件>-<状态>-<light\|dark>.png` | 单格小图，如 `button-primary-hover-dark.png` |
 | `combobox-popup-<主题>.png` | 下拉弹出层整窗截图（分层只靠 1px 边框，见 ui.md「阴影」一节） |
+| `menu-popup-<主题>.png` | 就地展开的菜单整窗截图（票 04：出处那一格的覆盖下拉） |
+| `ticket03-controls-<主题>.png` | 票 03 的 tab 行 / 行尾动作 / 空态整列 |
+| `ticket03-dialog-<主题>.png` | 删除确认对话框连模态遮罩的整窗截图 |
+| `ticket04-controls-<主题>.png` | 票 04 的出处徽章三态与失败行整列 |
 | `page-<主题>.png` | 整页截图，看密度与对齐 |
 
 状态名固定五个：`rest / hover / active / focus / disabled`。ProgressBar 与 ScrollBar 没有
 hover/active 语义，同名文件里放的是各自有意义的档（进度 0 / 35% / 100% / 不定态 / 停用，
 滚动条 静置 / 悬停 / 拖动 / 挂在 ScrollView 上），文件名不变，看图时按控件读。
+第六档 `extra` 给「五个状态之外还有一档要看」的控件：CheckBox 的半选（票 05 的全选框要用）、
+MenuItem 的选中态（票 04 的覆盖下拉里要看得出当前用的是哪个后端）。
 
 ## 为什么每格垫一层底色
 
@@ -48,7 +54,7 @@ hover/active 语义，同名文件里放的是各自有意义的档（进度 0 /
 - **深色主题也只能在真平台上切**：offscreen 忽略 `Qt.styleHints.colorScheme` 的写入，
   两套主题会出一样的图。
 - 跑的时候别动鼠标：脚本在逐格移鼠标，抢焦点会让 hover 那一列抓空。
-- 一轮约 50 秒、出 94 张图。
+- 一轮约 60 秒、出 114 张图。
 
 ## 加一格
 

@@ -25,12 +25,15 @@ qt_add_qml_module(octograb_ui
         ComboBox.qml
         Dialog.qml
         IconButton.qml
+        Menu.qml
+        MenuItem.qml
         ProgressBar.qml
         ScrollBar.qml
         TabBar.qml
         TabButton.qml
         TextField.qml
-        # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow。
+        # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow，
+        # 票 04 扩展 ProvenanceBadge（出处那一格未入库时可点、就地展开覆盖下拉）。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml

@@ -23,6 +23,7 @@ public:
 
     BackendId id() const override;
     bool accepts(const QUrl &url) const override;
+    Provenance provenanceFor(const QString &platform) const override;
 
     void resolve(const QUrl &url) override;
     void download(const MediaEntry &entry, const TierSelection &tier) override;

@@ -101,6 +101,15 @@ TestCase {
             // ---- CheckBox 半选（票 05 的全选框要用）----
             Cell { CheckBox { id: ckPartial; anchors.centerIn: parent; text: "半选"; checkState: Qt.PartiallyChecked } }
 
+            // ---- MenuItem（票 04：出处那一格的下拉项）----
+            Cell { MenuItem { id: miRest; anchors.centerIn: parent; text: "douyin-downloader" } }
+            Cell { MenuItem { id: miHover; anchors.centerIn: parent; text: "douyin-downloader" } }
+            Cell { MenuItem { id: miActive; anchors.centerIn: parent; text: "douyin-downloader"; down: true } }
+            Cell { MenuItem { id: miFocus; anchors.centerIn: parent; text: "douyin-downloader" } }
+            Cell { MenuItem { id: miDisabled; anchors.centerIn: parent; text: "douyin-downloader"; enabled: false } }
+            // 选中态是菜单项独有的一档：下拉里要看得出当前用的是哪个后端。
+            Cell { MenuItem { id: miChecked; anchors.centerIn: parent; text: "douyin-downloader"; checkable: true; checked: true } }
+
             // ---- ProgressBar：没有 hover/active/focus 语义，换成有信息的档 ----
             Cell { ProgressBar { id: pbRest; anchors.centerIn: parent; width: 190; value: 0 } }
             Cell { ProgressBar { id: pbHover; anchors.centerIn: parent; width: 190; value: 0.35 } }
@@ -243,6 +252,80 @@ TestCase {
         }
     }
 
+    // 菜单弹出层挂在 Overlay 上，不是 page 的子项：单独抓窗口才带得到它。
+    // 位置挪到窗口上半，免得与 ComboBox 那一抓重叠。
+    Menu {
+        id: menuDemo
+        x: 420
+        y: 700
+
+        MenuItem { text: "douyin-downloader"; checkable: true; checked: true }
+        MenuItem { text: "yt-dlp"; checkable: true }
+        MenuItem { text: "wx_channels_download"; checkable: true; enabled: false }
+    }
+
+    // 票 04 新状态的样张：出处那一格的三种身份与失败行。同样放在窗口左外侧单独抓。
+    Column {
+        id: ticket04Demos
+        x: -600
+        y: 420
+        spacing: Theme.space3
+
+        // 出处那一格：既成事实（无水印 / 带水印）与还没下载时的可覆盖态（带下拉箭头）。
+        Rectangle {
+            width: 560
+            height: 48
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            Row {
+                anchors.centerIn: parent
+                spacing: Theme.space5
+
+                ProvenanceBadge {
+                    backendName: "douyin-downloader"
+                    watermarkFree: true
+                }
+
+                ProvenanceBadge {
+                    backendName: "yt-dlp"
+                    watermarkFree: false
+                }
+
+                ProvenanceBadge {
+                    backendName: "douyin-downloader"
+                    watermarkFree: true
+                    choices: ["douyin-downloader", "yt-dlp"]
+                    choiceIndex: 0
+                }
+            }
+        }
+
+        // 失败行：danger.muted 底、第三行内联原因、按钮换成「重试」。
+        // 三行合计 52px 仍在 64px 的行高里，所以行高与密度档都没变。
+        Rectangle {
+            width: 620
+            height: Theme.entryRowHeight
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EntryRow {
+                anchors.fill: parent
+                title: "抖音作品 7412345678901234567"
+                author: "抖音作者"
+                durationText: "0:37"
+                downloadState: "failed"
+                failureReason: "抖音的风控挡住了这次下载。稍后再试，或改用 yt-dlp（产物会带水印）。"
+                backendName: "douyin-downloader"
+                watermarkFree: true
+                backendChoices: ["douyin-downloader", "yt-dlp"]
+                backendChoiceIndex: 0
+            }
+        }
+    }
+
     // 删除确认对话框样张：模态遮罩与居中位置要在整窗上看。
     Dialog {
         id: dialogDemo
@@ -299,6 +382,7 @@ TestCase {
         { name: "combobox", cells: [cbRest, cbHover, cbActive, cbFocus, cbDisabled] },
         { name: "checkbox", cells: [ckRest, ckHover, ckActive, ckFocus, ckDisabled] },
         { name: "checkbox-partial", cells: [ckPartial] },
+        { name: "menuitem", cells: [miRest, miHover, miActive, miFocus, miDisabled, miChecked] },
         { name: "progressbar", cells: [pbRest, pbHover, pbActive, pbFocus, pbDisabled] },
         { name: "scrollbar", cells: [sbRest, sbHover, sbActive, sbInPane] }
     ]
@@ -340,10 +424,18 @@ TestCase {
             popupCombo.popup.close()
             wait(300)
 
+            menuDemo.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem, "menu-popup-" + schemes[s].name + ".png")
+            menuDemo.close()
+            wait(300)
+
             // 票 03 的新控件：焦点环那枚先真聚焦，再整列抓；对话框要连模态遮罩一起抓整窗。
             ibFocusDemo.forceActiveFocus(Qt.TabFocusReason)
             wait(300)
             grabItem(ticket03Demos, "ticket03-controls-" + schemes[s].name + ".png")
+
+            grabItem(ticket04Demos, "ticket04-controls-" + schemes[s].name + ".png")
 
             dialogDemo.open()
             wait(500)
@@ -357,7 +449,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 8   // 每主题 popup、整页、票 03 控件列与对话框各一张
+        var expected = 12  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列各一张
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

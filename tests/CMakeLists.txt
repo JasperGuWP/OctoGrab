@@ -23,6 +23,22 @@ target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+# douyin 适配器。fixtures/douyin-upstream/run.py 是顶替上游的假 run.py：
+# 它照真上游演「单条失败退出码仍是 0」与「产物落在配置 path 底下还套层级」，
+# 于是起进程 → 认产物 → 报出处这条链能真跑一遍，不依赖本机装没装 douyin-downloader。
+qt_add_executable(tst_douyinadapter
+    tst_douyinadapter.cpp
+)
+
+target_link_libraries(tst_douyinadapter PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+target_compile_definitions(tst_douyinadapter PRIVATE
+    OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
 # 第一屏的 QML 面前那一层。只依赖 QtCore（QML_ELEMENT 在 AppSession 上，那个类型不编进来），
 # 所以这个测试是无 GUI 的；两个 .cpp 直接编进来，跟 fakebackendadapter 同一个做法。
 qt_add_executable(tst_entrylist
@@ -54,7 +70,7 @@ target_compile_definitions(tst_visualfoundation PRIVATE
     OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_entrylist)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_entrylist)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

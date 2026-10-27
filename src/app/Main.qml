@@ -74,7 +74,9 @@ Window {
                     id: urlField
 
                     Layout.fillWidth: true
-                    placeholderText: qsTr("粘贴 YouTube 链接")
+                    // 票 04 起通用后端接任何 http/https 链接、抖音默认走专用后端，
+                    // 所以这里不再只说 YouTube；列两个平台名反而像在限定范围。
+                    placeholderText: qsTr("粘贴视频链接")
                     // 回车就是解析：所有动作都能从键盘触发。
                     onAccepted: {
                         if (resolveButton.enabled)
@@ -94,7 +96,8 @@ Window {
             }
 
             // 内联提示：用户能就地修复的走内联，不用 toast（ui.md 状态与反馈）。
-            // 可读的失败原因与一键重试属票 04，这里只显示服务层给的那一句。
+            // 解析失败时服务层给的是适配器翻译过的那一句；后端只是没解析出条目时是另一句。
+            // 行上的失败原因不在这里，在条目行第三行（下载失败要留在原地，不占粘贴框下面）。
             Text {
                 id: noticeLabel
 
@@ -282,10 +285,16 @@ Window {
                     speedText: model.speedText
                     backendName: model.backendName
                     watermarkFree: model.watermarkFree
+                    backendChoices: model.backendChoices
+                    backendChoiceIndex: model.backendChoiceIndex
+                    failureReason: model.failureReason
 
                     onDownloadClicked: app.download(index,
                                                     typeCombo.currentIndex,
                                                     qualityCombo.currentIndex)
+                    onBackendChoiceSelected: function (choice) {
+                        app.setBackendChoice(index, choice)
+                    }
                     onPlayClicked: app.play(index)
                     onOpenFolderClicked: app.openContainingFolder(index)
                     onRemoveClicked: {

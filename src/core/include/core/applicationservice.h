@@ -1,11 +1,15 @@
 #pragma once
 
+#include <optional>
+
 #include <QList>
 #include <QObject>
 #include <QUrl>
 
 #include <core/backendadapter.h>
 #include <core/medialibrary.h>
+#include <core/router.h>
+#include <core/routedentry.h>
 #include <core/tier.h>
 
 namespace octograb {
@@ -21,16 +25,27 @@ public:
     void addAdapter(BackendAdapter *adapter);
 
     const MediaLibrary &library() const;
-    const QList<MediaEntry> &resolvedEntries() const;
+    const QList<RoutedEntry> &resolvedEntries() const;
 
     // 有一次解析在飞。界面据此显示骨架行，而这个状态只能由服务层给：真适配器是异步的、
     // 测试里的假适配器是同步的，调用方按「调用前设真、事件里设假」推断，在同步那条路上
     // 会在事件已经发完之后才把标志立起来，于是永远收不了尾。
     bool isResolving() const;
 
+    // 最近一次解析为什么没成。回退穷尽之后才有值；每次新解析开始时清空。
+    // 空串是「后端说没有条目」而不是失败，界面上两种说法不一样。
+    QString resolveFailureReason() const;
+
+    // 改路由默认表（spec 故事 34）。改完立刻对界面生效：已经解析出来的条目列表会按新表
+    // 重算能走哪些后端，之后的每一次解析也按新表走。
+    bool setRouteDefault(const QString &platform, BackendId backend);
+
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
-    bool download(const MediaEntry &entry, const TierSelection &tier);
+    // backend 是用户覆盖（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。
+    bool download(const MediaEntry &entry,
+                  const TierSelection &tier,
+                  std::optional<BackendId> backend = std::nullopt);
     // 删除条目：库路径在库里唯一，就拿它认条目（界面递行号的话，模型一重排行号就指错人）。
     // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
     bool removeFromLibrary(const QString &libraryPath);
@@ -42,14 +57,38 @@ signals:
     void resolvedEntriesChanged();
     void libraryChanged();
     void downloadProgressed(const DownloadProgress &progress);
+    // 回退穷尽之后才发。回退本身是内部过程，界面上不单独标（ui.md 状态与反馈 1）。
+    void downloadFailed(const DownloadFailure &failure);
 
 private:
-    BackendAdapter *adapterFor(const QUrl &url) const;
+    // 一次下载尝试。回退要拿同一个档位再跑一次通用后端，而失败事件里不带档位，
+    // 所以在这里记着。是列表不是单个值：用户连点两行的下载，同一时刻就有两次在飞。
+    struct InFlight {
+        BackendAdapter *adapter;
+        MediaEntry entry;
+        TierSelection tier;
+    };
+
+    // 路由顺序：路由表选定的那个在前，其余能接这条链接的按注册顺序跟在后面。
+    QList<BackendAdapter *> adaptersInRouteOrder(const QUrl &url, const QString &platform) const;
+    BackendAdapter *adapterWithId(BackendId id) const;
+    // 发信号那个适配器之外的通用后端，且它得接得了这条链接。
+    // 它自己就是通用后端、或压根没注册时返回 nullptr：回退只有专用 → 通用这一个方向。
+    BackendAdapter *genericFallback(BackendAdapter *failed, const QUrl &url) const;
+    QList<Provenance> routesFor(const QUrl &url, const QString &platform) const;
+    void recomputeRoutes();
+
+    std::optional<InFlight> takeInFlight(BackendAdapter *adapter,
+                                         const QString &platform,
+                                         const QString &contentId);
 
     MediaLibrary m_library;
+    Router m_router;
     QList<BackendAdapter *> m_adapters;
-    QList<MediaEntry> m_resolvedEntries;
+    QList<RoutedEntry> m_resolvedEntries;
+    QList<InFlight> m_inFlight;
     QUrl m_pendingResolveUrl;
+    QString m_resolveFailureReason;
 };
 
 } // namespace octograb

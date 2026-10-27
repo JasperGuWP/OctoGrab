@@ -77,6 +77,17 @@ QString formatSpeed(double bytesPerSecond)
 
 } // namespace
 
+// 出处那一格显示什么：入库了是既成事实，还没入库是「照当前选择将会由谁完成」。
+// 两种情况走同一个返回值，界面上就不用分岔——区别只在于入库之后那一格不可点。
+std::optional<Provenance> EntryListModel::displayedProvenance(const Row &row)
+{
+    if (row.entry.provenance)
+        return row.entry.provenance;
+    if (row.routeIndex < row.routes.size())
+        return row.routes.at(row.routeIndex);
+    return std::nullopt;
+}
+
 EntryListModel::EntryListModel(QObject *parent)
     : QAbstractListModel(parent)
 {
@@ -125,6 +136,9 @@ QHash<int, QByteArray> EntryListModel::roleNames() const
         {BackendNameRole, "backendName"},
         {WatermarkFreeRole, "watermarkFree"},
         {LibraryPathRole, "libraryPath"},
+        {BackendChoicesRole, "backendChoices"},
+        {BackendChoiceIndexRole, "backendChoiceIndex"},
+        {FailureReasonRole, "failureReason"},
     };
 }
 
@@ -156,34 +170,54 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
         return row.progress;
     case SpeedTextRole:
         return row.speedText;
-    case BackendNameRole:
-        return entry.provenance ? backendName(entry.provenance->backend) : QString();
-    case WatermarkFreeRole:
-        return entry.provenance ? entry.provenance->watermarkFree : false;
+    case BackendNameRole: {
+        const auto provenance = displayedProvenance(row);
+        return provenance ? backendName(provenance->backend) : QString();
+    }
+    case WatermarkFreeRole: {
+        const auto provenance = displayedProvenance(row);
+        return provenance ? provenance->watermarkFree : false;
+    }
     case LibraryPathRole:
         return entry.libraryPath;
+    case BackendChoicesRole: {
+        // 只有一个候选就没有可选的，界面不出下拉。已入库的条目 routes 本来就是空的：
+        // 出处是既成事实，不该看上去还能改。
+        if (row.routes.size() < 2)
+            return QStringList{};
+        QStringList names;
+        names.reserve(row.routes.size());
+        for (const Provenance &route : row.routes)
+            names.append(backendName(route.backend));
+        return names;
+    }
+    case BackendChoiceIndexRole:
+        return row.routeIndex;
+    case FailureReasonRole:
+        return row.failureReason;
     }
     return {};
 }
 
-void EntryListModel::sync(const QList<MediaEntry> &resolvedEntries,
+void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
                           const QList<MediaEntry> &libraryEntries)
 {
     // 后来的盖前来的：库条目带着出处与库路径，是同一个键上更完整的那一份。
     QList<QString> keys;
-    QHash<QString, MediaEntry> current;
+    QHash<QString, RoutedEntry> current;
     QSet<QString> inLibrary;
-    for (const MediaEntry &entry : resolvedEntries) {
-        const QString key = entryKey(entry);
+    for (const RoutedEntry &routed : resolvedEntries) {
+        const QString key = entryKey(routed.entry);
         if (!current.contains(key))
             keys.append(key);
-        current.insert(key, entry);
+        current.insert(key, routed);
     }
     for (const MediaEntry &entry : libraryEntries) {
         const QString key = entryKey(entry);
         if (!current.contains(key))
             keys.append(key);
-        current.insert(key, entry);
+        // 库条目没有「能走哪些后端」：出处已经是既成事实，那一格不该看上去还能改。
+        current.insert(key, RoutedEntry{entry, {}});
         inLibrary.insert(key);
     }
 
@@ -198,11 +232,28 @@ void EntryListModel::sync(const QList<MediaEntry> &resolvedEntries,
 
         if (const auto it = current.constFind(key); it != current.constEnd()) {
             Row row = old;
-            row.entry = *it;
+            // 覆盖记的是候选里的下标，而改路由默认表会把候选重排：按后端 id 把用户的选择
+            // 搬到新顺序里去，否则一次改表会静默把他选的后端换成另一个。
+            const std::optional<BackendId> chosen =
+                old.routeIndex < old.routes.size()
+                    ? std::optional{old.routes.at(old.routeIndex).backend}
+                    : std::nullopt;
+            row.entry = it->entry;
+            row.routes = it->routes;
+            row.routeIndex = 0;
+            if (chosen) {
+                for (int index = 0; index < row.routes.size(); ++index) {
+                    if (row.routes.at(index).backend == *chosen) {
+                        row.routeIndex = index;
+                        break;
+                    }
+                }
+            }
             if (inLibrary.contains(key)) {
                 row.downloadState = stateLibrary;
                 row.progress = -1.0;
                 row.speedText.clear();
+                row.failureReason.clear();
             }
             rows.append(std::move(row));
         } else if (old.downloadState == stateDownloading) {
@@ -215,8 +266,10 @@ void EntryListModel::sync(const QList<MediaEntry> &resolvedEntries,
     for (const QString &key : keys) {
         if (carried.contains(key))
             continue;
+        const RoutedEntry &routed = current.value(key);
         Row row;
-        row.entry = current.value(key);
+        row.entry = routed.entry;
+        row.routes = routed.routes;
         if (inLibrary.contains(key))
             row.downloadState = stateLibrary;
         rows.append(std::move(row));
@@ -303,6 +356,8 @@ void EntryListModel::markDownloading(int row)
     target.downloadState = stateDownloading;
     target.progress = -1.0;
     target.speedText.clear();
+    // 重试要把上一次的失败原因擦掉：它还挂着的话，行上会同时出现「下载中」与一句旧原因。
+    target.failureReason.clear();
 
     const QModelIndex changed = index(row);
     emit dataChanged(changed, changed);
@@ -319,9 +374,10 @@ void EntryListModel::applyProgress(const DownloadProgress &progress)
     if (target.downloadState == stateLibrary)
         return;
 
-    // 进度到达就意味着在下载，所以待下载态直接提上来：假适配器是同步发进度的，
+    // 进度到达就意味着在下载，所以待下载态与失败态都直接提上来：假适配器是同步发进度的，
     // 事件会比 markDownloading 先到，只认 markDownloading 就会把那一次进度丢掉。
     target.downloadState = stateDownloading;
+    target.failureReason.clear();
     target.progress = (progress.totalBytes && *progress.totalBytes > 0)
                           ? qBound(0.0,
                                    static_cast<qreal>(progress.downloadedBytes)
@@ -338,6 +394,60 @@ void EntryListModel::applyProgress(const DownloadProgress &progress)
 
     const QModelIndex changed = index(row);
     emit dataChanged(changed, changed);
+}
+
+void EntryListModel::applyFailure(const DownloadFailure &failure)
+{
+    const int source = sourceRowFor(failure.platform, failure.contentId);
+    if (source < 0)
+        return;
+
+    Row &target = m_rows[source];
+    // 已经入库的行不再接受失败：回退成功之后再迟到的失败不该把一条好端端的库条目标红。
+    if (target.downloadState == stateLibrary)
+        return;
+
+    target.downloadState = stateFailed;
+    target.progress = -1.0;
+    target.speedText.clear();
+    target.failureReason = failure.reason;
+
+    const int row = visibleRowFor(source);
+    if (row < 0)
+        return;
+
+    const QModelIndex changed = index(row);
+    emit dataChanged(changed, changed);
+}
+
+void EntryListModel::setBackendChoice(int row, int choice)
+{
+    if (row < 0 || row >= m_visible.size())
+        return;
+
+    Row &target = m_rows[m_visible.at(row)];
+    if (choice < 0 || choice >= target.routes.size() || target.routeIndex == choice)
+        return;
+
+    target.routeIndex = choice;
+    // 换后端就是换一句「将会拿到什么」，失败原因是上一个选择的后果，跟着清掉。
+    target.failureReason.clear();
+    if (target.downloadState == stateFailed)
+        target.downloadState = statePending;
+
+    const QModelIndex changed = index(row);
+    emit dataChanged(changed, changed);
+}
+
+std::optional<BackendId> EntryListModel::backendChoiceAt(int row) const
+{
+    if (row < 0 || row >= m_visible.size())
+        return std::nullopt;
+
+    const Row &target = m_rows.at(m_visible.at(row));
+    if (target.routeIndex >= target.routes.size())
+        return std::nullopt;
+    return target.routes.at(target.routeIndex).backend;
 }
 
 std::optional<MediaEntry> EntryListModel::entryAt(int row) const

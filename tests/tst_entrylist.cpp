@@ -50,6 +50,21 @@ QVariant roleAt(const EntryListModel &model, int row, EntryListModel::Role role)
     return model.data(model.index(row), role);
 }
 
+// 抖音那一类有两个后端可选的条目：路由默认是专用后端（无水印），
+// 用户覆盖就换成通用后端（带水印）。第一个永远是路由表选定的那个。
+RoutedEntry withTwoRoutes(const MediaEntry &candidate)
+{
+    return RoutedEntry{candidate,
+                       {Provenance{BackendId::DouyinDownloader, true},
+                        Provenance{BackendId::YtDlp, false}}};
+}
+
+// 只有一个后端接这条链接时（比如 YouTube 只有 yt-dlp）：出处那一格照样显示，但不可点。
+RoutedEntry withOneRoute(const MediaEntry &candidate)
+{
+    return RoutedEntry{candidate, {Provenance{BackendId::YtDlp, true}}};
+}
+
 } // namespace
 
 // 第一屏与媒体库的 QML 面前那一层：行集合、显示文本、进度落位、档位下标翻译、分类与搜索。
@@ -82,6 +97,20 @@ private slots:
     void hiddenRowStillRecordsProgress();
     void deletedLibraryEntryDisappearsOnNextSync();
     void filterAndSearchStayCorrectAtLibraryScale();
+
+    // 票 04：出处那一格在还没入库时是「将会由谁完成」，可覆盖；失败是一态而不是停在下载中。
+    void pendingRowPromisesTheRoutedBackend();
+    void switchingTheBackendSwitchesWhatTheRowPromises();
+    void backendChoiceOutOfRangeIsIgnored();
+    void singleCandidateShowsTheBadgeWithoutAChoice();
+    void libraryRowReportsTheFactAndOffersNoChoice();
+    void routeReorderKeepsTheUsersChoice();
+    void shrunkRouteListFallsBackToTheDefaultWhenTheChoiceIsGone();
+    void failurePutsTheRowInAFailedStateWithAReason();
+    void failureOnALibraryRowIsIgnored();
+    void retryingClearsTheFailureReason();
+    void switchingTheBackendClearsTheFailure();
+    void hiddenRowStillRecordsFailure();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -526,6 +555,221 @@ void TstEntryList::filterAndSearchStayCorrectAtLibraryScale()
     // 作者 3 = i%7==3，共 71 条。
     model.setSearchText(QStringLiteral("作者 3"));
     QCOMPARE(model.rowCount(), 71);
+}
+
+// 还没入库时，出处那一格显示的是「照当前选择将会由谁完成」——路由表选定的默认后端。
+// 它不是既成事实，所以那一格可以点：候选列表与当前下标一起给界面画下拉。
+void TstEntryList::pendingRowPromisesTheRoutedBackend()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("抖音作品")))}, {});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("douyin-downloader"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::WatermarkFreeRole).toBool(), true);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoicesRole).toStringList(),
+             (QStringList{QStringLiteral("douyin-downloader"), QStringLiteral("yt-dlp")}));
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoiceIndexRole).toInt(), 0);
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+
+    // 下载要的是后端本身而不是显示名：界面递行号，会话层从这里取 id。
+    QVERIFY(model.backendChoiceAt(0) == BackendId::DouyinDownloader);
+}
+
+// 覆盖：换选之后那一格的承诺跟着换（后端名与水印标记一起），下载也照换过的那个走。
+void TstEntryList::switchingTheBackendSwitchesWhatTheRowPromises()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("抖音作品")))}, {});
+
+    const QSignalSpy changed{&model, &QAbstractItemModel::dataChanged};
+    model.setBackendChoice(0, 1);
+
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::WatermarkFreeRole).toBool(), false);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoiceIndexRole).toInt(), 1);
+    QVERIFY(model.backendChoiceAt(0) == BackendId::YtDlp);
+}
+
+// 下标是界面递回来的唯一输入，越界不能拿它去索引候选列表。
+void TstEntryList::backendChoiceOutOfRangeIsIgnored()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("抖音作品")))}, {});
+
+    const QSignalSpy changed{&model, &QAbstractItemModel::dataChanged};
+    model.setBackendChoice(0, 2);
+    model.setBackendChoice(0, -1);
+    model.setBackendChoice(5, 1);
+    // 选回原来那一个不算改动，不该白发一次通知。
+    model.setBackendChoice(0, 0);
+
+    QCOMPARE(changed.size(), 0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoiceIndexRole).toInt(), 0);
+}
+
+// 只有一个后端接这条链接时没有可选的：候选列表为空，界面就不出下拉。
+// 名字照样显示——用户仍然该知道这一条会由谁完成。
+void TstEntryList::singleCandidateShowsTheBadgeWithoutAChoice()
+{
+    EntryListModel model;
+    model.sync({withOneRoute(entry(QStringLiteral("abc"), QStringLiteral("标题")))}, {});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+    QVERIFY(roleAt(model, 0, EntryListModel::BackendChoicesRole).toStringList().isEmpty());
+    QVERIFY(model.backendChoiceAt(0) == BackendId::YtDlp);
+}
+
+// 入库之后出处是既成事实：显示实际完成的那个后端，且不再给候选。
+void TstEntryList::libraryRowReportsTheFactAndOffersNoChoice()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("抖音作品"));
+    // 解析时给的是两条候选，入库之后库那一份盖上来：routes 清空，出处从条目里读。
+    model.sync({withTwoRoutes(candidate)}, {ingested(candidate)});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::WatermarkFreeRole).toBool(), true);
+    QVERIFY(roleAt(model, 0, EntryListModel::BackendChoicesRole).toStringList().isEmpty());
+    QVERIFY(!model.backendChoiceAt(0).has_value());
+}
+
+// 覆盖记的是候选里的下标，而改路由默认表会把候选重排：选择要跟着后端走，不能跟着下标走，
+// 否则一次改表会静默把用户选的后端换成另一个。
+void TstEntryList::routeReorderKeepsTheUsersChoice()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("抖音作品"));
+    model.sync({withTwoRoutes(candidate)}, {});
+    model.setBackendChoice(0, 1);
+    QVERIFY(model.backendChoiceAt(0) == BackendId::YtDlp);
+
+    // 同一个键再同步一次，候选顺序反过来（路由表把通用后端排到了前面）。
+    model.sync({RoutedEntry{candidate,
+                            {Provenance{BackendId::YtDlp, false},
+                             Provenance{BackendId::DouyinDownloader, true}}}},
+               {});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoiceIndexRole).toInt(), 0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+    QVERIFY(model.backendChoiceAt(0) == BackendId::YtDlp);
+}
+
+// 反过来：用户选的那个后端从候选里消失了（比如它的适配器没注册），回到路由默认，
+// 出处那一格不许显示成空白。
+void TstEntryList::shrunkRouteListFallsBackToTheDefaultWhenTheChoiceIsGone()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("抖音作品"));
+    model.sync({withTwoRoutes(candidate)}, {});
+    model.setBackendChoice(0, 1);
+
+    model.sync({withOneRoute(candidate)}, {});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendChoiceIndexRole).toInt(), 0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+}
+
+// 回退穷尽之后的失败是一态，不是「停在下载中」（票 02 留下的那个坑）。
+// 原因留在行上，用户能就地看懂并再试一次（ui.md 反馈三级：内联）。
+void TstEntryList::failurePutsTheRowInAFailedStateWithAReason()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("抖音作品")))}, {});
+    model.markDownloading(0);
+    model.applyProgress(DownloadProgress{kPlatform, QStringLiteral("abc"), 8, qint64{16}, 1024.0, 1});
+
+    const QSignalSpy changed{&model, &QAbstractItemModel::dataChanged};
+    model.applyFailure(DownloadFailure{kPlatform,
+                                       QStringLiteral("abc"),
+                                       QStringLiteral("抖音的风控挡住了这次下载。改用 yt-dlp。")});
+
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateFailed);
+    QCOMPARE(roleAt(model, 0, EntryListModel::FailureReasonRole).toString(),
+             QStringLiteral("抖音的风控挡住了这次下载。改用 yt-dlp。"));
+    // 进度 overlay 与速度文字都得收掉：它们说的是一个已经不存在的下载。
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+    QVERIFY(roleAt(model, 0, EntryListModel::SpeedTextRole).toString().isEmpty());
+    // 行还在：失败了条目不该从列表里消失，否则原因没地方显示。
+    QCOMPARE(model.rowCount(), 1);
+}
+
+// 回退成功之后再迟到的失败不该把一条好端端的库条目标红。
+void TstEntryList::failureOnALibraryRowIsIgnored()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("标题"));
+    model.sync({}, {ingested(candidate)});
+
+    model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("abc"), QStringLiteral("迟到的失败。")});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+}
+
+void TstEntryList::retryingClearsTheFailureReason()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("标题")))}, {});
+    model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("abc"), QStringLiteral("旧原因。")});
+
+    model.markDownloading(0);
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+    // 旧原因还挂着的话，行上会同时出现「下载中」与一句已经不成立的失败原因。
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+}
+
+// 换后端就是换一句「将会拿到什么」：上一个选择的失败原因跟着清掉，行回到待下载态。
+void TstEntryList::switchingTheBackendClearsTheFailure()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("标题")))}, {});
+    model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("abc"), QStringLiteral("旧原因。")});
+
+    model.setBackendChoice(0, 1);
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+    QCOMPARE(roleAt(model, 0, EntryListModel::BackendNameRole).toString(),
+             QStringLiteral("yt-dlp"));
+}
+
+// 行被过滤掉时失败也要记着：状态进 m_rows，但不为看不见的行发 dataChanged。
+void TstEntryList::hiddenRowStillRecordsFailure()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("keep"), QStringLiteral("留下的"))),
+                withTwoRoutes(audio(QStringLiteral("hidden"), QStringLiteral("藏起来的")))},
+               {});
+    model.setCategory(EntryListModel::Category::Video);
+    QCOMPARE(model.rowCount(), 1);
+
+    const QSignalSpy changed{&model, &QAbstractItemModel::dataChanged};
+    model.applyFailure(
+        DownloadFailure{kPlatform, QStringLiteral("hidden"), QStringLiteral("失败了。")});
+    QCOMPARE(changed.size(), 0);
+
+    model.setCategory(EntryListModel::Category::All);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateFailed);
+    QCOMPARE(roleAt(model, 1, EntryListModel::FailureReasonRole).toString(),
+             QStringLiteral("失败了。"));
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

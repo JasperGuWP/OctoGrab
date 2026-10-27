@@ -12,7 +12,8 @@ FakeBackendAdapter::FakeBackendAdapter(BackendId id,
     : BackendAdapter(parent),
       m_id(id),
       m_acceptedHost(std::move(acceptedHost)),
-      m_stagingDirectory(std::move(stagingDirectory))
+      m_stagingDirectory(std::move(stagingDirectory)),
+      m_provenance(id, true)
 {
 }
 
@@ -26,6 +27,12 @@ bool FakeBackendAdapter::accepts(const QUrl &url) const
     return url.host() == m_acceptedHost;
 }
 
+Provenance FakeBackendAdapter::provenanceFor(const QString &platform) const
+{
+    Q_UNUSED(platform);
+    return m_provenance;
+}
+
 void FakeBackendAdapter::scriptResolution(QList<MediaEntry> entries)
 {
     m_scriptedResolution = std::move(entries);
@@ -34,6 +41,21 @@ void FakeBackendAdapter::scriptResolution(QList<MediaEntry> entries)
 void FakeBackendAdapter::holdResolution(bool hold)
 {
     m_holdResolution = hold;
+}
+
+void FakeBackendAdapter::scriptResolveFailure(QString reason)
+{
+    m_resolveFailureReason = std::move(reason);
+}
+
+void FakeBackendAdapter::scriptDownloadFailure(QString reason)
+{
+    m_downloadFailureReason = std::move(reason);
+}
+
+void FakeBackendAdapter::scriptProvenance(Provenance provenance)
+{
+    m_provenance = provenance;
 }
 
 const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() const
@@ -45,12 +67,22 @@ void FakeBackendAdapter::resolve(const QUrl &url)
 {
     if (m_holdResolution)
         return;
+    if (!m_resolveFailureReason.isEmpty()) {
+        emit resolveFailed(ResolveFailure{url, m_resolveFailureReason});
+        return;
+    }
     emit resolved(url, m_scriptedResolution);
 }
 
 void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 {
     m_lastRequestedTier = tier;
+
+    if (!m_downloadFailureReason.isEmpty()) {
+        emit downloadFailed(
+            DownloadFailure{entry.platform, entry.contentId, m_downloadFailureReason});
+        return;
+    }
 
     QDir staging(m_stagingDirectory);
     if (!staging.mkpath(QStringLiteral(".")))
@@ -78,7 +110,7 @@ void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &
         entry.platform,
         entry.contentId,
         stagedFilePath,
-        Provenance{m_id, m_watermarkFree},
+        m_provenance,
     });
 }
 

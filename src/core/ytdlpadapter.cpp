@@ -6,50 +6,48 @@
 #include <QFileInfo>
 #include <QProcess>
 
+#include <core/platform.h>
 #include <core/ytdlpoutput.h>
 
 namespace octograb {
 
 namespace {
 
-// accepts() 现在只认 YouTube，YouTube 的产物不带水印。
-// 票 04 把这个适配器放宽成覆盖上千个平台的通用后端时，这里必须改成按平台判断：
-// 同一个 yt-dlp 下到的抖音内容是带水印的。
-constexpr bool kWatermarkFree = true;
+// 失败原因一律是翻译过的两句话（ui.md：`<出了什么>。<你可以怎么办>`，禁止贴后端 stderr）。
+// 后端自己说了什么进日志，不进界面——人工验收时看日志，用户看这一句。
+const QString kReasonNotStarted =
+    QStringLiteral("yt-dlp 没能启动。检查工具条上那个路径还指向 yt-dlp.exe。");
+const QString kReasonResolveFailed =
+    QStringLiteral("yt-dlp 没能解析这条链接。检查它是否指向一条公开的内容。");
+const QString kReasonDownloadFailed =
+    QStringLiteral("yt-dlp 没能下完这条内容。稍后再试一次，或换一个后端。");
+const QString kReasonProductMissing =
+    QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
 
 const QString kResultFileSuffix = QStringLiteral(".octograb-result");
-
-bool isYouTubeHost(const QString &host)
-{
-    // 认后缀而不是包含：notyoutube.com 不该被认进来。
-    return host == QLatin1StringView{"youtu.be"} || host == QLatin1StringView{"youtube.com"}
-           || host.endsWith(QLatin1StringView{".youtube.com"})
-           || host == QLatin1StringView{"youtube-nocookie.com"}
-           || host.endsWith(QLatin1StringView{".youtube-nocookie.com"});
-}
 
 bool succeeded(int exitCode, QProcess::ExitStatus exitStatus)
 {
     return exitCode == 0 && exitStatus == QProcess::NormalExit;
 }
 
-// finished 回调的起手式，两个动作共用：成败、失败描述，然后把进程所有权交还事件循环。
-// 失败描述必须在 deleteLater 之前取：errorString 问的是还活着的进程。
+// finished 回调的起手式，两个动作共用：成败、后端自己说的话，然后把进程所有权交还事件循环。
+// stderr 必须在 deleteLater 之前读：读的是还活着的进程。
 struct FinishedReport {
     bool ok;
-    QString failure;
+    QString backendOutput;
 };
 
 FinishedReport takeFinished(QProcess *process, int exitCode, QProcess::ExitStatus exitStatus)
 {
     const bool ok = succeeded(exitCode, exitStatus);
-    const QString failure = ok ? QString() : process->errorString();
+    const QString backendOutput = QString::fromUtf8(process->readAllStandardError()).trimmed();
     process->deleteLater();
-    return FinishedReport{ok, failure};
+    return FinishedReport{ok, backendOutput};
 }
 
-// 进程起不来（可执行文件路径没配、被杀软拦了）在界面上要到票 04 才有可读的失败原因，
-// 但至少在日志里留一条，否则人工验收时只看得见「什么都没发生」。
+// 进程起不来（可执行文件路径没配、被杀软拦了）在界面上只有一句「没能启动」，
+// 具体原因留一条日志，否则人工验收时只看得见「什么都没发生」。
 void warnOnStartFailure(QProcess *process)
 {
     QObject::connect(process,
@@ -78,7 +76,20 @@ BackendId YtDlpAdapter::id() const
 
 bool YtDlpAdapter::accepts(const QUrl &url) const
 {
-    return isYouTubeHost(url.host().toLower());
+    // 通用后端：yt-dlp 支持上千个站点，逐个列 host 既列不全也维护不动。
+    // 认不出来的链接一律接下来，让 yt-dlp 自己说「不支持」——它那句比我们猜准。
+    const QString scheme = url.scheme().toLower();
+    return (scheme == QLatin1StringView{"http"} || scheme == QLatin1StringView{"https"})
+           && !url.host().isEmpty();
+}
+
+Provenance YtDlpAdapter::provenanceFor(const QString &platform) const
+{
+    // 同一个后端在不同平台上产物不一样：抖音经 yt-dlp 下到的是带水印的那一版
+    // （spec 的 Problem Statement 里，用户每次要权衡的就是这件事），已核实，所以按平台判。
+    // 其余平台 yt-dlp 取的是源流，按无水印报——这个默认是乐观的：哪天核实出第二个
+    // 带水印的平台，往这个判断里加一个名字，别让它悄悄继续报 true。
+    return Provenance{BackendId::YtDlp, platform != platforms::kDouyin};
 }
 
 QProcess *YtDlpAdapter::prepareProcess(const QStringList &arguments)
@@ -102,16 +113,15 @@ void YtDlpAdapter::resolve(const QUrl &url)
                 const QByteArray output = process->readAllStandardOutput();
                 const FinishedReport report = takeFinished(process, exitCode, exitStatus);
                 if (!report.ok) {
-                    qWarning() << "yt-dlp 解析失败:" << url.toString() << report.failure;
-                    // 失败也要发 resolved 收尾（空列表）：不发，界面就永远停在「正在解析…」。
-                    // 空结果不是失败原因，可读的失败原因与一键重试属票 04。
-                    emit resolved(url, {});
+                    qWarning() << "yt-dlp 解析失败:" << url.toString() << report.backendOutput;
+                    emit resolveFailed(ResolveFailure{url, kReasonResolveFailed});
                     return;
                 }
                 emit resolved(url, ytdlp::parseDumpJson(output, url));
             });
 
-    // 进程起不来时 finished 不会发（只有 errorOccurred），同样要收尾。
+    // 进程起不来时 finished 不会发（只有 errorOccurred），同样要收尾，
+    // 否则界面永远停在「正在解析…」。
     connect(process,
             &QProcess::errorOccurred,
             this,
@@ -119,7 +129,7 @@ void YtDlpAdapter::resolve(const QUrl &url)
                 if (error != QProcess::FailedToStart)
                     return;
                 process->deleteLater();
-                emit resolved(url, {});
+                emit resolveFailed(ResolveFailure{url, kReasonNotStarted});
             });
 
     process->start();
@@ -130,6 +140,9 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     QDir staging(m_stagingDirectory);
     if (!staging.mkpath(QStringLiteral("."))) {
         qWarning() << "临时区建不出来:" << m_stagingDirectory;
+        emit downloadFailed(DownloadFailure{entry.platform,
+                                            entry.contentId,
+                                            kReasonProductMissing});
         return;
     }
 
@@ -156,17 +169,19 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
             [this, entry, resultFilePath, process](int exitCode, QProcess::ExitStatus exitStatus) {
                 const FinishedReport report = takeFinished(process, exitCode, exitStatus);
 
-                // 下载失败一条事件都不发：失败态、可读原因与一键重试属票 04。
-                // 后果是界面上那一行会停在「下载中」，所以这里至少在日志里留下三条线索。
                 if (!report.ok) {
                     qWarning() << "yt-dlp 下载失败:" << entry.sourceUrl.toString()
-                               << report.failure;
+                               << report.backendOutput;
+                    emit downloadFailed(
+                        DownloadFailure{entry.platform, entry.contentId, kReasonDownloadFailed});
                     return;
                 }
 
                 QFile result(resultFilePath);
                 if (!result.open(QIODevice::ReadOnly)) {
                     qWarning() << "yt-dlp 没写出产物路径文件:" << resultFilePath;
+                    emit downloadFailed(
+                        DownloadFailure{entry.platform, entry.contentId, kReasonProductMissing});
                     return;
                 }
                 const QString stagedFilePath = QString::fromUtf8(result.readAll()).trimmed();
@@ -175,6 +190,8 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 
                 if (stagedFilePath.isEmpty() || !QFileInfo::exists(stagedFilePath)) {
                     qWarning() << "yt-dlp 报的产物不在临时区里:" << stagedFilePath;
+                    emit downloadFailed(
+                        DownloadFailure{entry.platform, entry.contentId, kReasonProductMissing});
                     return;
                 }
 
@@ -182,8 +199,19 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                     entry.platform,
                     entry.contentId,
                     stagedFilePath,
-                    Provenance{BackendId::YtDlp, kWatermarkFree},
+                    provenanceFor(entry.platform),
                 });
+            });
+
+    connect(process,
+            &QProcess::errorOccurred,
+            this,
+            [this, entry, process](QProcess::ProcessError error) {
+                if (error != QProcess::FailedToStart)
+                    return;
+                process->deleteLater();
+                emit downloadFailed(
+                    DownloadFailure{entry.platform, entry.contentId, kReasonNotStarted});
             });
 
     process->start();

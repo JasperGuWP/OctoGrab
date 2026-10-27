@@ -41,6 +41,32 @@ QString configuredLibraryDirectory()
     return QDir(videos).filePath(QStringLiteral("OctoGrab"));
 }
 
+// douyin-downloader 的自备目录（ADR-0003：这个后端由用户自备，OctoGrab 不拉取也不捆绑）。
+// 取值顺序与 yt-dlp 路径一致：已持久化的值 → 环境变量。编辑入口同样是票 07 的设置页，
+// 在那之前只有环境变量这一条路。空值是合法状态——用户没配就是没配，
+// 那时下载以一句可读的原因失败、服务层接着回退到通用后端，路由默认表不因此偷偷改。
+QString configuredDouyinDirectory()
+{
+    const QString stored = QSettings().value(QStringLiteral("backend/douyin/directory")).toString();
+    if (!stored.isEmpty())
+        return stored;
+
+    return qEnvironmentVariable("OCTOGRAB_DOUYIN");
+}
+
+// 用哪个 Python 解释器跑上游。自备目录里的 venv 优先：上游要 Python 3.9+ 加一堆依赖，
+// 装在系统 Python 上的可能性不大。真正的环境检测与缺失指引是票 07 的事，这里只做「有就用」。
+QString pythonForDouyin(const QString &douyinDirectory)
+{
+    if (!douyinDirectory.isEmpty()) {
+        const QString venv =
+            QDir(douyinDirectory).filePath(QStringLiteral(".venv/Scripts/python.exe"));
+        if (QFileInfo::exists(venv))
+            return venv;
+    }
+    return QStandardPaths::findExecutable(QStringLiteral("python"));
+}
+
 // 临时区：后端自己的输出目录一律视为临时区，产物入库前暂存于此（CONTEXT.md）。
 // 它不进设置项——落哪儿不该由用户操心，也不该由适配器自己决定。
 QString stagingDirectory()
@@ -55,17 +81,27 @@ AppSession::AppSession(QObject *parent)
     : QObject(parent),
       m_ytdlpPath(configuredYtdlpPath()),
       m_adapter(m_ytdlpPath, stagingDirectory()),
+      m_douyinAdapter(configuredDouyinDirectory(),
+                      pythonForDouyin(configuredDouyinDirectory()),
+                      stagingDirectory()),
       m_service(MediaLibrary{configuredLibraryDirectory()}),
       m_model(this)
 {
     m_service.addAdapter(&m_adapter);
+    // 没配目录也照样注册：路由默认表说抖音走 douyin-downloader，那是用户政策（spec 明写不得
+    // 在实现中偷偷改回）。不注册等于把这条政策悄悄废掉，注册了则是一次可读的失败加一次回退。
+    m_service.addAdapter(&m_douyinAdapter);
 
     connect(&m_service, &ApplicationService::resolvedEntriesChanged, this, [this] {
         syncModel();
-        // 解析收尾却一条都没有：链接不对，或者后端失败了。可读的失败原因与一键重试属票 04，
-        // 这里只说「没解析出条目」这个事实，否则界面上就是一片什么都没发生的安静。
-        if (!m_service.isResolving() && m_service.resolvedEntries().isEmpty())
-            setNotice(QStringLiteral("没解析出条目。检查链接是否指向一条公开的内容。"));
+        // 解析收尾却一条都没有：链接不对，或者后端失败了。两种说法不一样——
+        // 后端给了原因就照它说（票 02 留到本票的那一句），没给才是「没解析出条目」。
+        if (!m_service.isResolving() && m_service.resolvedEntries().isEmpty()) {
+            const QString reason = m_service.resolveFailureReason();
+            setNotice(reason.isEmpty()
+                          ? QStringLiteral("没解析出条目。检查链接是否指向一条公开的内容。")
+                          : reason);
+        }
     });
     connect(&m_service, &ApplicationService::resolvingChanged, this, &AppSession::resolvingChanged);
     connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
@@ -73,6 +109,8 @@ AppSession::AppSession(QObject *parent)
             &ApplicationService::downloadProgressed,
             &m_model,
             &EntryListModel::applyProgress);
+    // 回退穷尽之后才会到这里：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级）。
+    connect(&m_service, &ApplicationService::downloadFailed, &m_model, &EntryListModel::applyFailure);
 
     // 服务层在构造时已经扫过库目录：把它读出来的条目灌进模型，界面一开就看得见上次的库。
     // 等信号是不会等的，启动之后没有任何东西会变。
@@ -172,11 +210,18 @@ bool AppSession::download(int row, int mediaTypeIndex, int qualityTierIndex)
     const auto entry = m_model.entryAt(row);
     if (!tier || !entry)
         return false;
-    if (!m_service.download(*entry, *tier))
+    // 用户在出处那一格换选过后端就照他选的走（覆盖）；没换选、或这一行压根没有候选
+    // （已入库的条目）就交给服务层按路由表决定。
+    if (!m_service.download(*entry, *tier, m_model.backendChoiceAt(row)))
         return false;
 
     m_model.markDownloading(row);
     return true;
+}
+
+void AppSession::setBackendChoice(int row, int choice)
+{
+    m_model.setBackendChoice(row, choice);
 }
 
 void AppSession::setCategoryIndex(int index)
