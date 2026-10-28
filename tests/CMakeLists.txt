@@ -39,6 +39,37 @@ target_compile_definitions(tst_douyinadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+# 后端供给（ADR-0003 的自动那一半）。fixtures/provisioning 下是裁剪过的真实 GitHub
+# releases/latest 响应与一个顶替 wx 发行包的小 zip——测试不联网，也不把 37MB 的真包入库。
+qt_add_executable(tst_provisioning
+    tst_provisioning.cpp
+)
+
+target_link_libraries(tst_provisioning PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+target_compile_definitions(tst_provisioning PRIVATE
+    OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
+# douyin 自备目录的环境检测。fixtures/douyin-env 下是录制的真上游 pyproject.toml 与
+# requirements.txt——版本与依赖清单要从它们里面读，所以拿真的来测；
+# 探针那一条真起本机 python 跑仓库里的脚本，脚本与解释它的那半边于是一起被验。
+qt_add_executable(tst_douyinenvironment
+    tst_douyinenvironment.cpp
+)
+
+target_link_libraries(tst_douyinenvironment PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+target_compile_definitions(tst_douyinenvironment PRIVATE
+    OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
 # 第一屏的 QML 面前那一层。只依赖 QtCore（QML_ELEMENT 在 AppSession 上，那个类型不编进来），
 # 所以这个测试是无 GUI 的；两个 .cpp 直接编进来，跟 fakebackendadapter 同一个做法。
 qt_add_executable(tst_entrylist
@@ -52,6 +83,22 @@ qt_add_executable(tst_entrylist
 target_include_directories(tst_entrylist PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
 
 target_link_libraries(tst_entrylist PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+# 设置页三张状态卡的数据。buildBackendCards 是纯函数：三个后端的版本与可用性来自
+# 完全不同的地方（托管清单 vs 自备目录的环境检测），压平成卡片的那一步在这里测，
+# 界面那半边只负责画。与 tst_entrylist 同一个做法，.cpp 直接编进来、无 GUI。
+qt_add_executable(tst_backendstatus
+    tst_backendstatus.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/backendstatusmodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/backendstatusmodel.h
+)
+
+target_include_directories(tst_backendstatus PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+
+target_link_libraries(tst_backendstatus PRIVATE
     Qt6::Test
     octograb_core
 )
@@ -70,7 +117,7 @@ target_compile_definitions(tst_visualfoundation PRIVATE
     OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_entrylist)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_backendstatus tst_entrylist)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

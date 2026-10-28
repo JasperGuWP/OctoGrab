@@ -1,0 +1,417 @@
+#include <QSignalSpy>
+#include <QVariantMap>
+
+#include <QtTest>
+
+#include <core/backendid.h>
+#include <core/douyinenvironment.h>
+#include <core/provisioning.h>
+
+#include "backendstatusmodel.h"
+
+using namespace octograb;
+
+namespace {
+
+BackendSupply makeSupply(BackendId backend,
+                         SupplyState state,
+                         const QString &installed,
+                         const QString &latest = QString(),
+                         const QString &executable = QString())
+{
+    BackendSupply supply;
+    supply.backend = backend;
+    supply.state = state;
+    supply.installedVersion = installed;
+    supply.latestVersion = latest;
+    supply.executablePath = executable;
+    return supply;
+}
+
+// 调用方必须把卡片列表存在具名变量上再传进来：这里返回的是列表里元素的指针，
+// 拿 buildBackendCards(...) 的临时返回值直接调它，出表达式那一刻指针就悬空了
+// （RelWithDebInfo 下不响，跑到后面某一条才崩，查起来毫无头绪）。
+const BackendCard *cardFor(const QList<BackendCard> &cards, BackendId backend)
+{
+    for (const BackendCard &card : cards) {
+        if (card.backend == backend)
+            return &card;
+    }
+    return nullptr;
+}
+
+// 一份"什么都齐了"的 douyin 报告。检测本身在 tst_douyinenvironment 里测，
+// 这里只测它压成卡片之后界面拿到的是什么。
+DouyinEnvironment completeDouyinEnvironment()
+{
+    DouyinEnvironment environment;
+    environment.directory = QStringLiteral("D:/tools/douyin-downloader");
+    environment.summary = QStringLiteral("已登录，cookie 更新于 2026-10-28 21:00。");
+    environment.upstreamVersion = QStringLiteral("2.0.0");
+    environment.pythonExecutable = environment.directory
+                                   + QStringLiteral("/.venv/Scripts/python.exe");
+    environment.cookiePresent = true;
+    environment.canStartCookieLogin = true;
+    environment.checks = {
+        EnvironmentCheck{checks::kEntryPoint, QStringLiteral("run.py"), CheckState::Ok,
+                         QStringLiteral("上游的入口脚本在")},
+        EnvironmentCheck{checks::kLogin, QStringLiteral("登录态"), CheckState::Ok,
+                         QStringLiteral("cookie 更新于 2026-10-28 21:00")},
+    };
+    return environment;
+}
+
+} // namespace
+
+class TstBackendStatus : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void cardsComeInAFixedOrder();
+    void managedCopyInUseTakesVersionAndStateFromSupply();
+    void overridePathInUseReportsAvailabilityNotSupplyState();
+    void managedDownloadIsVisibleEvenWhenAnOverrideIsInUse();
+    void missingManagedCopyOffersInstall();
+    void updateAvailableNamesTheVersionItWouldMoveTo();
+    void failedSupplyPutsTheReasonOnTheCard();
+    void douyinCardCarriesChecksCommandsAndLoginEntry();
+    void douyinCardWithoutDirectorySaysUnconfiguredAndListsNothing();
+    void douyinCardWithMissingItemsIsNotReportedAsReady();
+    void loginRowOnlyAppearsWhereThereIsALoginState();
+    void weChatCardSaysTheProxyControlsAreNotWiredYet();
+    void modelSyncOnlyReportsTheRowsThatChanged();
+    void modelTranslatesRowToBackendId();
+};
+
+// 三张卡的排列不该随输入顺序抖：通用后端兜所有平台，排最上面。
+void TstBackendStatus::cardsComeInAFixedOrder()
+{
+    const QList<BackendCard> cards =
+        buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false);
+
+    QCOMPARE(cards.size(), 3);
+    QCOMPARE(cards.at(0).backend, BackendId::YtDlp);
+    QCOMPARE(cards.at(1).backend, BackendId::DouyinDownloader);
+    QCOMPARE(cards.at(2).backend, BackendId::WxChannelsDownload);
+    // 后端名就是上游项目名（CONTEXT.md），不是我们自己起的显示名。
+    QCOMPARE(cards.at(0).backendName, QStringLiteral("yt-dlp"));
+    QCOMPARE(cards.at(1).backendName, QStringLiteral("douyin-downloader"));
+    QCOMPARE(cards.at(2).backendName, QStringLiteral("wx_channels_download"));
+}
+
+void TstBackendStatus::managedCopyInUseTakesVersionAndStateFromSupply()
+{
+    const QString managed = QStringLiteral("C:/Users/x/AppData/Local/OctoGrab/backends/yt-dlp/"
+                                           "yt-dlp.exe");
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::YtDlp, SupplyState::Ready, QStringLiteral("2026.10.26"), QString(),
+                   managed),
+    };
+
+    // 探针问出来的值与清单不一致时（清单被补写过、或文件被换过），托管副本在用以清单为准：
+    // 升级比较用的就是清单，显示另一个值会让"有新版本 x"读成"新版本就是我现在这版"。
+    const QList<BackendCard> cards1 = buildBackendCards(supplies, DouyinEnvironment{}, managed,
+                                                        QStringLiteral("9.9.9"), true);
+    const BackendCard *card = cardFor(cards1, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("ready"));
+    QCOMPARE(card->stateTone, QStringLiteral("success"));
+    QCOMPARE(card->versionText, QStringLiteral("2026.10.26"));
+    QCOMPARE(card->pathText, managed);
+    // 已经装好且没有新版本：不该再给一颗「下载」按钮。
+    QVERIFY(!card->canInstall);
+    QVERIFY(!card->canUpdate);
+}
+
+// 生效的是用户覆盖或 PATH 上那一份时，托管副本的状态与"现在能不能用"无关：
+// 卡上说可用，但版本要来自问它 --version 的结果，不是托管清单。
+void TstBackendStatus::overridePathInUseReportsAvailabilityNotSupplyState()
+{
+    const QString managed = QStringLiteral("C:/managed/yt-dlp.exe");
+    const QString overridePath = QStringLiteral("C:/Users/x/.local/bin/yt-dlp.exe");
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::YtDlp, SupplyState::NotInstalled, QString(), QString(), QString()),
+    };
+
+    const QList<BackendCard> cards2 = buildBackendCards(supplies, DouyinEnvironment{}, overridePath,
+                                  QStringLiteral("2026.10.21"), true);
+    const BackendCard *card = cardFor(cards2, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("ready"));
+    QCOMPARE(card->versionText, QStringLiteral("2026.10.21"));
+    QCOMPARE(card->pathText, overridePath);
+    // 托管副本还没装，所以「下载」仍然给：装一份才有升级检查可比。
+    QVERIFY(card->canInstall);
+    QVERIFY(!card->canUpdate);
+
+    // 同一个覆盖路径、但那个文件不在：说未找到，不说可用。
+    const QList<BackendCard> cards3 = buildBackendCards(supplies, DouyinEnvironment{}, overridePath, QString(), false);
+    const BackendCard *missing = cardFor(cards3, BackendId::YtDlp);
+    QVERIFY(missing);
+    QCOMPARE(missing->stateKey, QStringLiteral("missing"));
+    QCOMPARE(missing->stateTone, QStringLiteral("severe"));
+    QVERIFY(missing->versionText.isEmpty());
+}
+
+// 用户点了「下载」之后卡上必须看得见它在下载：生效路径是覆盖值时，
+// 托管副本的进度若被"可用"盖住，那一下点击就像没点上。
+void TstBackendStatus::managedDownloadIsVisibleEvenWhenAnOverrideIsInUse()
+{
+    const QString overridePath = QStringLiteral("C:/Users/x/.local/bin/yt-dlp.exe");
+    BackendSupply supply =
+        makeSupply(BackendId::YtDlp, SupplyState::Downloading, QString());
+    supply.percent = 42;
+    const QList<BackendSupply> supplies{supply};
+
+    const QList<BackendCard> cards = buildBackendCards(supplies, DouyinEnvironment{},
+                                                       overridePath, QStringLiteral("2026.10.21"),
+                                                       true);
+    const BackendCard *card = cardFor(cards, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("downloading"));
+    QCOMPARE(card->percent, 42);
+    QVERIFY(card->busy);
+    // 下载期间不给第二颗「下载」按钮。
+    QVERIFY(!card->canInstall);
+    // 版本与路径仍然说的是正在用的那一份，不是还没装好的托管副本。
+    QCOMPARE(card->versionText, QStringLiteral("2026.10.21"));
+    QCOMPARE(card->pathText, overridePath);
+}
+
+void TstBackendStatus::missingManagedCopyOffersInstall()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::NotInstalled, QString()),
+    };
+
+    const QList<BackendCard> cards4 = buildBackendCards(supplies, DouyinEnvironment{}, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards4, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("missing"));
+    QVERIFY(card->canInstall);
+    QVERIFY(!card->canUpdate);
+}
+
+// "有新版本"不说清是哪一版，用户没法判断值不值得点。
+void TstBackendStatus::updateAvailableNamesTheVersionItWouldMoveTo()
+{
+    const QString managed = QStringLiteral("C:/managed/yt-dlp.exe");
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::YtDlp, SupplyState::UpdateAvailable, QStringLiteral("2026.10.21"),
+                   QStringLiteral("2026.10.26"), managed),
+    };
+
+    const QList<BackendCard> cards5 = buildBackendCards(supplies, DouyinEnvironment{}, managed,
+                                  QStringLiteral("2026.10.21"), true);
+    const BackendCard *card = cardFor(cards5, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("update"));
+    QVERIFY2(card->stateLabel.contains(QStringLiteral("2026.10.26")),
+             qPrintable(card->stateLabel));
+    // 版本行显示的仍是已装的那一版：卡上同时出现两个版本号会分不清哪个在用。
+    QCOMPARE(card->versionText, QStringLiteral("2026.10.21"));
+    QVERIFY(card->canUpdate);
+    QVERIFY(!card->canInstall);
+}
+
+void TstBackendStatus::failedSupplyPutsTheReasonOnTheCard()
+{
+    const QList<BackendSupply> supplyList{
+        [&] {
+            BackendSupply supply =
+                makeSupply(BackendId::YtDlp, SupplyState::Failed, QString());
+            supply.detail = QStringLiteral("没能从上游取到 yt-dlp。检查网络之后再试一次。");
+            return supply;
+        }(),
+    };
+
+    const QList<BackendCard> cards6 = buildBackendCards(supplyList, DouyinEnvironment{}, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards6, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("failed"));
+    QCOMPARE(card->stateTone, QStringLiteral("danger"));
+    QCOMPARE(card->detailText, supplyList.first().detail);
+    // 失败了要能再试一次。
+    QVERIFY(card->canInstall);
+
+    // 同一个失败、但生效的是 PATH 上那份能用的副本：芯片说"可用"是真的，
+    // 那句失败原因仍然得是警告色，两件事同时为真，靠 detailWarning 分开表达。
+    const QList<BackendCard> withOverride =
+        buildBackendCards(supplyList, DouyinEnvironment{},
+                          QStringLiteral("C:/Users/x/.local/bin/yt-dlp.exe"),
+                          QStringLiteral("2026.10.21"), true);
+    const BackendCard *usable = cardFor(withOverride, BackendId::YtDlp);
+    QVERIFY(usable);
+    QCOMPARE(usable->stateKey, QStringLiteral("ready"));
+    QVERIFY(usable->detailIsWarning);
+    QCOMPARE(usable->detailText, supplyList.first().detail);
+}
+
+void TstBackendStatus::douyinCardCarriesChecksCommandsAndLoginEntry()
+{
+    DouyinEnvironment environment = completeDouyinEnvironment();
+    // 报告的两半要一起造：missing 驱动命令表，checks 驱动逐项显示，
+    // applyProbeResult 在真实流程里同时写这两处，测试数据也得保持一致。
+    environment.missing.chromium = true;
+    environment.checks.append(EnvironmentCheck{checks::kBrowserFallback,
+                                               QStringLiteral("浏览器兜底"),
+                                               CheckState::Missing,
+                                               QStringLiteral("playwright 的 chromium 还没下载")});
+    environment.setupCommands = {QStringLiteral("cd /d \"D:/tools/douyin-downloader\""),
+                                 QStringLiteral("uv run playwright install chromium")};
+
+    const QList<BackendCard> cards7 = buildBackendCards({}, environment, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards7, BackendId::DouyinDownloader);
+    QVERIFY(card);
+    QCOMPARE(card->versionText, QStringLiteral("2.0.0"));
+    QCOMPARE(card->pathText, environment.directory);
+    // 登录态在卡上有自己的一行，逐项列表里不再重复一条同样的结论。
+    QCOMPARE(card->checks.size(), 2);
+    QCOMPARE(card->setupCommands.size(), 2);
+    QCOMPARE(card->loginKey, QStringLiteral("ok"));
+    QCOMPARE(card->loginLabel, QStringLiteral("已登录"));
+    QVERIFY(card->canLogin);
+    QVERIFY(card->canBrowse);
+    // 有缺失项（chromium）就不能说可用——"可用"会被读成"现在就能下"。
+    QCOMPARE(card->stateKey, QStringLiteral("incomplete"));
+    QCOMPARE(card->stateTone, QStringLiteral("severe"));
+    // 自备目录不由 OctoGrab 拉取，所以不给下载与更新按钮（ADR-0003）。
+    QVERIFY(!card->canInstall);
+    QVERIFY(!card->canUpdate);
+
+    const QVariantMap firstCheck = card->checks.first().toMap();
+    QCOMPARE(firstCheck.value(QStringLiteral("item")).toString(), QStringLiteral("run.py"));
+    QCOMPARE(firstCheck.value(QStringLiteral("state")).toString(), QStringLiteral("ok"));
+}
+
+void TstBackendStatus::douyinCardWithoutDirectorySaysUnconfiguredAndListsNothing()
+{
+    DouyinEnvironment environment;
+    environment.summary =
+        QStringLiteral("还没指向 douyin-downloader 目录。在下面选一个它的仓库根目录。");
+
+    const QList<BackendCard> cards8 = buildBackendCards({}, environment, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards8, BackendId::DouyinDownloader);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("missing"));
+    QCOMPARE(card->stateLabel, QStringLiteral("未配置"));
+    QVERIFY(card->checks.isEmpty());
+    QVERIFY(card->setupCommands.isEmpty());
+    // 目录都没配，登录入口不该亮：点了只能得到一句报错。
+    QVERIFY(!card->canLogin);
+    // 但"选目录"要能点，那正是这一步要做的事。
+    QVERIFY(card->canBrowse);
+    QVERIFY(!card->canRecheck);
+    // 登录态整行不出现，不摆一行"登录态：无"。
+    QCOMPARE(card->loginKey, QStringLiteral("none"));
+}
+
+void TstBackendStatus::douyinCardWithMissingItemsIsNotReportedAsReady()
+{
+    DouyinEnvironment environment = completeDouyinEnvironment();
+    environment.checks.append(EnvironmentCheck{checks::kDependencies, QStringLiteral("依赖"),
+                                               CheckState::Missing,
+                                               QStringLiteral("缺 aiohttp、pyyaml")});
+
+    const QList<BackendCard> cards9 = buildBackendCards({}, environment, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards9, BackendId::DouyinDownloader);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("incomplete"));
+
+    // 探针还在跑时不许先说"有缺失项"：那半秒里结论还没到。
+    DouyinEnvironment pending = completeDouyinEnvironment();
+    pending.probePending = true;
+    const QList<BackendCard> cards10 = buildBackendCards({}, pending, QString(), QString(), false);
+    const BackendCard *waiting = cardFor(cards10, BackendId::DouyinDownloader);
+    QVERIFY(waiting);
+    QCOMPARE(waiting->stateKey, QStringLiteral("checking"));
+    QVERIFY(waiting->busy);
+}
+
+void TstBackendStatus::loginRowOnlyAppearsWhereThereIsALoginState()
+{
+    DouyinEnvironment environment = completeDouyinEnvironment();
+    const QList<BackendCard> cards =
+        buildBackendCards({makeSupply(BackendId::YtDlp, SupplyState::Ready,
+                                      QStringLiteral("2026.10.26"), QString(),
+                                      QStringLiteral("C:/managed/yt-dlp.exe")),
+                           makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready,
+                                      QStringLiteral("v260907"), QString(),
+                                      QStringLiteral("C:/managed/wx.exe"))},
+                          environment,
+                          QStringLiteral("C:/managed/yt-dlp.exe"),
+                          QStringLiteral("2026.10.26"),
+                          true);
+
+    // v0.1 不给 yt-dlp 与微信后端存凭证：摆一行"登录态：无"是在暗示这里有个不存在的开关。
+    QCOMPARE(cardFor(cards, BackendId::YtDlp)->loginKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::WxChannelsDownload)->loginKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::DouyinDownloader)->loginKey, QStringLiteral("ok"));
+}
+
+void TstBackendStatus::weChatCardSaysTheProxyControlsAreNotWiredYet()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready, QStringLiteral("v260907"),
+                   QString(), QStringLiteral("C:/managed/wx_video_download.exe")),
+    };
+
+    const QList<BackendCard> cards11 = buildBackendCards(supplies, DouyinEnvironment{}, QString(), QString(), false);
+    const BackendCard *card = cardFor(cards11, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("ready"));
+    QCOMPARE(card->versionText, QStringLiteral("v260907"));
+    // 可执行文件就位不等于微信那条路能用：不说这句，用户会以为卡上写着"可用"
+    // 就能去微信里点下载。
+    QVERIFY(card->detailText.contains(QStringLiteral("代理起停还没接进来")));
+}
+
+// 下载进度每来一次就重发整个模型的话，卡上的按钮会闪、焦点会丢。
+void TstBackendStatus::modelSyncOnlyReportsTheRowsThatChanged()
+{
+    BackendStatusModel model;
+    model.sync(buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false));
+    QCOMPARE(model.rowCount(), 3);
+
+    // QSignalSpy 存不住 QModelIndex 的行列（Qt 只保留 internalPointer），
+    // 所以自己记：这里要断言的恰恰是"哪一行变了"。
+    QList<int> changedRows;
+    QObject::connect(&model,
+                     &QAbstractItemModel::dataChanged,
+                     [&](const QModelIndex &first, const QModelIndex &last) {
+                         for (int row = first.row(); row <= last.row(); ++row)
+                             changedRows.append(row);
+                     });
+
+    model.sync(buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false));
+    QVERIFY(changedRows.isEmpty());
+
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::Downloading, QString(), QString(),
+                   QString()),
+    };
+    model.sync(buildBackendCards(supplies, DouyinEnvironment{}, QString(), QString(), false));
+    // 变的是第三张卡（微信后端），不是整表。
+    const QList<int> expected{2};
+    QCOMPARE(changedRows, expected);
+    QCOMPARE(model.data(model.index(2, 0), BackendStatusModel::StateKeyRole).toString(),
+             QStringLiteral("downloading"));
+}
+
+void TstBackendStatus::modelTranslatesRowToBackendId()
+{
+    BackendStatusModel model;
+    model.sync(buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false));
+
+    QCOMPARE(model.backendAt(0), std::optional{BackendId::YtDlp});
+    QCOMPARE(model.backendAt(1), std::optional{BackendId::DouyinDownloader});
+    QCOMPARE(model.backendAt(2), std::optional{BackendId::WxChannelsDownload});
+    // 界面递上来的行号可能已经过期（卡片增减过）：认不出来就是认不出来，不猜。
+    QVERIFY(!model.backendAt(3).has_value());
+    QVERIFY(!model.backendAt(-1).has_value());
+}
+
+QTEST_GUILESS_MAIN(TstBackendStatus)
+
+#include "tst_backendstatus.moc"

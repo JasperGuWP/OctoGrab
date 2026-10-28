@@ -225,6 +225,13 @@ const QString &MediaLibrary::directory() const
     return m_libraryDirectory;
 }
 
+void MediaLibrary::setDirectory(const QString &libraryDirectory)
+{
+    m_libraryDirectory = libraryDirectory;
+    // 索引是旧目录的，留着就成了"库里有其实不在库里的条目"。
+    m_entries.clear();
+}
+
 const QList<MediaEntry> &MediaLibrary::entries() const
 {
     return m_entries;

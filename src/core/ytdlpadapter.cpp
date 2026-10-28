@@ -15,12 +15,9 @@ namespace {
 
 // 失败原因一律是翻译过的两句话（ui.md：`<出了什么>。<你可以怎么办>`，禁止贴后端 stderr）。
 // 后端自己说了什么进日志，不进界面——人工验收时看日志，用户看这一句。
+// "要登录态"与"内容不可见"分开翻译在 ytdlpoutput 里，那里是纯函数、能拿真实 stderr 测。
 const QString kReasonNotStarted =
-    QStringLiteral("yt-dlp 没能启动。检查工具条上那个路径还指向 yt-dlp.exe。");
-const QString kReasonResolveFailed =
-    QStringLiteral("yt-dlp 没能解析这条链接。检查它是否指向一条公开的内容。");
-const QString kReasonDownloadFailed =
-    QStringLiteral("yt-dlp 没能下完这条内容。稍后再试一次，或换一个后端。");
+    QStringLiteral("yt-dlp 没能启动。到设置页检查它的可执行文件路径。");
 const QString kReasonProductMissing =
     QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
 
@@ -74,6 +71,16 @@ BackendId YtDlpAdapter::id() const
     return BackendId::YtDlp;
 }
 
+void YtDlpAdapter::setExecutablePath(const QString &executablePath)
+{
+    m_executablePath = executablePath;
+}
+
+const QString &YtDlpAdapter::executablePath() const
+{
+    return m_executablePath;
+}
+
 bool YtDlpAdapter::accepts(const QUrl &url) const
 {
     // 通用后端：yt-dlp 支持上千个站点，逐个列 host 既列不全也维护不动。
@@ -83,8 +90,7 @@ bool YtDlpAdapter::accepts(const QUrl &url) const
            && !url.host().isEmpty();
 }
 
-Provenance YtDlpAdapter::provenanceFor(const QString &platform) const
-{
+Provenance YtDlpAdapter::provenanceFor(const QString &platform) const{
     // 同一个后端在不同平台上产物不一样：抖音经 yt-dlp 下到的是带水印的那一版
     // （spec 的 Problem Statement 里，用户每次要权衡的就是这件事），已核实，所以按平台判。
     // 其余平台 yt-dlp 取的是源流，按无水印报——这个默认是乐观的：哪天核实出第二个
@@ -114,7 +120,10 @@ void YtDlpAdapter::resolve(const QUrl &url)
                 const FinishedReport report = takeFinished(process, exitCode, exitStatus);
                 if (!report.ok) {
                     qWarning() << "yt-dlp 解析失败:" << url.toString() << report.backendOutput;
-                    emit resolveFailed(ResolveFailure{url, kReasonResolveFailed});
+                    emit resolveFailed(
+                        ResolveFailure{url,
+                                       ytdlp::resolveFailureReason(report.backendOutput,
+                                                                   platformForUrl(url))});
                     return;
                 }
                 emit resolved(url, ytdlp::parseDumpJson(output, url));
@@ -173,7 +182,10 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                     qWarning() << "yt-dlp 下载失败:" << entry.sourceUrl.toString()
                                << report.backendOutput;
                     emit downloadFailed(
-                        DownloadFailure{entry.platform, entry.contentId, kReasonDownloadFailed});
+                        DownloadFailure{entry.platform,
+                                        entry.contentId,
+                                        ytdlp::downloadFailureReason(report.backendOutput,
+                                                                     entry.platform)});
                     return;
                 }
 

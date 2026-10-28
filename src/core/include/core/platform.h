@@ -25,4 +25,11 @@ QStringList knownPlatforms();
 // URL → 平台名。认不出返回空串，那时路由走通用后端——认不出就认不出，不猜。
 QString platformForUrl(const QUrl &url);
 
+// platformForUrl 的反方向：给一个平台名，回一条属于它的代表性链接。
+//
+// 路由表编辑器要问"这个平台能选哪些后端"，而适配器只按 URL 声明自己接不接
+// （accepts(url)），没有"我支持哪些平台"这个独立问题，所以拿一条代表性链接去问它。
+// 认不出的平台返回无效 URL——那时编辑器就该什么都不列，而不是列一堆选了也没用的后端。
+QUrl sampleUrlForPlatform(const QString &platform);
+
 } // namespace octograb

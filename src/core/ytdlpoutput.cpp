@@ -1,5 +1,6 @@
 #include <core/ytdlpoutput.h>
 
+#include <algorithm>
 #include <limits>
 
 #include <QDate>
@@ -9,6 +10,8 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+
+#include <core/platform.h>
 
 namespace octograb::ytdlp {
 
@@ -165,6 +168,18 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
     return entry;
 }
 
+// 要登录态那一句按平台分岔：抖音在本应用里有登录入口（设置页的 douyin-downloader 状态卡），
+// 别的平台没有。**不承诺登录完这条解析就能过**——上游那份登录态目前只喂给它自己的下载，
+// yt-dlp 拿到的是另一份。给一条走不通的指引比不给更糟，所以这里把边界如实写出来。
+QString loginRequiredReason(const QString &platform)
+{
+    if (platform == platforms::kDouyin)
+        return QStringLiteral("抖音这条要登录态，yt-dlp 手上没有。"
+                              "设置页的 douyin-downloader 卡上能登录，那份登录态暂时只供它自己下载用。");
+    return QStringLiteral("这条内容要平台登录态，yt-dlp 手上没有。"
+                          "换一条不登录也能打开的链接。");
+}
+
 QString heightCappedSelector(int maxHeight)
 {
     const QString cap = QStringLiteral("[height<=%1]").arg(maxHeight);
@@ -245,6 +260,122 @@ std::optional<DownloadProgress> parseProgressLine(QStringView line)
         progress.secondsRemaining = static_cast<int>(*eta);
 
     return progress;
+}
+
+FailureKind classifyFailure(QStringView backendOutput)
+{
+    // 特征串摘自 yt-dlp 实际打印的文字。抖音那一条是 2026-10-27 在本机实测到的
+    // （"Fresh cookies (not necessarily logged in) are needed"），其余是各 extractor 的常见输出。
+    // 匹配一律不分大小写：上游把这些串当用户文案在改，大小写不稳。
+    static const QStringList kLoginAnchors{
+        QStringLiteral("fresh cookies"),
+        QStringLiteral("sign in to confirm"),
+        QStringLiteral("login required"),
+        QStringLiteral("log in to"),
+        QStringLiteral("please log in"),
+        QStringLiteral("only available for registered users"),
+        QStringLiteral("authentication"),
+    };
+    static const QStringList kUnsupportedAnchors{
+        QStringLiteral("unsupported url"),
+        QStringLiteral("no supported javascript"),
+        QStringLiteral("is not a valid url"),
+    };
+    static const QStringList kUnavailableAnchors{
+        QStringLiteral("private video"),
+        QStringLiteral("video unavailable"),
+        QStringLiteral("not available"),
+        QStringLiteral("has been removed"),
+        QStringLiteral("not accessible"),
+        QStringLiteral("404"),
+    };
+    static const QStringList kNetworkAnchors{
+        QStringLiteral("unable to download webpage"),
+        QStringLiteral("unable to connect"),
+        QStringLiteral("getaddrinfo"),
+        QStringLiteral("timed out"),
+        QStringLiteral("connection"),
+        QStringLiteral("name resolution"),
+    };
+
+    const QString text = backendOutput.toString().toLower();
+    const auto containsAny = [&text](const QStringList &anchors) {
+        for (const QString &anchor : anchors) {
+            if (text.contains(anchor))
+                return true;
+        }
+        return false;
+    };
+
+    // 顺序是有意的：要登录态是最 actionable 的一种，而它的输出里常常同时含
+    // "not available" 这类字样，先判后者就会把它错分成"内容不可见"、给一条假指引。
+    if (containsAny(kLoginAnchors))
+        return FailureKind::LoginRequired;
+    if (containsAny(kUnsupportedAnchors))
+        return FailureKind::Unsupported;
+    if (containsAny(kUnavailableAnchors))
+        return FailureKind::Unavailable;
+    if (containsAny(kNetworkAnchors))
+        return FailureKind::Network;
+    return FailureKind::Unknown;
+}
+
+// 两个动作共用的翻译表：除 Unknown 的兜底句之外，同一种失败在解析与下载上是同一句话。
+// 分成两个入口只是为了让兜底句各自说得通（"没能解析"与"没能下完"不是一回事）。
+QString reasonForKind(FailureKind kind, const QString &platform)
+{
+    switch (kind) {
+    case FailureKind::LoginRequired:
+        return loginRequiredReason(platform);
+    case FailureKind::Unsupported:
+        return QStringLiteral("yt-dlp 不接这条链接。检查它指向的平台是否受支持。");
+    case FailureKind::Unavailable:
+        return QStringLiteral("这条内容取不到：可能是私密的、已删除的，或有地区限制。"
+                              "换一条公开可见的链接。");
+    case FailureKind::Network:
+        return QStringLiteral("连不上这个平台。检查网络之后再试一次。");
+    case FailureKind::Unknown:
+        break;
+    }
+    return {};
+}
+
+QString resolveFailureReason(QStringView backendOutput, const QString &platform)
+{
+    const QString reason = reasonForKind(classifyFailure(backendOutput), platform);
+    if (!reason.isEmpty())
+        return reason;
+    return QStringLiteral("yt-dlp 没能解析这条链接。检查它是否指向一条公开的内容。");
+}
+
+QString downloadFailureReason(QStringView backendOutput, const QString &platform)
+{
+    const QString reason = reasonForKind(classifyFailure(backendOutput), platform);
+    if (!reason.isEmpty())
+        return reason;
+    return QStringLiteral("yt-dlp 没能下完这条内容。稍后再试一次，或换一个后端。");
+}
+
+QString parseVersionOutput(const QByteArray &output)
+{
+    // 包管理器装的 shim 会在版本号前面多打几行告警，所以逐行找，不取第一行。
+    for (const QByteArray &raw : output.split('\n')) {
+        const QString line = QString::fromUtf8(raw).trimmed();
+        if (line.isEmpty())
+            continue;
+        // 只认"数字与点"组成的那一个词：yt-dlp 的版本号是 YYYY.MM.DD 形态。
+        // 认不出来宁可返回空——猜一个字符串显示成版本，比省掉这一段更糟。
+        const QString candidate = line.section(QLatin1Char(' '), 0, 0);
+        if (candidate.size() < 5)
+            continue;
+        const bool looksLikeVersion =
+            std::all_of(candidate.begin(), candidate.end(), [](QChar character) {
+                return character.isDigit() || character == QLatin1Char('.');
+            });
+        if (looksLikeVersion)
+            return candidate;
+    }
+    return {};
 }
 
 QStringList resolveArguments(const QUrl &url)

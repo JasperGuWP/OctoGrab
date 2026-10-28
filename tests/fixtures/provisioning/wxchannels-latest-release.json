@@ -1,0 +1,32 @@
+{
+  "tag_name": "v260907",
+  "name": "v260907",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "name": "wx_video_download_safe_v260907_windows_x86_64.zip",
+      "size": 37255903,
+      "browser_download_url": "https://github.com/ltaoo/wx_channels_download/releases/download/v260907/wx_video_download_safe_v260907_windows_x86_64.zip",
+      "content_type": "application/zip"
+    },
+    {
+      "name": "wx_video_download_v260907_darwin_arm64.zip",
+      "size": 20269915,
+      "browser_download_url": "https://github.com/ltaoo/wx_channels_download/releases/download/v260907/wx_video_download_v260907_darwin_arm64.zip",
+      "content_type": "application/zip"
+    },
+    {
+      "name": "wx_video_download_v260907_linux_x86_64.tar.gz",
+      "size": 14653861,
+      "browser_download_url": "https://github.com/ltaoo/wx_channels_download/releases/download/v260907/wx_video_download_v260907_linux_x86_64.tar.gz",
+      "content_type": "application/gzip"
+    },
+    {
+      "name": "wx_video_download_v260907_windows_x86_64.zip",
+      "size": 14800120,
+      "browser_download_url": "https://github.com/ltaoo/wx_channels_download/releases/download/v260907/wx_video_download_v260907_windows_x86_64.zip",
+      "content_type": "application/zip"
+    }
+  ]
+}

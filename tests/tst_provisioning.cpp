@@ -1,0 +1,466 @@
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QUrl>
+
+#include <QtTest>
+
+#include <core/backendid.h>
+#include <core/provisioning.h>
+
+using namespace octograb;
+
+namespace {
+
+// 录制 fixture 的目录由 CMake 以 OCTOGRAB_FIXTURE_DIR 传进来，测试不联网、不复制文件。
+QByteArray readFixture(const char *relativePath)
+{
+    QFile file{
+        QDir{QStringLiteral(OCTOGRAB_FIXTURE_DIR)}.filePath(QString::fromUtf8(relativePath))};
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return file.readAll();
+}
+
+// 按脚本应答的假下载。真实实现走网络，spec 要求测试不联网；同步应答，
+// 于是 install() 返回时整条链已经走完，断言不用等事件循环。
+class FakeTransfer : public HttpTransfer
+{
+    Q_OBJECT
+public:
+    explicit FakeTransfer(QObject *parent = nullptr)
+        : HttpTransfer(parent)
+    {
+    }
+
+    // 命中规则是「URL 里含这个子串」，按登记顺序找第一个命中的：
+    // 发行版信息与实际资产是两个不同的 URL，用子串区分比按下标排队读得懂。
+    void scriptResponse(const QString &urlContains, QByteArray payload, int progressSteps = 0)
+    {
+        m_responses.append(Response{urlContains, std::move(payload), QString(), progressSteps});
+    }
+
+    void scriptError(const QString &urlContains, QString error)
+    {
+        m_responses.append(Response{urlContains, QByteArray(), std::move(error), 0});
+    }
+
+    void get(const QUrl &url) override
+    {
+        m_requestedUrls.append(url);
+        const QString text = url.toString();
+        for (const Response &response : m_responses) {
+            if (!text.contains(response.urlContains))
+                continue;
+            if (response.error.isEmpty()) {
+                // 分几步报进度：状态卡上的百分比是从这里来的，只报一次 100% 就验不到算得对不对。
+                const auto total = static_cast<qint64>(response.payload.size());
+                for (int step = 1; step <= response.progressSteps; ++step)
+                    emit progressed(url, total * step / response.progressSteps, total);
+                if (response.progressSteps == 0)
+                    emit progressed(url, total, total);
+                emit finished(url, response.payload, QString());
+            } else {
+                emit finished(url, QByteArray(), response.error);
+            }
+            return;
+        }
+        emit finished(url, QByteArray(), QStringLiteral("没有为这个 URL 备好 scripted 应答"));
+    }
+
+    const QList<QUrl> &requestedUrls() const { return m_requestedUrls; }
+
+private:
+    struct Response {
+        QString urlContains;
+        QByteArray payload;
+        QString error;
+        int progressSteps = 0;
+    };
+
+    QList<Response> m_responses;
+    QList<QUrl> m_requestedUrls;
+};
+
+void writeFile(const QString &path, const QByteArray &content)
+{
+    QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(content);
+    file.close();
+}
+
+// 装出一个"已经装好了"的托管副本：可执行文件加清单。
+void seedInstalled(const QString &root, BackendId backend, const QString &version)
+{
+    const QString directory = managedBackendDirectory(root, backend);
+    QVERIFY(QDir().mkpath(directory));
+    writeFile(QDir(directory).filePath(backend == BackendId::WxChannelsDownload
+                                           ? QStringLiteral("wx_video_download.exe")
+                                           : QStringLiteral("yt-dlp.exe")),
+              "stub");
+    QVERIFY(writeInstallManifest(directory,
+                                 InstallManifest{version,
+                                                 QDateTime{{2026, 10, 28}, {0, 0}},
+                                                 QUrl{QStringLiteral("https://example.test/x")}}));
+}
+
+} // namespace
+
+class TstProvisioning : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void picksWindowsExecutableFromRecordedYtDlpRelease();
+    void picksUncompressedWindowsArchiveForWeChatBackend();
+    void releaseWithoutWindowsAssetYieldsNothing();
+    void draftAndPrereleaseReleasesAreSkipped();
+    void versionComparisonIsNumericPerSegment();
+    void installManifestRoundTrips();
+    void missingOrUnreadableManifestYieldsNothing();
+    void managedDirectoryIsNamedAfterTheBackend();
+
+    void rescanReportsInstalledCopy();
+    void rescanWithoutExecutableIsNotInstalled();
+    void installWritesExecutableAndManifest();
+    void installOfArchivedBackendExtractsExecutable();
+    void failedTransferLeavesReadableReason();
+    void checkForUpdatesFlagsOnlyNewerRelease();
+    void installMissingSkipsBackendsThatAlreadyHaveACopy();
+    void downloadProgressReachesSupplyAsPercent();
+};
+
+// 录制的真实响应：yt-dlp 的 Windows 单文件资产叫 yt-dlp.exe。
+// 断言里写死版本号与体积会随重录漂移，所以只断言"挑出来的是哪一个"。
+void TstProvisioning::picksWindowsExecutableFromRecordedYtDlpRelease()
+{
+    const QByteArray json = readFixture("provisioning/yt-dlp-latest-release.json");
+    QVERIFY(!json.isEmpty());
+
+    const auto asset = pickReleaseAsset(json, BackendId::YtDlp);
+    QVERIFY(asset.has_value());
+    QVERIFY(asset->downloadUrl.toString().endsWith(QStringLiteral("/yt-dlp.exe")));
+    QCOMPARE(asset->version, QStringLiteral("2026.10.26"));
+    QVERIFY(asset->sizeBytes > 0);
+}
+
+// wx 后端的 Windows 资产是 zip 而不是单文件（2026-10-28 核实发行版资产表）。
+// 两个 zip 里挑未压缩的那个：UPX 打包的可执行文件常被杀软误报，而这个后端还要提权装证书，
+// 被隔离就整条路断掉——37MB 换掉这个失败模式是划算的。
+void TstProvisioning::picksUncompressedWindowsArchiveForWeChatBackend()
+{
+    const QByteArray json = readFixture("provisioning/wxchannels-latest-release.json");
+    QVERIFY(!json.isEmpty());
+
+    const auto asset = pickReleaseAsset(json, BackendId::WxChannelsDownload);
+    QVERIFY(asset.has_value());
+    QVERIFY2(asset->downloadUrl.toString().contains(QStringLiteral("wx_video_download_safe_")),
+             qPrintable(asset->downloadUrl.toString()));
+    QVERIFY(asset->downloadUrl.toString().endsWith(QStringLiteral("_windows_x86_64.zip")));
+    QCOMPARE(asset->version, QStringLiteral("v260907"));
+}
+
+// 只有别的平台的包时返回空：装错架构的二进制表现为"下载完了但跑不起来"，比直说没有更难查。
+void TstProvisioning::releaseWithoutWindowsAssetYieldsNothing()
+{
+    const QByteArray json = QStringLiteral(R"({
+        "tag_name": "2026.10.26",
+        "assets": [
+            {"name": "yt-dlp", "size": 3073072,
+             "browser_download_url": "https://example.test/yt-dlp"},
+            {"name": "yt-dlp_macos.zip", "size": 1,
+             "browser_download_url": "https://example.test/yt-dlp_macos.zip"}
+        ]
+    })")
+                                .toUtf8();
+
+    QVERIFY(!pickReleaseAsset(json, BackendId::YtDlp).has_value());
+}
+
+void TstProvisioning::draftAndPrereleaseReleasesAreSkipped()
+{
+    const QByteArray draft = QStringLiteral(R"({
+        "tag_name": "2026.11.01", "draft": true, "prerelease": false,
+        "assets": [{"name": "yt-dlp.exe", "size": 1,
+                    "browser_download_url": "https://example.test/yt-dlp.exe"}]
+    })")
+                                 .toUtf8();
+    const QByteArray prerelease = QStringLiteral(R"({
+        "tag_name": "2026.11.01", "draft": false, "prerelease": true,
+        "assets": [{"name": "yt-dlp.exe", "size": 1,
+                    "browser_download_url": "https://example.test/yt-dlp.exe"}]
+    })")
+                                      .toUtf8();
+
+    QVERIFY(!pickReleaseAsset(draft, BackendId::YtDlp).has_value());
+    QVERIFY(!pickReleaseAsset(prerelease, BackendId::YtDlp).has_value());
+}
+
+void TstProvisioning::versionComparisonIsNumericPerSegment()
+{
+    QVERIFY(isNewerVersion(QStringLiteral("2026.10.26"), QStringLiteral("2026.10.21")));
+    // 字典序会答反：'2' < '9'。
+    QVERIFY(isNewerVersion(QStringLiteral("2026.10.9"), QStringLiteral("2026.10.26")) == false);
+    QVERIFY(isNewerVersion(QStringLiteral("v260907"), QStringLiteral("v260801")));
+    QVERIFY(!isNewerVersion(QStringLiteral("2026.10.26"), QStringLiteral("2026.10.26")));
+    // 段数不同：缺的段当 0。
+    QVERIFY(isNewerVersion(QStringLiteral("2026.10.26.1"), QStringLiteral("2026.10.26")));
+    QVERIFY(!isNewerVersion(QStringLiteral("2026.10.26"), QStringLiteral("2026.10.26.1")));
+    // 认不出的格式不比：停在已装版本上，不误报有更新。
+    QVERIFY(!isNewerVersion(QStringLiteral("rolling"), QStringLiteral("2026.10.26")));
+    QVERIFY(!isNewerVersion(QStringLiteral("2026.10.26"), QString()));
+    QVERIFY(!isNewerVersion(QString(), QStringLiteral("2026.10.26")));
+}
+
+void TstProvisioning::installManifestRoundTrips()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const InstallManifest written{QStringLiteral("2026.10.26"),
+                                  QDateTime{{2026, 10, 28}, {9, 30}},
+                                  QUrl{QStringLiteral("https://example.test/yt-dlp.exe")}};
+    QVERIFY(writeInstallManifest(temporary.path(), written));
+
+    const auto read = readInstallManifest(temporary.path());
+    QVERIFY(read.has_value());
+    QCOMPARE(read->version, written.version);
+    QCOMPARE(read->installedAt, written.installedAt);
+    QCOMPARE(read->sourceUrl, written.sourceUrl);
+}
+
+void TstProvisioning::missingOrUnreadableManifestYieldsNothing()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QVERIFY(!readInstallManifest(temporary.path()).has_value());
+
+    writeFile(QDir(temporary.path()).filePath(QStringLiteral("octograb-install.json")),
+              "这不是 JSON");
+    QVERIFY(!readInstallManifest(temporary.path()).has_value());
+}
+
+void TstProvisioning::managedDirectoryIsNamedAfterTheBackend()
+{
+    const QString root = QStringLiteral("R:/somewhere/backends");
+    QCOMPARE(managedBackendDirectory(root, BackendId::YtDlp),
+             QStringLiteral("R:/somewhere/backends/yt-dlp"));
+    QCOMPARE(managedBackendDirectory(root, BackendId::WxChannelsDownload),
+             QStringLiteral("R:/somewhere/backends/wx_channels_download"));
+}
+
+void TstProvisioning::rescanReportsInstalledCopy()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    seedInstalled(temporary.path(), BackendId::YtDlp, QStringLiteral("2026.10.21"));
+
+    FakeTransfer transfer;
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.rescan();
+
+    const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
+    QCOMPARE(supply.state, SupplyState::Ready);
+    QCOMPARE(supply.installedVersion, QStringLiteral("2026.10.21"));
+    QCOMPARE(supply.executablePath,
+             managedBackendDirectory(temporary.path(), BackendId::YtDlp)
+                 + QStringLiteral("/yt-dlp.exe"));
+    QCOMPARE(provisioner.managedExecutable(BackendId::YtDlp), supply.executablePath);
+    // 只读磁盘，不发网络请求。
+    QVERIFY(transfer.requestedUrls().isEmpty());
+}
+
+// 清单说装了、文件却不在（被杀软隔离、被用户删了）：可用性认文件，不认清单。
+void TstProvisioning::rescanWithoutExecutableIsNotInstalled()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    seedInstalled(temporary.path(), BackendId::YtDlp, QStringLiteral("2026.10.21"));
+    QFile::remove(managedBackendDirectory(temporary.path(), BackendId::YtDlp)
+                  + QStringLiteral("/yt-dlp.exe"));
+
+    FakeTransfer transfer;
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.rescan();
+
+    const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
+    QCOMPARE(supply.state, SupplyState::NotInstalled);
+    QVERIFY(supply.executablePath.isEmpty());
+    QVERIFY(provisioner.managedExecutable(BackendId::YtDlp).isEmpty());
+}
+
+void TstProvisioning::installWritesExecutableAndManifest()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    QSignalSpy spy(&provisioner, &BackendProvisioner::suppliesChanged);
+    provisioner.install(BackendId::YtDlp);
+
+    const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
+    QCOMPARE(supply.state, SupplyState::Ready);
+    QCOMPARE(supply.installedVersion, QStringLiteral("2026.10.26"));
+    QVERIFY(QFileInfo::exists(supply.executablePath));
+
+    QFile written(supply.executablePath);
+    QVERIFY(written.open(QIODevice::ReadOnly));
+    QCOMPARE(written.readAll(), QByteArray("假的可执行文件字节"));
+
+    const auto manifest = readInstallManifest(
+        managedBackendDirectory(temporary.path(), BackendId::YtDlp));
+    QVERIFY(manifest.has_value());
+    QCOMPARE(manifest->version, QStringLiteral("2026.10.26"));
+    QVERIFY(spy.count() >= 1);
+}
+
+// wx 的资产是 zip，装完要能在托管目录里找到那个 exe。解包用系统自带的 bsdtar
+// （Windows 10 1803 起随系统，本程序的字体契约已经把下限抬到 Win11），不引第三方解压库。
+void TstProvisioning::installOfArchivedBackendExtractsExecutable()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/wxchannels-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("windows_x86_64.zip"),
+                            readFixture("provisioning/wx-windows-x86_64.zip"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.install(BackendId::WxChannelsDownload);
+
+    const BackendSupply supply = provisioner.supply(BackendId::WxChannelsDownload);
+    QCOMPARE(supply.state, SupplyState::Ready);
+    QCOMPARE(supply.installedVersion, QStringLiteral("v260907"));
+    QVERIFY2(QFileInfo::exists(supply.executablePath), qPrintable(supply.executablePath));
+    QVERIFY(supply.executablePath.endsWith(QStringLiteral("/wx_video_download.exe")));
+
+    // 解包出来的其它文件（上游附带的 config.yaml）留在原地：那是上游的默认配置，
+    // 删了等于替用户做一次决定。但下载下来的 zip 本身不该留着。
+    const QString directory = managedBackendDirectory(temporary.path(),
+                                                     BackendId::WxChannelsDownload);
+    QVERIFY(QFileInfo::exists(QDir(directory).filePath(QStringLiteral("config.yaml"))));
+    QVERIFY(!QFileInfo::exists(QDir(directory).filePath(
+        QStringLiteral("wx_video_download_safe_v260907_windows_x86_64.zip"))));
+}
+
+void TstProvisioning::failedTransferLeavesReadableReason()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptError(QStringLiteral("releases/latest"), QStringLiteral("连接被拒绝"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.install(BackendId::YtDlp);
+
+    const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
+    QCOMPARE(supply.state, SupplyState::Failed);
+    QVERIFY(!supply.detail.isEmpty());
+    QVERIFY(supply.executablePath.isEmpty());
+    // 失败不许留半个文件：下次 install 要能从干净状态重来。
+    QVERIFY(!QFileInfo::exists(managedBackendDirectory(temporary.path(), BackendId::YtDlp)
+                               + QStringLiteral("/yt-dlp.exe")));
+}
+
+void TstProvisioning::checkForUpdatesFlagsOnlyNewerRelease()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    seedInstalled(temporary.path(), BackendId::YtDlp, QStringLiteral("2026.10.21"));
+    seedInstalled(temporary.path(), BackendId::WxChannelsDownload, QStringLiteral("v260907"));
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("yt-dlp/yt-dlp/releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("wx_channels_download/releases/latest"),
+                            readFixture("provisioning/wxchannels-latest-release.json"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.rescan();
+    provisioner.checkForUpdates();
+
+    const BackendSupply ytdlp = provisioner.supply(BackendId::YtDlp);
+    QCOMPARE(ytdlp.state, SupplyState::UpdateAvailable);
+    QCOMPARE(ytdlp.installedVersion, QStringLiteral("2026.10.21"));
+    QCOMPARE(ytdlp.latestVersion, QStringLiteral("2026.10.26"));
+
+    // 已经是最新的那一个不动：升级检查不该把好好的后端说成有待办。
+    const BackendSupply wx = provisioner.supply(BackendId::WxChannelsDownload);
+    QCOMPARE(wx.state, SupplyState::Ready);
+    QCOMPARE(wx.latestVersion, QStringLiteral("v260907"));
+}
+
+void TstProvisioning::installMissingSkipsBackendsThatAlreadyHaveACopy()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    seedInstalled(temporary.path(), BackendId::YtDlp, QStringLiteral("2026.10.21"));
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/wxchannels-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("windows_x86_64.zip"),
+                            readFixture("provisioning/wx-windows-x86_64.zip"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+    provisioner.rescan();
+    provisioner.installMissing();
+
+    for (const QUrl &url : transfer.requestedUrls())
+        QVERIFY2(!url.toString().contains(QStringLiteral("yt-dlp")), qPrintable(url.toString()));
+    QCOMPARE(provisioner.supply(BackendId::WxChannelsDownload).state, SupplyState::Ready);
+    // 已有的副本一个字节都没被碰过。
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).installedVersion,
+             QStringLiteral("2026.10.21"));
+}
+
+// 下载中这一段要能被界面看见：37MB 的资产下到 100% 之后还要解包一会儿，
+// 全程只显示一个状态像是卡死了。假件同步应答，所以断言的是"过程中出现过哪些状态与百分比"。
+void TstProvisioning::downloadProgressReachesSupplyAsPercent()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    const QByteArray payload(1000, 'x');
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), payload, /*progressSteps=*/4);
+
+    BackendProvisioner provisioner(temporary.path(), &transfer);
+
+    QList<int> seenPercents;
+    QList<SupplyState> seenStates;
+    QObject::connect(&provisioner, &BackendProvisioner::suppliesChanged, [&] {
+        const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
+        seenPercents.append(supply.percent);
+        seenStates.append(supply.state);
+    });
+
+    provisioner.install(BackendId::YtDlp);
+
+    QVERIFY(seenStates.contains(SupplyState::Checking));
+    QVERIFY(seenStates.contains(SupplyState::Downloading));
+    QVERIFY(seenStates.contains(SupplyState::Ready));
+    QVERIFY(seenPercents.contains(25));
+    QVERIFY(seenPercents.contains(50));
+    QVERIFY(seenPercents.contains(100));
+    // 收尾之后不留一个"100%"在卡上：那是上一次下载的遗迹。
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).percent, -1);
+}
+
+QTEST_GUILESS_MAIN(TstProvisioning)
+
+#include "tst_provisioning.moc"

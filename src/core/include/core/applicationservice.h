@@ -40,6 +40,22 @@ public:
     // 重算能走哪些后端，之后的每一次解析也按新表走。
     bool setRouteDefault(const QString &platform, BackendId backend);
 
+    // 现在这个平台的默认后端是谁。设置页的路由表要显示它，持久化也要按平台存。
+    BackendId routeDefault(const QString &platform) const;
+
+    // 路由表编辑器要的候选：接得了这个平台的后端，按注册顺序。
+    // 适配器只按 URL 声明自己接不接，所以这里要一条代表性链接
+    // （platform.h 的 sampleUrlForPlatform）；链接无效就返回空表。
+    QList<BackendId> candidateBackends(const QUrl &sampleUrl) const;
+
+    // 换库目录。文件不跟着搬——库目录是唯一事实来源，搬文件等于替用户做一次他没要求的迁移。
+    // 换完立刻按新目录重建索引，所以界面上看到的库会整个换掉。
+    void setLibraryDirectory(const QString &directory);
+
+    // 适配器背后的可执行文件与自备目录换了（设置页改的、或供给刚装好）。
+    // 路由与"哪个后端能用"随之变，所以要重算已经解析出来的那些条目。
+    void backendsChanged();
+
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
     // backend 是用户覆盖（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。

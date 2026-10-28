@@ -326,6 +326,79 @@ TestCase {
         }
     }
 
+    // 票 07 的状态卡样张：三张卡各演一种形态，把卡上会出现的段落都铺一遍。
+    // 同样放在窗口左外侧单独抓。
+    Column {
+        id: ticket07Demos
+        x: -700
+        y: 60
+        spacing: Theme.space3
+
+        // 托管副本已装好、且上游有新版：版本行 + 状态芯片 + 更新按钮。
+        BackendStatusCard {
+            width: 640
+            backendName: "yt-dlp"
+            kindLabel: "通用后端"
+            versionText: "2026.10.21"
+            stateKey: "update"
+            stateLabel: "有新版本 2026.10.26"
+            stateTone: "accent"
+            pathText: "C:\\Users\\qiuku\\AppData\\Local\\OctoGrab\\OctoGrab\\backends\\yt-dlp\\yt-dlp.exe"
+            loginKey: "none"
+            canUpdate: true
+            canRecheck: true
+        }
+
+        // 自备目录：逐项检测有缺项、给出可复制的命令、登录态没登录过（修复入口在这一行）。
+        BackendStatusCard {
+            width: 640
+            backendName: "douyin-downloader"
+            kindLabel: "专用后端 · 自备目录"
+            versionText: "2.0.0"
+            stateKey: "incomplete"
+            stateLabel: "有缺失项"
+            stateTone: "severe"
+            detailText: "还没登录过抖音，有缺失项，照着下面的命令补。"
+            pathText: "D:\\tools\\douyin-downloader"
+            loginKey: "missing"
+            loginLabel: "没登录过"
+            checks: [
+                { "key": "entryPoint", "item": "run.py", "state": "ok", "detail": "上游的入口脚本在" },
+                { "key": "interpreter", "item": "Python 解释器", "state": "ok",
+                  "detail": "D:\\tools\\douyin-downloader\\.venv\\Scripts\\python.exe" },
+                { "key": "dependencies", "item": "依赖", "state": "missing",
+                  "detail": "缺 gmssl、imageio-ffmpeg" },
+                { "key": "browser", "item": "浏览器兜底", "state": "missing",
+                  "detail": "playwright 的 chromium 还没下载" },
+                { "key": "login", "item": "登录态", "state": "missing",
+                  "detail": "没登录过。点下面的「登录 / 刷新 cookie」" }
+            ]
+            setupCommands: [
+                "cd /d \"D:\\tools\\douyin-downloader\"",
+                "uv pip install -r requirements.txt",
+                "uv pip install playwright",
+                "uv run playwright install chromium"
+            ]
+            canLogin: true
+            canBrowse: true
+            canRecheck: true
+        }
+
+        // 托管副本正在下载：状态芯片带百分比，底下是进度条。
+        BackendStatusCard {
+            width: 640
+            backendName: "wx_channels_download"
+            kindLabel: "代理后端"
+            stateKey: "downloading"
+            stateLabel: "下载中"
+            stateTone: "accent"
+            loginKey: "none"
+            percent: 42
+            busy: true
+            canInstall: true
+        }
+    }
+
     // 删除确认对话框样张：模态遮罩与居中位置要在整窗上看。
     Dialog {
         id: dialogDemo
@@ -437,6 +510,8 @@ TestCase {
 
             grabItem(ticket04Demos, "ticket04-controls-" + schemes[s].name + ".png")
 
+            grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
+
             dialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem, "ticket03-dialog-" + schemes[s].name + ".png")
@@ -449,7 +524,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 12  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列各一张
+        var expected = 14  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列、票 07 状态卡各一张
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

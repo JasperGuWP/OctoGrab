@@ -28,6 +28,32 @@ std::optional<DownloadProgress> parseProgressLine(QStringView line);
 
 QStringList resolveArguments(const QUrl &url);
 
+// `yt-dlp --version` 的输出 → 版本号。它只打一行（形如 "2026.10.26"），但被包管理器
+// 装的 shim 会在前面多打几行告警，所以取第一行非空的、且看起来像版本号的那一行。
+// 认不出来返回空串——那时状态卡上省掉版本这一段，不显示"未知"。
+QString parseVersionOutput(const QByteArray &output);
+
+// yt-dlp 的 stderr → 失败的种类。
+//
+// 票 04 留到本票的那个坑：解析失败一律说"检查它是否指向一条公开的内容"，而"要登录态"
+// 与"内容真的不可见"的出路完全不同——前者有一条能走通的修复路径，后者没有，
+// 混在一句里等于给要 cookie 的那种情况指了一条假的路。
+enum class FailureKind {
+    LoginRequired,
+    Unsupported,
+    Unavailable,
+    Network,
+    Unknown,
+};
+
+FailureKind classifyFailure(QStringView backendOutput);
+
+// 两个动作各有一句翻译好的原因（ui.md：<出了什么>。<你可以怎么办>，两句封顶，禁贴 stderr）。
+// platform 影响"你可以怎么办"那半句：抖音的登录态在本应用里有入口（设置页的状态卡），
+// 别的平台没有，那种情况下不给一个走不通的指引。
+QString resolveFailureReason(QStringView backendOutput, const QString &platform);
+QString downloadFailureReason(QStringView backendOutput, const QString &platform);
+
 // 下载参数，档位到 yt-dlp 参数的翻译在这里。
 // resultFilePath 是 yt-dlp 用 --print-to-file 写最终产物路径的地方——合并多格式时
 // 产物名与扩展名都由 yt-dlp 决定，靠扫目录猜不可靠。

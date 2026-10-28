@@ -17,6 +17,11 @@ Window {
     title: qsTr("OctoGrab")
     color: Theme.canvasDefault
 
+    // 设置页整窗替换主区（ui.md 屏幕骨架 6）：tabs 与粘贴框一起藏起来，左上出现返回。
+    // 用 visible 而不是 Loader：设置页里有正在飞的下载进度与环境探针，
+    // 每次进出都重建一遍会把它们打断。
+    property bool settingsVisible: false
+
     AppSession {
         id: app
     }
@@ -24,17 +29,35 @@ Window {
     // ui.md 无障碍：Ctrl+V 聚焦粘贴框。粘贴框自己有焦点时不抢——那一下是真粘贴。
     Shortcut {
         sequence: "Ctrl+V"
-        enabled: !urlField.activeFocus
+        enabled: !window.settingsVisible && !urlField.activeFocus
         onActivated: urlField.forceActiveFocus()
     }
 
     // Ctrl+F 聚焦搜索。已经聚焦时再按一次全选，方便直接换一个新词。
     Shortcut {
         sequence: "Ctrl+F"
+        enabled: !window.settingsVisible
         onActivated: {
             searchField.forceActiveFocus()
             searchField.selectAll()
         }
+    }
+
+    // ui.md 无障碍：Ctrl+, 打开设置。已经在设置页时它是返回——
+    // 同一个快捷键在两页之间来回，比"进了设置页快捷键就失灵"好记。
+    Shortcut {
+        sequence: "Ctrl+,"
+        onActivated: window.settingsVisible = !window.settingsVisible
+    }
+
+    // 设置页本身没有内容要预加载，但要在窗口根上声明，遮罩与对话框才居中在窗口内容区。
+    SettingsPage {
+        id: settingsPage
+
+        anchors.fill: parent
+        visible: window.settingsVisible
+        session: app
+        onBackClicked: window.settingsVisible = false
     }
 
     // 页面级标签。字号五档、行高五档、字体族与混排开关每条都要写一遍，
@@ -57,6 +80,7 @@ Window {
 
         anchors.fill: parent
         spacing: 0
+        visible: !window.settingsVisible
 
         // ---- 粘贴入口 ----
         //
@@ -188,10 +212,18 @@ Window {
                     MetaLabel {
                         Layout.fillWidth: true
                         text: app.ytdlpReady ? app.ytdlpPath
-                                             : qsTr("未找到。把 OCTOGRAB_YTDLP 指向 yt-dlp.exe 后重启。")
+                                             : qsTr("未找到。到设置页下载一份，或指定 yt-dlp.exe 的位置。")
                         color: app.ytdlpReady ? Theme.fgMuted : Theme.severeFg
                         font.family: app.ytdlpReady ? Theme.fontFamilyMono : Theme.fontFamilyUi
                         elide: Text.ElideMiddle
+                    }
+
+                    // 设置入口（spec 主窗口形态）。ui.md 不做菜单栏，所以它挂在工具条右端。
+                    // 契约里的 ToolTip 还没建，图标按钮暂时只有字形；键盘那条路是 Ctrl+,。
+                    IconButton {
+                        Layout.alignment: Qt.AlignVCenter
+                        glyph: Theme.iconSettings
+                        onClicked: window.settingsVisible = true
                     }
                 }
             }
@@ -396,6 +428,72 @@ Window {
                     }
                 }
             }
+        }
+    }
+
+    // 首次运行的下载确认（票 07）。从上游官方发行页拉可执行文件并运行它，
+    // 属于 ui.md「需要确认的走对话框」那一档：静默下 60MB 会让人以为软件在偷偷干什么。
+    // 拒绝一次就记住，之后缺失的后端在状态卡上各自给一颗「下载」按钮。
+    Dialog {
+        id: provisioningOffer
+
+        anchors.centerIn: parent
+        title: qsTr("下载后端可执行文件？")
+        closePolicy: T.Popup.NoAutoClose
+
+        contentItem: ColumnLayout {
+            spacing: Theme.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: app.provisioningOfferText
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeBody
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightBody
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: app.backendRoot
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyMono
+                font.pixelSize: Theme.fontSizeMeta
+                font.contextFontMerging: true
+                wrapMode: Text.WrapAnywhere
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.space2
+
+                Button {
+                    text: qsTr("以后再说")
+                    onClicked: {
+                        app.declineProvisioningOffer()
+                        provisioningOffer.close()
+                    }
+                }
+
+                Button {
+                    role: Button.Primary
+                    text: qsTr("下载")
+                    onClicked: {
+                        app.acceptProvisioningOffer()
+                        provisioningOffer.close()
+                    }
+                }
+            }
+        }
+
+        // AppSession 在构造时就决定了要不要问，所以窗口一建好就该弹。
+        Component.onCompleted: {
+            if (app.provisioningOfferVisible)
+                open()
         }
     }
 

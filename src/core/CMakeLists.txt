@@ -2,11 +2,14 @@ qt_add_library(octograb_core STATIC
     include/core/backendadapter.h
     include/core/backendid.h
     include/core/douyinadapter.h
+    include/core/douyinenvironment.h
     include/core/douyinoutput.h
     include/core/mediaentry.h
     include/core/medialibrary.h
     include/core/applicationservice.h
+    include/core/networktransfer.h
     include/core/platform.h
+    include/core/provisioning.h
     include/core/router.h
     include/core/routedentry.h
     include/core/tier.h
@@ -15,9 +18,12 @@ qt_add_library(octograb_core STATIC
     applicationservice.cpp
     backendid.cpp
     douyinadapter.cpp
+    douyinenvironment.cpp
     douyinoutput.cpp
     medialibrary.cpp
+    networktransfer.cpp
     platform.cpp
+    provisioning.cpp
     router.cpp
     ytdlpoutput.cpp
     ytdlpadapter.cpp
@@ -29,7 +35,10 @@ target_include_directories(octograb_core
 )
 
 # 应用服务层与适配器只依赖 QtCore：QProcess、QJsonDocument 都在这里，不链接 Gui / Quick / Qml。
+# Network 是后端供给（ADR-0003 的自动那一半）要的：HttpTransfer 的真实实现在 networktransfer.cpp。
+# 它同样不是 GUI/QML 模块，所以无 GUI 的测试照样跑得动。
 target_link_libraries(octograb_core
     PUBLIC
         Qt6::Core
+        Qt6::Network
 )

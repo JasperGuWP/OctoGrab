@@ -217,8 +217,9 @@ void TstDouyinAdapter::missingDirectoryFailsWithoutStartingAProcess()
     const DownloadFailure reported = failed.first().at(0).value<DownloadFailure>();
     QCOMPARE(reported.platform, kDouyinPlatform);
     QCOMPARE(reported.contentId, kDouyinContentId);
-    // 原因是「怎么办」而不是「哪出错了」：得说出那个环境变量名，用户才改得动。
-    QVERIFY(reported.reason.contains(QStringLiteral("OCTOGRAB_DOUYIN")));
+    // 原因是「怎么办」而不是「哪出错了」：得指出那个能改的地方，用户才改得动。
+    // 票 07 之后那是设置页，不再是环境变量名——环境变量还在，但它是覆盖用的。
+    QVERIFY(reported.reason.contains(QStringLiteral("设置页")));
     // 临时区里连一个子目录都不该建出来。
     QCOMPARE(QDir(staging.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 0);
 }

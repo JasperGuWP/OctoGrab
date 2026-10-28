@@ -136,6 +136,41 @@ bool ApplicationService::setRouteDefault(const QString &platform, BackendId back
     return true;
 }
 
+BackendId ApplicationService::routeDefault(const QString &platform) const
+{
+    return m_router.backendForPlatform(platform);
+}
+
+QList<BackendId> ApplicationService::candidateBackends(const QUrl &sampleUrl) const
+{
+    QList<BackendId> candidates;
+    if (!sampleUrl.isValid())
+        return candidates;
+
+    for (BackendAdapter *adapter : m_adapters) {
+        if (adapter->accepts(sampleUrl))
+            candidates.append(adapter->id());
+    }
+    return candidates;
+}
+
+void ApplicationService::setLibraryDirectory(const QString &directory)
+{
+    if (directory.isEmpty() || m_library.directory() == directory)
+        return;
+
+    // 换目录不搬文件：库目录是唯一事实来源，搬文件等于替用户做一次他没要求的迁移，
+    // 而"旧目录里那批怎么办"只有用户答得了。
+    m_library.setDirectory(directory);
+    m_library.rebuild();
+    emit libraryChanged();
+}
+
+void ApplicationService::backendsChanged()
+{
+    recomputeRoutes();
+}
+
 bool ApplicationService::resolveUrl(const QUrl &url)
 {
     // 解析走路由顺序里第一个「能只解析不下载」的适配器：douyin-downloader 的 CLI 一跑就是

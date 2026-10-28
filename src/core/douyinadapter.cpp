@@ -16,10 +16,12 @@ namespace octograb {
 
 namespace {
 
+// 设置页是这两个目录的唯一编辑处，所以原因里指的是设置页而不是环境变量名：
+// 环境变量还在（OCTOGRAB_DOUYIN），但它是覆盖用的，不该出现在给用户看的那一句里。
 const QString kReasonNoDirectory =
-    QStringLiteral("还没指向 douyin-downloader 目录。把 OCTOGRAB_DOUYIN 指向它之后重启。");
+    QStringLiteral("还没指向 douyin-downloader 目录。到设置页选一个它的仓库根目录。");
 const QString kReasonNotStarted = QStringLiteral("douyin-downloader 没能启动。"
-                                                 "检查它的目录里有没有 run.py、依赖装齐没有。");
+                                                 "到设置页看它的状态卡缺什么，补齐再试一次。");
 const QString kReasonStagingFailed = QStringLiteral("临时区建不出来。清一清磁盘再试一次。");
 const QString kConfigFileName = QStringLiteral("config.yml");
 
@@ -87,6 +89,18 @@ DouyinAdapter::DouyinAdapter(QString douyinDirectory,
 BackendId DouyinAdapter::id() const
 {
     return BackendId::DouyinDownloader;
+}
+
+void DouyinAdapter::setEnvironment(const QString &douyinDirectory,
+                                   const QString &pythonExecutable)
+{
+    m_douyinDirectory = douyinDirectory;
+    m_pythonExecutable = pythonExecutable;
+}
+
+const QString &DouyinAdapter::douyinDirectory() const
+{
+    return m_douyinDirectory;
 }
 
 bool DouyinAdapter::accepts(const QUrl &url) const

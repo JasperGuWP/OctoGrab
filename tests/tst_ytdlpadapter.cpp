@@ -60,6 +60,9 @@ private slots:
     void tierSelectionTranslatesToFormatArguments();
     void downloadArgumentsCarryStagingAndResultFile();
     void resolveArgumentsAskForSingleLinkOnly();
+    void loginRequirementIsNotReportedAsInvisibleContent();
+    void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
+    void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
 };
 
 // 适配器接缝：给定录制的真实后端输出，产出的条目是什么。
@@ -241,6 +244,74 @@ void TstYtDlpAdapter::resolveArgumentsAskForSingleLinkOnly()
     QCOMPARE(arguments.last(), kYouTubeUrl.toString());
 }
 
-QTEST_GUILESS_MAIN(TstYtDlpAdapter)
+// 票 04 留到票 07 的那个坑：解析失败一律说"检查它是否指向一条公开的内容"，
+// 而"要登录态"与"内容真的不可见"的出路完全不同。抖音那一条特征串是 2026-10-27
+// 在本机实测到的 yt-dlp 原文，不是拼出来的。
+void TstYtDlpAdapter::loginRequirementIsNotReportedAsInvisibleContent()
+{
+    const QString reason = ytdlp::resolveFailureReason(
+        QStringLiteral("ERROR: [Douyin] 7412345678901234567: Fresh cookies (not necessarily "
+                       "logged in) are needed to extract information for this URL"),
+        QStringLiteral("douyin"));
 
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("Fresh cookies are needed"))
+            == ytdlp::FailureKind::LoginRequired);
+    QVERIFY(reason.contains(QStringLiteral("登录态")));
+    // 修复入口要点到具体位置，不然"要有登录态"这句话对用户没有任何可操作性。
+    QVERIFY(reason.contains(QStringLiteral("设置页")));
+    // 不许把它说成内容不可见——那是另一条出路。
+    QVERIFY(!reason.contains(QStringLiteral("私密")));
+}
+
+void TstYtDlpAdapter::unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons()
+{
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("ERROR: Unsupported URL: https://x.test/1"))
+            == ytdlp::FailureKind::Unsupported);
+    // "Private video. Sign in if you've been granted access" 是内容不可见，不是登录态问题：
+    // 登录只在被授权过时才有用。把它分成 LoginRequired 会给一条走不通的指引。
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("ERROR: Private video. Sign in if you've"))
+            == ytdlp::FailureKind::Unavailable);
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("Sign in to confirm you're not a bot"))
+            == ytdlp::FailureKind::LoginRequired);
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("ERROR: This video is not available"))
+            == ytdlp::FailureKind::Unavailable);
+    QVERIFY(ytdlp::classifyFailure(
+                QStringLiteral("ERROR: Unable to download webpage: [Errno 11001] getaddrinfo"))
+            == ytdlp::FailureKind::Network);
+    QVERIFY(ytdlp::classifyFailure(QStringLiteral("Traceback: KeyError"))
+            == ytdlp::FailureKind::Unknown);
+
+    // 非抖音平台的登录态问题不给抖音那个入口：指错地方比不指更糟。
+    const QString youtube =
+        ytdlp::resolveFailureReason(QStringLiteral("Sign in to confirm you're not a bot"),
+                                    QStringLiteral("youtube"));
+    QVERIFY(youtube.contains(QStringLiteral("登录态")));
+    QVERIFY(!youtube.contains(QStringLiteral("douyin-downloader")));
+}
+
+// ui.md 把文案格式定死了：两句封顶、不贴后端原文、不给错误代码。
+void TstYtDlpAdapter::reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend()
+{
+    const QStringList outputs{
+        QStringLiteral("ERROR: [youtube] xyz: Video unavailable. This video is private"),
+        QStringLiteral("ERROR: Unable to download webpage: timed out"),
+        QStringLiteral("ERROR: Unsupported URL: https://x.test/1"),
+        QStringLiteral("Fresh cookies are needed"),
+        QStringLiteral("Something went sideways: errno 11001"),
+    };
+    for (const QString &output : outputs) {
+        for (const QString &platform : {QStringLiteral("youtube"), QStringLiteral("douyin")}) {
+            const QStringList reasons{ytdlp::resolveFailureReason(output, platform),
+                                      ytdlp::downloadFailureReason(output, platform)};
+            for (const QString &reason : reasons) {
+                const QByteArray why = reason.toUtf8();
+                QVERIFY2(reason.count(u'。') == 2, why.constData());
+                QVERIFY2(!reason.contains(QStringLiteral("ERROR:")), why.constData());
+                QVERIFY2(!reason.contains(QStringLiteral("errno")), why.constData());
+            }
+        }
+    }
+}
+
+QTEST_GUILESS_MAIN(TstYtDlpAdapter)
 #include "tst_ytdlpadapter.moc"

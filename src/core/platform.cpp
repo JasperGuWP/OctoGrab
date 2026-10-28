@@ -44,4 +44,17 @@ QString platformForUrl(const QUrl &url)
     return {};
 }
 
+QUrl sampleUrlForPlatform(const QString &platform)
+{
+    // 路径部分只要能让 platformForUrl 认出来就够：这条链接不会被拿去下载或解析，
+    // 只用来问适配器"你接不接这个平台"。
+    if (platform == platforms::kYouTube)
+        return QUrl{QStringLiteral("https://www.youtube.com/watch?v=octograb-sample")};
+    if (platform == platforms::kDouyin)
+        return QUrl{QStringLiteral("https://www.douyin.com/video/0")};
+    if (platform == platforms::kX)
+        return QUrl{QStringLiteral("https://x.com/i/status/0")};
+    return {};
+}
+
 } // namespace octograb

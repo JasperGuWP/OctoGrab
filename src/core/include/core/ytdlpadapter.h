@@ -28,6 +28,11 @@ public:
     void resolve(const QUrl &url) override;
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
+    // 供给刚装好一份托管副本、或用户在设置页改了路径时换掉它。
+    // 已经起来的进程不受影响（它们的程序名早就传给了系统），改的是下一次起哪个。
+    void setExecutablePath(const QString &executablePath);
+    const QString &executablePath() const;
+
 private:
     // 建好进程、填上程序与参数，但不 start()：调用方连完信号再启动，
     // 因为 FailedToStart 可能是同步发出的，先启动后连接就会漏掉它。

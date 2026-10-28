@@ -4,19 +4,26 @@
 #include <QObject>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 
 #include <QtQml/qqmlregistration.h>
 
 #include <core/applicationservice.h>
 #include <core/douyinadapter.h>
+#include <core/douyinenvironment.h>
+#include <core/networktransfer.h>
+#include <core/provisioning.h>
 #include <core/ytdlpadapter.h>
 
+#include "backendstatusmodel.h"
 #include "entrylistmodel.h"
+
+class QProcess;
 
 namespace octograb {
 
 // QML 面前的那一层：把应用服务层的用户动作与媒体库状态翻译成属性、模型与可调用方法。
-// 只有这一个类型链接 Qml——core 与 EntryListModel 都只依赖 QtCore，所以能在无 GUI 的测试里跑。
+// 只有这一个类型链接 Qml——core 与两个模型都只依赖 QtCore，所以能在无 GUI 的测试里跑。
 class AppSession : public QObject
 {
     Q_OBJECT
@@ -26,9 +33,12 @@ class AppSession : public QObject
     Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
     // 粘贴框下面那一行内联提示。ui.md：用户能就地修复的走内联，文案两句封顶。
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
-    Q_PROPERTY(QString libraryDirectory READ libraryDirectory CONSTANT)
-    Q_PROPERTY(QString ytdlpPath READ ytdlpPath CONSTANT)
-    Q_PROPERTY(bool ytdlpReady READ ytdlpReady CONSTANT)
+    // 设置页顶上那一行内联提示。与 notice 分开：那是粘贴框下面的，两页整窗替换，
+    // 混用会让主屏留下的一句话跑到设置页上来。
+    Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsNoticeChanged)
+    // accent = 一句进展/确认，severe = 这句是失败、要用户动手。同一行文字两种颜色，
+    // 所以色调单独一个属性，不靠 QML 猜内容。
+    Q_PROPERTY(QString settingsNoticeTone READ settingsNoticeTone NOTIFY settingsNoticeChanged)
     Q_PROPERTY(QStringList mediaTypeLabels READ mediaTypeLabels CONSTANT)
     Q_PROPERTY(QStringList qualityTierLabels READ qualityTierLabels CONSTANT)
     Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex CONSTANT)
@@ -39,15 +49,36 @@ class AppSession : public QObject
     Q_PROPERTY(int categoryIndex READ categoryIndex NOTIFY categoryIndexChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY searchTextChanged)
 
+    // ---- 设置页（票 07）----
+
+    Q_PROPERTY(QAbstractItemModel *backendCards READ backendCards CONSTANT)
+    // 生效的那个 yt-dlp：设置项 → 环境变量 → 托管副本 → PATH，第一个非空的赢。
+    Q_PROPERTY(QString ytdlpPath READ ytdlpPath NOTIFY backendsChanged)
+    Q_PROPERTY(bool ytdlpReady READ ytdlpReady NOTIFY backendsChanged)
+    // 设置项里填的那个覆盖值本身。与 ytdlpPath 分开是因为两者常常不是同一个：
+    // 输入框要显示用户填的，状态卡要显示实际会用的。
+    Q_PROPERTY(QString ytdlpOverride READ ytdlpOverride NOTIFY backendsChanged)
+    Q_PROPERTY(QString douyinDirectory READ douyinDirectory NOTIFY backendsChanged)
+    Q_PROPERTY(QString libraryDirectory READ libraryDirectory NOTIFY libraryDirectoryChanged)
+    // 托管后端的根目录。界面上只读显示：它不是设置项（那是"统一后端根目录"那个决定，
+    // 推迟到 v0.1 的规划票之后），但用户有权知道东西下载到哪去了。
+    Q_PROPERTY(QString backendRoot READ backendRoot CONSTANT)
+    Q_PROPERTY(QStringList themeModeLabels READ themeModeLabels CONSTANT)
+    Q_PROPERTY(int themeMode READ themeMode NOTIFY themeModeChanged)
+    Q_PROPERTY(QVariantList routeTable READ routeTable NOTIFY routeTableChanged)
+    // 首次运行的下载确认。从上游拉可执行文件并运行它，是 ui.md「需要确认的走对话框」那一档。
+    Q_PROPERTY(bool provisioningOfferVisible READ provisioningOfferVisible
+                   NOTIFY provisioningOfferChanged)
+    Q_PROPERTY(QString provisioningOfferText READ provisioningOfferText CONSTANT)
+
 public:
     explicit AppSession(QObject *parent = nullptr);
 
     QAbstractItemModel *entries();
     bool resolving() const;
     QString notice() const;
-    QString libraryDirectory() const;
-    QString ytdlpPath() const;
-    bool ytdlpReady() const;
+    QString settingsNotice() const;
+    QString settingsNoticeTone() const;
     QStringList mediaTypeLabels() const;
     QStringList qualityTierLabels() const;
     int defaultMediaTypeIndex() const;
@@ -55,6 +86,19 @@ public:
     QStringList categoryLabels() const;
     int categoryIndex() const;
     QString searchText() const;
+
+    QAbstractItemModel *backendCards();
+    QString ytdlpPath() const;
+    bool ytdlpReady() const;
+    QString ytdlpOverride() const;
+    QString douyinDirectory() const;
+    QString libraryDirectory() const;
+    QString backendRoot() const;
+    QStringList themeModeLabels() const;
+    int themeMode() const;
+    QVariantList routeTable() const;
+    bool provisioningOfferVisible() const;
+    QString provisioningOfferText() const;
 
     // 第一屏的两个用户动作。返回 false 时 notice 里有一句能直接显示的话。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
@@ -74,22 +118,77 @@ public:
     // 模型可能重排，行号会指错人。删不掉时返回 false 并在 notice 里说一句。
     Q_INVOKABLE bool removeEntry(const QString &libraryPath);
 
+    // ---- 设置页的动作 ----
+
+    // row 一律是状态卡模型里的行号，认后端靠它换出来的 BackendId，不把 id 穿过 QML 边界。
+    Q_INVOKABLE void installBackend(int row);
+    Q_INVOKABLE void checkForBackendUpdates();
+    Q_INVOKABLE void recheckBackend(int row);
+    Q_INVOKABLE void startDouyinCookieLogin();
+    Q_INVOKABLE void setYtdlpOverride(const QString &path);
+    Q_INVOKABLE void setDouyinDirectory(const QString &path);
+    Q_INVOKABLE void setLibraryDirectory(const QString &path);
+    Q_INVOKABLE void setThemeMode(int mode);
+    Q_INVOKABLE void setRouteDefault(int row, int choice);
+    Q_INVOKABLE void acceptProvisioningOffer();
+    Q_INVOKABLE void declineProvisioningOffer();
+    // 缺失项那几行命令是给人复制到终端里去的，所以给一个一键复制。
+    Q_INVOKABLE void copyText(const QString &text);
+
 signals:
     void resolvingChanged();
     void noticeChanged();
+    void settingsNoticeChanged();
     void categoryIndexChanged();
     void searchTextChanged();
+    void backendsChanged();
+    void libraryDirectoryChanged();
+    void themeModeChanged();
+    void routeTableChanged();
+    void provisioningOfferChanged();
+    // 登录终端已经拉起来了。界面上给一句提示，因为那个窗口不归本程序管、
+    // 什么时候登录完只有人知道。
+    void cookieLoginStarted();
 
 private:
     void syncModel();
     void setNotice(const QString &notice);
+    void setSettingsNotice(const QString &notice);
+    void setSettingsWarning(const QString &notice);
+
+    // 供给与环境检测的结论变了之后，重算三张卡与两个适配器的接线。
+    void refreshBackends();
+    void refreshBackendCards();
+    void refreshDouyinEnvironment();
+    void probeYtdlpVersion();
+    // 生效的 yt-dlp 路径。全项目只有这一处推导它，取值顺序的理由写在那里。
+    QString resolveYtdlpPath() const;
+    void applyThemeMode(int mode);
+    void loadPersistedSettings();
+    bool ytdlpFileAvailable() const;
 
     QString m_ytdlpPath;
+    QString m_ytdlpOverride;
+    QString m_ytdlpVersion;
+    QString m_douyinDirectory;
+    int m_themeMode = 0;
+    bool m_provisioningOfferVisible = false;
+
+    NetworkTransfer m_transfer;
+    BackendProvisioner m_provisioner;
+    DouyinEnvironment m_douyinEnvironment;
+    DouyinEnvironmentProbe m_probe;
+    // 探针是为哪个目录跑的。它在飞的时候用户可能换目录，那时回来的结论说的已经是上一个目录。
+    QString m_probeDirectory;
     YtDlpAdapter m_adapter;
     DouyinAdapter m_douyinAdapter;
     ApplicationService m_service;
     EntryListModel m_model;
+    BackendStatusModel m_backendCards;
+    QProcess *m_versionProbe = nullptr;
     QString m_notice;
+    QString m_settingsNotice;
+    QString m_settingsNoticeTone = QStringLiteral("accent");
     int m_categoryIndex = EntryListModel::defaultCategoryIndex();
     QString m_searchText;
 };

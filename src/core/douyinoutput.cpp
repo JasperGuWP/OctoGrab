@@ -45,10 +45,12 @@ QStringList downloadArguments(const QString &douyinDirectory, const QString &con
 
 QString failureReason(QStringView backendOutput)
 {
-    // 登录态过期要指向修复入口（spec 故事 32）。入口本身在票 07 的状态卡上，
-    // 这里只说清「要重新登录」，不编一个还不存在的按钮名。
+    // 登录态过期要指向修复入口（spec 故事 32）。入口是设置页 douyin-downloader 状态卡上的
+    // 「登录 / 刷新 cookie」：它拉起的正是上游自己的 cookie 获取工具，所以这条指引是真的能走通的，
+    // 不像"刷一下 cookie 再试"那样把活儿丢回给用户自己想。
     if (backendOutput.contains(u"LoginRequiredError") || backendOutput.contains(u"2483"))
-        return QStringLiteral("douyin-downloader 需要重新登录抖音。刷新它的 cookie 之后再试一次。");
+        return QStringLiteral("douyin-downloader 的登录态过期了。"
+                              "到设置页它的状态卡上点「登录 / 刷新 cookie」，再重试。");
 
     // 上游 README 自述：抖音风控当前挡住 CLI 的单视频下载，刷 cookie 与重试都无效。
     // 这句话是真的会经常出现的，所以要把「换通用后端」这条出路写在原因里。

@@ -1,0 +1,186 @@
+#pragma once
+
+#include <optional>
+
+#include <QByteArray>
+#include <QDateTime>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QUrl>
+
+#include <core/backendid.h>
+
+namespace octograb {
+
+// 后端供给（ADR-0003 的自动那一半）：yt-dlp 与 wx_channels_download 都是上游发行的
+// Windows 可执行文件，由 OctoGrab 拉取、装进托管目录、并按上游的新发行版升级。
+// douyin-downloader 不在这里——它由用户自备（ADR-0003），环境检测在 douyinenvironment.h。
+
+// ---- 发行版解析：纯函数，用录制的真实 GitHub 响应测，测试不联网 ----
+
+// 上游一个发行资产。version 是上游自己的版本号原文，两种命名都不是 semver：
+// yt-dlp 用日期 "2026.10.26"，wx_channels_download 用 "v260907"。我们不解释它们的语义，
+// 只原样存进安装清单、原样显示在状态卡上——翻译成"我们的"版本号等于撒谎。
+struct ReleaseAsset {
+    QString version;
+    QUrl downloadUrl;
+    qint64 sizeBytes = 0;
+};
+
+// 从 GitHub `releases/latest` 的响应里挑出本机要装的那个资产。
+//
+// 挑不到就返回 std::nullopt，不退回一个别的平台或别的架构的包：装错架构的二进制
+// 在界面上表现为"下载完了但跑不起来"，比"上游没给出可用的包"难查得多。
+// 也跳过 draft 与 prerelease——那是上游还没宣布的版本，自动升级不该抢在用户前面。
+std::optional<ReleaseAsset> pickReleaseAsset(const QByteArray &releaseJson, BackendId backend);
+
+// 版本比较：按数字段逐段比（"2026.10.26" > "2026.10.9"，字典序会答反）。
+// 段数不同时缺的段当 0；带前缀 v 的先去掉；出现非数字段就整段按 0 算——
+// 上游改版本号格式时这里会退化成"不比"，那时状态卡停在已装版本上，不会误报有更新。
+bool isNewerVersion(const QString &candidate, const QString &current);
+
+// ---- 安装清单 ----
+
+// 托管副本旁边那个 JSON。记的是"我们装了什么"，不是"上游现在有什么"：
+// wx 后端不能靠跑一遍问版本（它一跑就起代理、还要管理员权限装证书），
+// 所以它的版本只有这一个来源。yt-dlp 的发行标签与 `--version` 输出同值，也不必再问一次。
+struct InstallManifest {
+    QString version;
+    QDateTime installedAt;
+    QUrl sourceUrl;
+};
+
+// 读不懂或不存在一律返回 std::nullopt：那时状态卡说"装着但不知道是哪一版"，
+// 而不是猜一个版本——猜出来的版本会让升级检查永远答"已是最新"。
+std::optional<InstallManifest> readInstallManifest(const QString &backendDirectory);
+bool writeInstallManifest(const QString &backendDirectory, const InstallManifest &manifest);
+
+// ---- 落点 ----
+
+// 托管后端的根目录，默认 `%LOCALAPPDATA%\OctoGrab\backends`。
+//
+// 这是全项目唯一一处推导托管落点的地方，两个后端共用：日后要落"统一后端根目录"
+// 那个决定（设置项 runtime/rootDirectory），改这一个函数就够，不用满仓库找字面量。
+// 库目录不在这里、也不该搬进来——清空后端根目录的风险面不该包含用户的下载物。
+QString defaultBackendRoot();
+
+// `<root>\<后端名>`。后端名照 backendName() 原样用：它已经是 sidecar 里出处的持久化形式，
+// 磁盘上再同名就省掉一张映射表。
+QString managedBackendDirectory(const QString &backendRoot, BackendId backend);
+
+// ---- 下载接缝 ----
+
+// 真实实现走 QNetworkAccessManager（networktransfer.h），测试里换成按脚本给字节的假件。
+class HttpTransfer : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    // 取 url 的整个响应体。不做流式落盘：最大的资产 37MB，落盘就要处理半个文件、
+    // 续传与磁盘满，v0.1 不值得；代价是下载期间峰值内存多这么大一块。
+    virtual void get(const QUrl &url) = 0;
+
+signals:
+    // error 为空即成功。回带 url，让调用方能丢掉已经被更新一次请求取代的结果。
+    void finished(const QUrl &url, const QByteArray &payload, const QString &error);
+    void progressed(const QUrl &url, qint64 receivedBytes, qint64 totalBytes);
+};
+
+// ---- 供给状态 ----
+
+// 一个托管后端的供给进度。状态卡直接消费它，所以取值就是界面上要区分的几种情形，
+// 不多也不少：Installing（解包/落盘）与 Downloading 分开，是因为 37MB 下到 100% 之后
+// 还要解包一会儿，那段时间显示"下载中 100%"像是卡死了。
+enum class SupplyState {
+    NotInstalled,
+    Checking,
+    Downloading,
+    Installing,
+    Ready,
+    UpdateAvailable,
+    Failed,
+};
+
+struct BackendSupply {
+    BackendId backend = BackendId::YtDlp;
+    SupplyState state = SupplyState::NotInstalled;
+    // 已装的那一版；不知道就空（界面按"缺字段整段省略"处理，不显示"未知"）。
+    QString installedVersion;
+    // 远端最新那一版；没查过或查不到就空。
+    QString latestVersion;
+    // 托管副本的可执行文件。文件不在就空——可用性认文件，不认清单说了什么。
+    QString executablePath;
+    qint64 downloadSizeBytes = 0;
+    // 失败原因，翻译过的两句话（ui.md：`<出了什么>。<你可以怎么办>`，禁贴后端原文）。
+    QString detail;
+    // 下载进度百分比；-1 是不知道（上游没给 Content-Length）。
+    int percent = -1;
+};
+
+// 供给的执行者。它只管两个托管后端，也不知道路由与媒体库：
+// "哪个后端现在能用"由 AppSession 把这里的结论与用户覆盖的路径合起来判。
+class BackendProvisioner : public QObject
+{
+    Q_OBJECT
+public:
+    BackendProvisioner(QString backendRoot, HttpTransfer *transfer, QObject *parent = nullptr);
+
+    const QString &backendRoot() const;
+
+    // 托管的两个后端，顺序固定（状态卡的排列不该随哈希顺序抖）。
+    QList<BackendSupply> supplies() const;
+    BackendSupply supply(BackendId backend) const;
+    // 托管副本在不在。AppSession 用它参与可执行文件的取值顺序。
+    QString managedExecutable(BackendId backend) const;
+
+    // 只读磁盘：装了哪一版、文件还在不在。不发网络请求，所以构造完就能叫。
+    void rescan();
+    // 查远端最新版，不下载。查完 UpdateAvailable 与 Ready 才分得开。
+    void checkForUpdates();
+    // 下载并装上（已装过时就是升级）。
+    void install(BackendId backend);
+    // 首次运行：还没有托管副本的都装上。已经有副本的一个都不动——
+    // "自动补齐缺失"与"每次启动都重下一遍"是两件事。
+    void installMissing();
+
+signals:
+    void suppliesChanged();
+
+private:
+    // 一个后端的安装进度。两个后端可以同时装，所以是按后端一份，不是一个全局状态机。
+    struct Job {
+        bool active = false;
+        // 查发行版信息与装（下载资产）是两条路：前者查完只更新 latestVersion，
+        // 查不到也不算坏；后者查不到就是失败，得给用户一句话。
+        bool isInstall = false;
+        QUrl releaseUrl;
+        QUrl assetUrl;
+        ReleaseAsset asset;
+    };
+
+    void startReleaseQuery(BackendId backend, bool isInstall);
+    void applyRelease(BackendId backend, const QByteArray &releaseJson);
+    void startAssetDownload(BackendId backend, const ReleaseAsset &asset);
+    void finishInstall(BackendId backend, const QByteArray &payload, const ReleaseAsset &asset);
+    void fail(BackendId backend, const QString &detail);
+    // 把下载到的字节变成托管目录里那个可执行文件。资产是 zip 时先落盘再解包（wx 后端），
+    // 是单文件时直接落位（yt-dlp）。
+    bool placeExecutable(BackendId backend, const QByteArray &payload, const QString &assetName);
+    // 托管副本"应该在"的那个路径；不托管的后端返回空串。
+    QString managedExecutablePath(BackendId backend) const;
+    // 按"文件在不在 + 已装版本 vs 远端版本"重算状态。在飞的安装不被它打断。
+    void recomputeState(BackendSupply &supply);
+    int supplyIndex(BackendId backend) const;
+    int jobIndexForUrl(const QUrl &url) const;
+
+    QString m_backendRoot;
+    HttpTransfer *m_transfer;
+    QList<BackendSupply> m_supplies;
+    QList<Job> m_jobs;
+};
+
+} // namespace octograb
+
+Q_DECLARE_METATYPE(octograb::BackendSupply)

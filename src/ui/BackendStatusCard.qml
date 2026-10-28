@@ -1,0 +1,391 @@
+import QtQuick
+import QtQuick.Layouts
+
+// 后端状态卡（领域层，票 07 建）：版本 / 可用性 / 登录态 / 修复入口。
+//
+// 数据一律由 BackendStatusModel 的角色喂进来，卡片自己不判断"这是哪一种后端"：
+// 三个后端的版本与可用性来自完全不同的地方（托管副本的安装清单 vs 自备目录的环境检测），
+// 那些分支已经在 buildBackendCards 里压平成同一组字段了，这里只画。
+//
+// 段落一律按"没内容就整段不出现"处理（ui.md：缺字段整段省略，不显示"未知"）——
+// 登录态那一行只有抖音有，逐项检测与命令只有自备目录有。
+Card {
+    id: card
+
+    property string backendName
+    property string kindLabel
+    property string versionText
+    property string stateKey
+    property string stateLabel
+    // success / severe / danger / accent / muted，出自 ui.md 的状态色那一节。
+    property string stateTone
+    property string detailText
+    property bool detailWarning: false
+    property string pathText
+    // none 时登录态整行不出现：v0.1 不给 yt-dlp 与微信后端存凭证，
+    // 摆一行"登录态：无"是在暗示这里有个其实不存在的开关。
+    property string loginKey
+    property string loginLabel
+    property var checks: []
+    property var setupCommands: []
+    // -1 是不知道总大小；那时进度条整条不画，只剩状态文字。
+    property int percent: -1
+    property bool canInstall: false
+    property bool canUpdate: false
+    property bool canLogin: false
+    property bool canBrowse: false
+    property bool canRecheck: false
+    property bool busy: false
+
+    signal installClicked()
+    signal updateClicked()
+    signal loginClicked()
+    signal browseClicked()
+    signal recheckClicked()
+    signal copyCommandsClicked()
+
+    readonly property color toneFg: stateTone === "success" ? Theme.successFg
+            : stateTone === "danger" ? Theme.dangerFg
+            : stateTone === "severe" ? Theme.severeFg
+            : stateTone === "accent" ? Theme.accentFg
+            : Theme.fgMuted
+    readonly property color toneBg: stateTone === "success" ? Theme.successMuted
+            : stateTone === "danger" ? Theme.dangerMuted
+            : stateTone === "severe" ? Theme.severeMuted
+            : stateTone === "accent" ? Theme.accentMuted
+            : Theme.neutralMuted
+    readonly property bool downloading: stateKey === "downloading"
+
+    implicitHeight: body.implicitHeight + padding * 2
+
+    ColumnLayout {
+        id: body
+
+        anchors.fill: parent
+        spacing: Theme.space2
+
+        // ---- 标题行：状态圆点 + 后端名 + 它是什么后端 ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space2
+
+            Rectangle {
+                Layout.preferredWidth: Theme.space2
+                Layout.preferredHeight: Theme.space2
+                Layout.alignment: Qt.AlignVCenter
+                radius: Theme.radiusFull
+                color: card.toneFg
+            }
+
+            Text {
+                text: card.backendName
+                color: Theme.fgDefault
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeSection
+                font.weight: Theme.fontWeightSemibold
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightSection
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: card.kindLabel
+                visible: text.length > 0
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+        }
+
+        // ---- 版本 + 状态芯片 + 动作 ----
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Theme.space2
+
+            // 版本号用等宽族：它是数字与点组成的串，比例字体会让不同版本宽度跳。
+            Text {
+                text: card.versionText
+                visible: text.length > 0
+                color: Theme.fgDefault
+                font.family: Theme.fontFamilyMono
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightRegular
+                font.features: Theme.fontFeaturesTabular
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+
+            Rectangle {
+                Layout.preferredHeight: Theme.lineHeightMeta + Theme.space1
+                Layout.alignment: Qt.AlignVCenter
+                implicitWidth: stateChipText.implicitWidth + Theme.space2 * 2
+                radius: Theme.radiusSm
+                color: card.toneBg
+
+                Text {
+                    id: stateChipText
+
+                    anchors.centerIn: parent
+                    // 下载中把百分比并进芯片：进度条在下面，但"下载中"三个字不说进度，
+                    // 用户就得把视线移下去才知道走到哪了。
+                    text: card.downloading && card.percent >= 0
+                          ? card.stateLabel + " " + card.percent + "%"
+                          : card.stateLabel
+                    color: card.toneFg
+                    font.family: Theme.fontFamilyUi
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.weight: Theme.fontWeightSemibold
+                    font.contextFontMerging: true
+                    font.features: Theme.fontFeaturesTabular
+                }
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Button {
+                visible: card.canInstall
+                enabled: !card.busy
+                text: card.busy && card.downloading ? qsTr("下载中…") : qsTr("下载")
+                onClicked: card.installClicked()
+            }
+
+            Button {
+                visible: card.canUpdate
+                enabled: !card.busy
+                role: Button.Primary
+                text: card.busy ? qsTr("更新中…") : qsTr("更新")
+                onClicked: card.updateClicked()
+            }
+
+            Button {
+                visible: card.canRecheck
+                enabled: !card.busy
+                text: qsTr("重新检测")
+                onClicked: card.recheckClicked()
+            }
+        }
+
+        // ---- 下载进度 ----
+        //
+        // 只在总大小已知时画：不知道总大小的进度条只会一直停在 0%，那比没有更误导。
+        ProgressBar {
+            Layout.fillWidth: true
+            visible: card.downloading && card.percent >= 0
+            value: card.percent / 100
+        }
+
+        // ---- 一句总述 / 失败原因 ----
+        Text {
+            Layout.fillWidth: true
+            text: card.detailText
+            visible: text.length > 0
+            color: card.stateTone === "danger" ? Theme.dangerFg
+                   : card.stateTone === "severe" || card.detailWarning ? Theme.severeFg
+                   : Theme.fgMuted
+            font.family: Theme.fontFamilyUi
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            wrapMode: Text.Wrap
+        }
+
+        // ---- 生效的路径 ----
+        Text {
+            Layout.fillWidth: true
+            text: card.pathText
+            visible: text.length > 0
+            color: Theme.fgMuted
+            font.family: Theme.fontFamilyMono
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            // 路径两头都比中段有信息：盘符与文件名要留着，中间省略。
+            elide: Text.ElideMiddle
+        }
+
+        // ---- 登录态与它的修复入口 ----
+        //
+        // 这一行是"登录态过期导致的失败要指向修复入口"（spec 故事 32）落地的那个入口：
+        // 失败原因那一句把人指到这张卡，卡上这颗按钮拉起上游自己的 cookie 获取工具。
+        RowLayout {
+            Layout.fillWidth: true
+            visible: card.loginKey !== "none"
+            spacing: Theme.space2
+
+            Text {
+                text: qsTr("登录态")
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: card.loginLabel
+                visible: text.length > 0
+                color: card.loginKey === "ok" ? Theme.successFg
+                       : card.loginKey === "missing" || card.loginKey === "broken" ? Theme.severeFg
+                       : Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightSemibold
+                font.contextFontMerging: true
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+
+            Button {
+                visible: card.canLogin
+                text: qsTr("登录 / 刷新 cookie")
+                onClicked: card.loginClicked()
+            }
+        }
+
+        // ---- 环境检测的逐项结论 ----
+        Repeater {
+            model: card.checks
+
+            delegate: RowLayout {
+                required property var modelData
+
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                readonly property string checkState: modelData.state
+
+                Text {
+                    Layout.preferredWidth: Theme.hitAreaIcon
+                    text: checkState === "ok" ? Theme.iconCheck
+                          : checkState === "unknown" ? ""
+                          : Theme.iconWarning
+                    color: checkState === "ok" ? Theme.successFg
+                           : checkState === "unknown" ? Theme.fgMuted
+                           : Theme.severeFg
+                    font.family: Theme.fontFamilyIcon
+                    font.pixelSize: Theme.fontSizeBody
+                    horizontalAlignment: Text.AlignLeft
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                Text {
+                    Layout.preferredWidth: Theme.space6 * 3
+                    text: modelData.item
+                    color: Theme.fgDefault
+                    font.family: Theme.fontFamilyUi
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.weight: Theme.fontWeightSemibold
+                    font.contextFontMerging: true
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: modelData.detail
+                    visible: text.length > 0
+                    color: Theme.fgMuted
+                    font.family: checkState === "ok" ? Theme.fontFamilyUi : Theme.fontFamilyMono
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.contextFontMerging: true
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        // ---- 缺什么补什么：可复制的命令 ----
+        //
+        // OctoGrab 不代跑安装（ADR-0003：替用户维护 Python 环境等于把上游的依赖变动
+        // 变成自己的运维负担），所以这里给的是能整段复制到终端里去的命令。
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: card.setupCommands.length > 0
+            spacing: Theme.space1
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                Text {
+                    Layout.fillWidth: true
+                    text: qsTr("照着敲，缺什么补什么")
+                    color: Theme.fgMuted
+                    font.family: Theme.fontFamilyUi
+                    font.pixelSize: Theme.fontSizeMeta
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                }
+
+                Button {
+                    text: qsTr("复制全部")
+                    onClicked: card.copyCommandsClicked()
+                }
+            }
+
+            // 命令块的底比卡片再深一档：canvas.inset 是契约里给"内凹"用的那一档。
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: commandColumn.implicitHeight + Theme.space2 * 2
+                radius: Theme.radiusSm
+                color: Theme.canvasInset
+                border.width: Theme.borderWidth
+                border.color: Theme.borderDefault
+
+                Column {
+                    id: commandColumn
+
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.margins: Theme.space2
+                    spacing: 0
+
+                    Repeater {
+                        model: card.setupCommands
+
+                        delegate: Text {
+                            required property string modelData
+
+                            width: commandColumn.width
+                            text: modelData
+                            color: Theme.fgDefault
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightMeta
+                            wrapMode: Text.WrapAnywhere
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- 自备目录的选择 ----
+        Button {
+            visible: card.canBrowse
+            text: card.pathText.length > 0 ? qsTr("换一个目录…") : qsTr("选择目录…")
+            onClicked: card.browseClicked()
+        }
+    }
+}

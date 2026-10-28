@@ -38,6 +38,11 @@ public:
     // 关系是票 06 的事，这里让它用上游自己的默认值。
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
+    // 用户在设置页换了自备目录、或那边刚建好 venv 时换掉这两个值。
+    // 目录与解释器要一起换：解释器是按目录推出来的（.venv 在里面），只换一个就会跑错 Python。
+    void setEnvironment(const QString &douyinDirectory, const QString &pythonExecutable);
+    const QString &douyinDirectory() const;
+
 private:
     QString m_douyinDirectory;
     QString m_pythonExecutable;
