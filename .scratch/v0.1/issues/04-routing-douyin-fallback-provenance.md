@@ -130,3 +130,22 @@ ui.md 基础层清单里 `Menu` 一直挂着没有归属票；覆盖下拉需要
   （danger.muted 底、第三行内联原因、按钮变「重试」），不再停在下载中；库条目那一格始终不带箭头。
   换真 yt-dlp 再起一次，粘抖音链接验证解析失败的内联提示（两句、danger 色、不贴 stderr）。
   两次会话 stderr 零 QML 报错。验收产生的两条假库条目已用界面自己的删除清掉，Rick Astley 那条原样保留。
+
+### 2026-10-29 — 真上游实测：单条链接是平台挡的，主页链接靠浏览器兜底能成
+
+装上真上游后（用户自备 clone + venv，cookie 已于 2026-10-29 登录）用当前可播作品跑了两轮：
+
+- **单条视频** `https://www.douyin.com/video/7695755381297709160`：上游请求
+  `aweme/v1/web/aweme/detail/` 直接 403，响应体是 `Blocked by ArgusSecurityPlugin Uifid Not Found`。
+  不是退出码那个坑，是平台拒绝；换当前新作品、换 cookie 都一样。
+- **yt-dlp 同一条也 403**，把上游的 `config/cookies.json` 转成 Netscape 喂 `--cookies` 依然 403
+  （它的抖音 extractor 请求不带签名，源码里留着 verification challenge 的 TODO）。所以票 07
+  Comments 记的「cookies.json 转 Netscape 喂 yt-dlp 是抖音纵切的真修法」**实测无效**。
+- **博主主页** `https://www.douyin.com/user/<sec_uid>`：内层 API 同样 403，但上游自动退回
+  Playwright 真浏览器（同步 47 个浏览器签出的 cookie）后 18/18 条全部下载成功。
+
+结论：抖音的成败按**链接形状**分，不按后端分。上面「解析一律让给通用后端」的设计正好反了——
+yt-dlp 对抖音任何形状都不成，而主页恰恰是通用后端必败、专用后端能成的形状。2026-10-29 用户
+决定：**先做完已规划的 05/06/08/09，再单开一张票改抖音形状**（主页直投专用后端、跳过 yt-dlp
+解析；单条如实报平台拦截）。本票的解析委派、`canResolve()` 的语义与 `ytdlpoutput` 里那句
+登录提示都留给那张未来票一并重写，别在本票或 05/06/08 里顺手改。
