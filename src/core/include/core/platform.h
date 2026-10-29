@@ -15,6 +15,10 @@ namespace platforms {
 inline const QString kYouTube = QStringLiteral("youtube");
 inline const QString kDouyin = QStringLiteral("douyin");
 inline const QString kX = QStringLiteral("twitter");
+// 视频号没有 yt-dlp extractor（本机 2026.10.26 版的 --list-extractors 里查过），
+// 所以这个名字照它自己那个后端的叫法：wx_channels_download 的平台 id 就是 wxchannels。
+// 它不进 knownPlatforms()——路由表只列"有后端接这个平台的链接"的平台，而视频号没有 URL 入口。
+inline const QString kWeChatChannels = QStringLiteral("wxchannels");
 
 } // namespace platforms
 

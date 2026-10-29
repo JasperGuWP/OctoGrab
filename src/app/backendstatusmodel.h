@@ -12,8 +12,28 @@
 #include <core/backendid.h>
 #include <core/douyinenvironment.h>
 #include <core/provisioning.h>
+#include <core/wechatadapter.h>
 
 namespace octograb {
+
+// 微信后端多出来的那一层：代理在不在跑（票 08）。
+// 供给说的是"可执行文件装没装好"，代理说的是"现在能不能去微信里点下载"，
+// 两件事同时为真才算这条路能用，所以卡上各占一处。
+struct WeChatProxyStatus {
+    ProxyState state = ProxyState::Stopped;
+    // 适配器翻译好的那句话：运行时是给用户的下一步，失败时是原因。
+    QString detail;
+};
+
+// 代理状态 → 界面用的 key、文案与配色档。
+// 工具条上那颗常驻芯片与设置页的状态卡共用这一份：两边各写一张表，
+// 迟早会一个说"运行中"、另一个说"代理已启动"。
+struct ProxyText {
+    QString key;    // stopped / starting / running / failed
+    QString label;
+    QString tone;   // success / severe / accent / danger
+};
+ProxyText proxyTextFor(ProxyState state);
 
 // 设置页一张状态卡上会出现的全部内容。
 //
@@ -41,6 +61,14 @@ struct BackendCard {
     QString pathText;
     QString loginKey;   // ok / missing / broken / unknown / none
     QString loginLabel;
+    // 微信后端的代理这一层。别的后端没有，proxyKey 为 "none" 时整段不显示
+    //（与登录态那一行同一个处理）。默认值就是 "none"：只有微信那张卡会去改它，
+    // 靠每个建造函数各写一遍"我没有代理"迟早会漏一个。
+    QString proxyKey = QStringLiteral("none");   // none / stopped / starting / running / failed
+    QString proxyLabel;
+    QString proxyTone;  // success / severe / accent / danger
+    bool canStartProxy = false;
+    bool canStopProxy = false;
     // douyin 的逐项环境检测。别的后端没有这一层，列表为空时整段不显示。
     QVariantList checks;
     QStringList setupCommands;
@@ -64,11 +92,14 @@ struct BackendCard {
 //
 // ytdlpPath 是**实际生效**的那个（设置项 / 环境变量 / 托管副本 / PATH 里挑出来的），
 // ytdlpVersion 是问它 --version 问回来的。三者都可能为空，空了就整段省略，不显示"未知"。
+//
+// wechatProxy 只影响第三张卡，给个默认值是为了让"这一层跟它无关"的调用点不必写它。
 QList<BackendCard> buildBackendCards(const QList<BackendSupply> &supplies,
                                      const DouyinEnvironment &douyin,
                                      const QString &ytdlpPath,
                                      const QString &ytdlpVersion,
-                                     bool ytdlpAvailable);
+                                     bool ytdlpAvailable,
+                                     const WeChatProxyStatus &wechatProxy = {});
 
 // 三张卡的数据源。行序固定，与 buildBackendCards 返回的顺序一致。
 class BackendStatusModel : public QAbstractListModel
@@ -88,6 +119,11 @@ public:
         PathTextRole,
         LoginKeyRole,
         LoginLabelRole,
+        ProxyKeyRole,
+        ProxyLabelRole,
+        ProxyToneRole,
+        CanStartProxyRole,
+        CanStopProxyRole,
         ChecksRole,
         SetupCommandsRole,
         PercentRole,

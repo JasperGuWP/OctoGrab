@@ -79,7 +79,12 @@ private slots:
     void douyinCardWithoutDirectorySaysUnconfiguredAndListsNothing();
     void douyinCardWithMissingItemsIsNotReportedAsReady();
     void loginRowOnlyAppearsWhereThereIsALoginState();
-    void weChatCardSaysTheProxyControlsAreNotWiredYet();
+    void weChatCardOffersToStartTheProxyOnceItIsInstalled();
+    void weChatCardShowsARunningProxyAndOnlyOffersToStop();
+    void weChatCardWithoutAManagedCopyOffersNoProxyControls();
+    void weChatCardIsBusyWhileTheProxyIsStarting();
+    void supplyFailureOutranksTheProxySentence();
+    void proxyRowOnlyAppearsOnTheWeChatCard();
     void modelSyncOnlyReportsTheRowsThatChanged();
     void modelTranslatesRowToBackendId();
 };
@@ -350,21 +355,153 @@ void TstBackendStatus::loginRowOnlyAppearsWhereThereIsALoginState()
     QCOMPARE(cardFor(cards, BackendId::DouyinDownloader)->loginKey, QStringLiteral("ok"));
 }
 
-void TstBackendStatus::weChatCardSaysTheProxyControlsAreNotWiredYet()
+// 供给（可执行文件装好了）与使用（代理在不在跑）是两件事，卡上各占一处。
+// 「已停止」用 severe 而不是 muted 是契约写死的（ui.md 屏幕骨架 7）。
+void TstBackendStatus::weChatCardOffersToStartTheProxyOnceItIsInstalled()
 {
     const QList<BackendSupply> supplies{
         makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready, QStringLiteral("v260907"),
                    QString(), QStringLiteral("C:/managed/wx_video_download.exe")),
     };
 
-    const QList<BackendCard> cards11 = buildBackendCards(supplies, DouyinEnvironment{}, QString(), QString(), false);
+    const QList<BackendCard> cards11 = buildBackendCards(supplies, DouyinEnvironment{}, QString(),
+                                                        QString(), false);
     const BackendCard *card = cardFor(cards11, BackendId::WxChannelsDownload);
     QVERIFY(card);
     QCOMPARE(card->stateKey, QStringLiteral("ready"));
     QCOMPARE(card->versionText, QStringLiteral("v260907"));
-    // 可执行文件就位不等于微信那条路能用：不说这句，用户会以为卡上写着"可用"
-    // 就能去微信里点下载。
-    QVERIFY(card->detailText.contains(QStringLiteral("代理起停还没接进来")));
+    QCOMPARE(card->proxyKey, QStringLiteral("stopped"));
+    QCOMPARE(card->proxyLabel, QStringLiteral("已停止"));
+    QCOMPARE(card->proxyTone, QStringLiteral("severe"));
+    QVERIFY(card->canStartProxy);
+    QVERIFY(!card->canStopProxy);
+    QVERIFY(!card->busy);
+    // 代理没起就说清"微信里不会出现下载按钮"，别让用户以为卡上写着"可用"就能去点下载。
+    QVERIFY(!card->detailText.isEmpty());
+}
+
+void TstBackendStatus::weChatCardShowsARunningProxyAndOnlyOffersToStop()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready, QStringLiteral("v260907"),
+                   QString(), QStringLiteral("C:/managed/wx_video_download.exe")),
+    };
+    const QString detail = QStringLiteral("代理在跑（127.0.0.1:2023）。在微信里播放并暂停一条视频号内容。");
+
+    const QList<BackendCard> cards =
+        buildBackendCards(supplies,
+                          DouyinEnvironment{},
+                          QString(),
+                          QString(),
+                          false,
+                          WeChatProxyStatus{ProxyState::Running, detail});
+    const BackendCard *card = cardFor(cards, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->proxyKey, QStringLiteral("running"));
+    QCOMPARE(card->proxyLabel, QStringLiteral("运行中"));
+    QCOMPARE(card->proxyTone, QStringLiteral("success"));
+    QVERIFY(card->canStopProxy);
+    // 运行中不给「启动代理」：点了会撞端口，而界面上看不出为什么没反应。
+    QVERIFY(!card->canStartProxy);
+    QVERIFY(!card->busy);
+    // 卡上那句话是适配器翻译好的，模型不自己另编一句。
+    QCOMPARE(card->detailText, detail);
+}
+
+// 可执行文件不在时不摆起停那一行：那时该做的是「下载」，摆一颗点了必失败的按钮是给用户挖坑。
+void TstBackendStatus::weChatCardWithoutAManagedCopyOffersNoProxyControls()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::NotInstalled, QString()),
+    };
+
+    const QList<BackendCard> cards =
+        buildBackendCards(supplies,
+                          DouyinEnvironment{},
+                          QString(),
+                          QString(),
+                          false,
+                          WeChatProxyStatus{ProxyState::Stopped, QStringLiteral("代理没在跑。")});
+    const BackendCard *card = cardFor(cards, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("missing"));
+    QCOMPARE(card->proxyKey, QStringLiteral("none"));
+    QVERIFY(!card->canStartProxy);
+    QVERIFY(!card->canStopProxy);
+    QVERIFY(card->canInstall);
+}
+
+void TstBackendStatus::weChatCardIsBusyWhileTheProxyIsStarting()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready, QStringLiteral("v260907"),
+                   QString(), QStringLiteral("C:/managed/wx_video_download.exe")),
+    };
+
+    const QList<BackendCard> cards =
+        buildBackendCards(supplies,
+                          DouyinEnvironment{},
+                          QString(),
+                          QString(),
+                          false,
+                          WeChatProxyStatus{ProxyState::Starting, QStringLiteral("正在启动代理…")});
+    const BackendCard *card = cardFor(cards, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->proxyKey, QStringLiteral("starting"));
+    QCOMPARE(card->proxyTone, QStringLiteral("accent"));
+    // 起代理要几秒（可能还夹着一次 UAC），这几秒里起停与下载/更新都不该能点。
+    QVERIFY(card->busy);
+    QVERIFY(!card->canStartProxy);
+    QVERIFY(!card->canStopProxy);
+}
+
+// 托管副本下载失败时，那句失败原因比"代理没在跑"重要：卡上只放得下一句。
+void TstBackendStatus::supplyFailureOutranksTheProxySentence()
+{
+    BackendSupply supply = makeSupply(BackendId::WxChannelsDownload,
+                                      SupplyState::Failed,
+                                      QString(),
+                                      QString(),
+                                      QStringLiteral("C:/managed/wx_video_download.exe"));
+    supply.detail = QStringLiteral("下载中断了。再点一次「下载」。");
+
+    const QList<BackendCard> cards =
+        buildBackendCards({supply},
+                          DouyinEnvironment{},
+                          QString(),
+                          QString(),
+                          false,
+                          WeChatProxyStatus{ProxyState::Failed, QStringLiteral("端口被占用了。")});
+    const BackendCard *card = cardFor(cards, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->detailText, supply.detail);
+    // 供给那句话赢了文案，但代理那一行还是如实说"启动失败"。
+    QCOMPARE(card->proxyKey, QStringLiteral("failed"));
+    QCOMPARE(card->proxyTone, QStringLiteral("danger"));
+    QVERIFY(card->canStartProxy);
+}
+
+// 起停那一行只有微信后端有：另外两张卡上摆一行"代理：已停止"是在暗示那里有个不存在的开关。
+void TstBackendStatus::proxyRowOnlyAppearsOnTheWeChatCard()
+{
+    const QList<BackendSupply> supplies{
+        makeSupply(BackendId::YtDlp, SupplyState::Ready, QStringLiteral("2026.10.26"), QString(),
+                   QStringLiteral("C:/managed/yt-dlp.exe")),
+        makeSupply(BackendId::WxChannelsDownload, SupplyState::Ready, QStringLiteral("v260907"),
+                   QString(), QStringLiteral("C:/managed/wx_video_download.exe")),
+    };
+
+    const QList<BackendCard> cards =
+        buildBackendCards(supplies,
+                          completeDouyinEnvironment(),
+                          QStringLiteral("C:/managed/yt-dlp.exe"),
+                          QStringLiteral("2026.10.26"),
+                          true,
+                          WeChatProxyStatus{ProxyState::Running, QStringLiteral("代理在跑。")});
+
+    QCOMPARE(cardFor(cards, BackendId::YtDlp)->proxyKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::DouyinDownloader)->proxyKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::WxChannelsDownload)->proxyKey, QStringLiteral("running"));
 }
 
 // 下载进度每来一次就重发整个模型的话，卡上的按钮会闪、焦点会丢。

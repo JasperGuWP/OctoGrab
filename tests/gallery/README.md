@@ -34,6 +34,9 @@ cd build\msvc-ninja\tests\shots
 | `ticket03-controls-<主题>.png` | 票 03 的 tab 行 / 行尾动作 / 空态整列 |
 | `ticket03-dialog-<主题>.png` | 删除确认对话框连模态遮罩的整窗截图 |
 | `ticket04-controls-<主题>.png` | 票 04 的出处徽章三态与失败行整列 |
+| `ticket07-cards-<主题>.png` | 票 07 的三张后端状态卡（更新态 / 自备目录缺项 / 托管下载中） |
+| `ticket08-proxy-<主题>.png` | 票 08 的代理常驻芯片四态 + 微信状态卡上的起停那一行（停止态 / 运行态） |
+| `ticket08-dialog-<主题>.png` | 票 08 的启动代理确认对话框（提权与改系统代理走对话框那一档） |
 | `page-<主题>.png` | 整页截图，看密度与对齐 |
 
 状态名固定五个：`rest / hover / active / focus / disabled`。ProgressBar 与 ScrollBar 没有

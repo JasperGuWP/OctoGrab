@@ -31,6 +31,9 @@ const QLatin1StringView kKeyLibraryDirectory{"library/directory"};
 const QLatin1StringView kKeyThemeMode{"appearance/themeMode"};
 const QLatin1StringView kKeyRoutePrefix{"route/"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
+// 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
+// 接过来的代理不是我们的子进程，杀不到，只能按记下来的 pid 找它。
+const QLatin1StringView kKeyWeChatProxyPid{"backend/wechat/proxyPid"};
 
 QString storedValue(const QString &key)
 {
@@ -87,6 +90,21 @@ QString stagingDirectory()
     return QDir(temp).filePath(QStringLiteral("octograb-staging"));
 }
 
+// 微信后端的临时区是它自己的一个子目录：认产物靠"这个目录里出现了什么视频"，
+// 与 douyin 的产物混在同一层就会认错人。
+QString wechatStagingDirectory()
+{
+    return QDir(stagingDirectory()).filePath(QStringLiteral("wechat"));
+}
+
+// 微信后端的运行时目录：我们生成的 config.yaml 与上游自己的 data.db 都落在这里。
+// 不进托管副本那一层——那是"装了什么"的地方，升级会整包重解，运行时状态混在里面会被覆盖。
+QString wechatRuntimeDirectory()
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    return QDir(base).filePath(QStringLiteral("wechat"));
+}
+
 // 平台的显示名。路由表的键用的是 yt-dlp 的 extractor 名（platform.h），
 // 那是给去重键与文件名用的，不是给人看的。
 QString platformLabel(const QString &platform)
@@ -109,6 +127,7 @@ AppSession::AppSession(QObject *parent)
       m_provisioner(defaultBackendRoot(), &m_transfer),
       m_adapter(QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
+      m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
       m_service(MediaLibrary{resolvedLibraryDirectory()}),
       m_model(this),
       m_backendCards(this)
@@ -117,6 +136,9 @@ AppSession::AppSession(QObject *parent)
     // 没配目录也照样注册：路由默认表说抖音走 douyin-downloader，那是用户政策（spec 明写不得
     // 在实现中偷偷改回）。不注册等于把这条政策悄悄废掉，注册了则是一次可读的失败加一次回退。
     m_service.addAdapter(&m_douyinAdapter);
+    // 微信后端不进路由：视频号没有 URL 入口，粘进来的链接一条也不会分派给它（ADR-0002）。
+    // 服务层从它这儿只收"临时区里出现了一个写完的产物"，收到就入库。
+    m_service.addWeChatAdapter(&m_wechat);
 
     connect(&m_service, &ApplicationService::resolvedEntriesChanged, this, [this] {
         syncModel();
@@ -156,6 +178,36 @@ AppSession::AppSession(QObject *parent)
         emit backendsChanged();
     });
 
+    // 代理状态变了：状态卡重算、工具条芯片重画。pid 也在这里记下来——OctoGrab 自己崩了之后，
+    // 下一次起来还要能按它把那个进程收掉（接过来的代理不是我们的子进程，杀不到）。
+    connect(&m_wechat, &WeChatAdapter::stateChanged, this, [this] {
+        const ProxyState state = m_wechat.state();
+        // pid 只在"我们真起了一个进程"时记；进程一不在就清掉，
+        // 留一个死 pid 会让下一次启动去 taskkill 一个被复用了的无辜进程。
+        if (state == ProxyState::Running && m_wechat.proxyProcessId() > 0)
+            storeValue(QString::fromLatin1(kKeyWeChatProxyPid),
+                       QString::number(m_wechat.proxyProcessId()));
+        else
+            storeValue(QString::fromLatin1(kKeyWeChatProxyPid), QString());
+
+        refreshBackendCards();
+        emit proxyStateChanged();
+        // 启动失败要在设置页顶上说一句：卡上那句在设置页里，而用户点完「启动代理」
+        // 可能已经切回主屏去等微信那边了。重试成功（或放弃）时这句必须走，
+        // 不然界面会一边说"运行中"一边留着上一次的失败原因。
+        if (state == ProxyState::Failed) {
+            m_proxyFailureNotice = m_wechat.detail();
+            setSettingsWarning(m_proxyFailureNotice);
+        } else if (!m_proxyFailureNotice.isEmpty()) {
+            m_proxyFailureNotice.clear();
+            setSettingsNotice(QString());
+        }
+    });
+
+    // 退出时把代理收掉。不收的话系统代理还指着一个死端口，用户看到的是"网断了"，
+    // 而那时窗口已经没了，他没有任何入口能把它关掉。
+    connect(qApp, &QCoreApplication::aboutToQuit, this, [this] { m_wechat.shutdown(); });
+
     loadPersistedSettings();
 
     // 供给状态先按磁盘读一遍（不发网络请求），于是三张卡在窗口出现时就有版本可显示。
@@ -163,12 +215,19 @@ AppSession::AppSession(QObject *parent)
     refreshDouyinEnvironment();
     m_ytdlpPath = resolveYtdlpPath();
     m_adapter.setExecutablePath(m_ytdlpPath);
+    // 微信后端只有托管副本这一个来源：它不像 yt-dlp 那样在 PATH 上有一份也有意义
+    //（跑起来的代理要与我们生成的配置、临时区对得上，随便一份 exe 对不上）。
+    m_wechat.setExecutablePath(m_provisioner.managedExecutable(BackendId::WxChannelsDownload));
     refreshBackendCards();
     probeYtdlpVersion();
 
     // 服务层在构造时已经扫过库目录：把它读出来的条目灌进模型，界面一开就看得见上次的库。
     // 等信号是不会等的，启动之后没有任何东西会变。
     syncModel();
+
+    // 上一次没退干净、或用户自己起过一份：把它接过来，于是「停止代理」还能用。
+    // 不接的话界面上会说"已停止"，而整机的流量还在那份代理里走着。
+    m_wechat.adoptIfRunning(storedValue(QString::fromLatin1(kKeyWeChatProxyPid)).toLongLong());
 
     // 首次运行的下载确认要在一切都就位之后再问：那时候才知道到底缺哪几个。
     m_provisioningOfferVisible = !QSettings()
@@ -294,6 +353,16 @@ QString AppSession::provisioningOfferText() const
 QAbstractItemModel *AppSession::backendCards()
 {
     return &m_backendCards;
+}
+
+QString AppSession::proxyStateLabel() const
+{
+    return proxyTextFor(m_wechat.state()).label;
+}
+
+QString AppSession::proxyStateTone() const
+{
+    return proxyTextFor(m_wechat.state()).tone;
 }
 
 QStringList AppSession::mediaTypeLabels() const
@@ -457,8 +526,10 @@ void AppSession::recheckBackend(int row)
         refreshBackends();
         return;
     case BackendId::WxChannelsDownload:
+        // 走 refreshBackends 而不是只重算卡片：可执行文件的路径也要跟着托管副本重扫一遍，
+        // 不然刚装好的那一份要等到下一次供给变化才被认出来。
         m_provisioner.rescan();
-        refreshBackendCards();
+        refreshBackends();
         return;
     }
 }
@@ -573,6 +644,23 @@ void AppSession::copyText(const QString &text)
     setSettingsNotice(QStringLiteral("命令已复制到剪贴板。"));
 }
 
+void AppSession::startWeChatProxy()
+{
+    // 提权确认对话框在界面上（ui.md：需要确认的走对话框——提权与改系统代理都在这一档），
+    // 走到这里就是已经确认过了。失败不返回布尔值：那是异步的，结果由状态卡与顶部那句报。
+    m_wechat.start();
+}
+
+void AppSession::stopWeChatProxy()
+{
+    // 已经停了就什么都不说：那时按钮本该是禁的，界面上判错了也不该冒出一句"停好了"。
+    if (m_wechat.state() == ProxyState::Stopped)
+        return;
+
+    m_wechat.stop();
+    setSettingsNotice(QStringLiteral("代理停了，系统代理已经还原成启动之前的样子。"));
+}
+
 void AppSession::refreshBackends()
 {
     const QString path = resolveYtdlpPath();
@@ -584,6 +672,8 @@ void AppSession::refreshBackends()
         m_service.backendsChanged();
         probeYtdlpVersion();
     }
+    // 托管副本刚装好（或升级完）时，微信那张卡上的起停那一行才亮得起来。
+    m_wechat.setExecutablePath(m_provisioner.managedExecutable(BackendId::WxChannelsDownload));
     refreshBackendCards();
     emit backendsChanged();
 }
@@ -594,7 +684,8 @@ void AppSession::refreshBackendCards()
                                           m_douyinEnvironment,
                                           m_ytdlpPath,
                                           m_ytdlpVersion,
-                                          ytdlpFileAvailable()));
+                                          ytdlpFileAvailable(),
+                                          WeChatProxyStatus{m_wechat.state(), m_wechat.detail()}));
 }
 
 void AppSession::refreshDouyinEnvironment()

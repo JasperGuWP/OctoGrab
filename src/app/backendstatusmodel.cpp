@@ -62,6 +62,7 @@ bool isBusyState(const QString &key)
            || key == kStateInstalling.key;
 }
 
+
 QString checkStateKey(CheckState state)
 {
     switch (state) {
@@ -258,7 +259,7 @@ BackendCard makeDouyinCard(const DouyinEnvironment &douyin)
     return card;
 }
 
-BackendCard makeWeChatCard(const QList<BackendSupply> &supplies)
+BackendCard makeWeChatCard(const QList<BackendSupply> &supplies, const WeChatProxyStatus &proxy)
 {
     BackendCard card;
     card.backend = BackendId::WxChannelsDownload;
@@ -281,32 +282,71 @@ BackendCard makeWeChatCard(const QList<BackendSupply> &supplies)
     card.percent = supply->percent;
     card.versionText = supply->installedVersion;
     card.pathText = supply->executablePath;
-    card.busy = isBusyState(state.key);
     card.canInstall = supply->state == SupplyState::NotInstalled
                       || supply->state == SupplyState::Failed;
     card.canUpdate = supply->state == SupplyState::UpdateAvailable;
     card.canRecheck = true;
-    // 供给与使用是两件事：可执行文件装好了，但代理的起停要等微信那条纵切接进来。
-    // 不说这句，用户会以为卡上写着"可用"就能去微信里点下载。
-    card.detailText = supply->detail.isEmpty() && supply->state == SupplyState::Ready
-                          ? QStringLiteral("可执行文件已就位。微信视频号的代理起停还没接进来。")
-                          : supply->detail;
+
+    // 可执行文件不在就别摆起停那一行：那时该做的是「下载」，摆一颗点了必失败的
+    // 「启动代理」是在给用户一个坑（与 douyin 卡"没有 venv 就不亮登录按钮"同一个道理）。
+    const bool usable = !supply->executablePath.isEmpty();
+    if (usable) {
+        const ProxyText proxyState = proxyTextFor(proxy.state);
+        card.proxyKey = proxyState.key;
+        card.proxyLabel = proxyState.label;
+        card.proxyTone = proxyState.tone;
+        card.canStartProxy = proxy.state == ProxyState::Stopped || proxy.state == ProxyState::Failed;
+        card.canStopProxy = proxy.state == ProxyState::Running;
+    }
+    // 启动中要算忙：那几秒里起停与下载/更新都不该能点（点了会撞端口）。
+    card.busy = isBusyState(state.key) || proxy.state == ProxyState::Starting;
+
+    // 供给那句话优先：托管副本下载失败时，代理起不起来是次要的。
+    if (!supply->detail.isEmpty())
+        card.detailText = supply->detail;
+    else if (!proxy.detail.isEmpty())
+        card.detailText = proxy.detail;
+    else if (usable)
+        card.detailText = QStringLiteral("可执行文件已就位。代理没起，微信里不会出现下载按钮。");
     return card;
 }
 
 } // namespace
 
+// 代理状态 → 界面用的 key、文案与配色档。
+// 「已停止」用 severe 而不是 muted：契约里写死了这两档（ui.md 屏幕骨架 7），
+// 理由是系统代理会被别的程序改掉，"现在没在跑"是一件要看得见的事，不是缺信息。
+ProxyText proxyTextFor(ProxyState state)
+{
+    switch (state) {
+    case ProxyState::Running:
+        return ProxyText{QStringLiteral("running"), QStringLiteral("运行中"),
+                         QStringLiteral("success")};
+    case ProxyState::Starting:
+        return ProxyText{QStringLiteral("starting"), QStringLiteral("启动中…"),
+                         QStringLiteral("accent")};
+    case ProxyState::Failed:
+        return ProxyText{QStringLiteral("failed"), QStringLiteral("启动失败"),
+                         QStringLiteral("danger")};
+    case ProxyState::Stopped:
+        break;
+    }
+    return ProxyText{QStringLiteral("stopped"), QStringLiteral("已停止"),
+                     QStringLiteral("severe")};
+}
+
 QList<BackendCard> buildBackendCards(const QList<BackendSupply> &supplies,
                                      const DouyinEnvironment &douyin,
                                      const QString &ytdlpPath,
                                      const QString &ytdlpVersion,
-                                     bool ytdlpAvailable)
+                                     bool ytdlpAvailable,
+                                     const WeChatProxyStatus &wechatProxy)
 {
     // 顺序就是卡片的排列：通用后端在最上面（它兜所有平台），专用后端其次，代理后端最后。
     return {
         makeYtDlpCard(supplies, ytdlpPath, ytdlpVersion, ytdlpAvailable),
         makeDouyinCard(douyin),
-        makeWeChatCard(supplies),
+        makeWeChatCard(supplies, wechatProxy),
     };
 }
 
@@ -351,6 +391,16 @@ QVariant BackendStatusModel::data(const QModelIndex &index, int role) const
         return card.loginKey;
     case LoginLabelRole:
         return card.loginLabel;
+    case ProxyKeyRole:
+        return card.proxyKey;
+    case ProxyLabelRole:
+        return card.proxyLabel;
+    case ProxyToneRole:
+        return card.proxyTone;
+    case CanStartProxyRole:
+        return card.canStartProxy;
+    case CanStopProxyRole:
+        return card.canStopProxy;
     case ChecksRole:
         return card.checks;
     case SetupCommandsRole:
@@ -388,6 +438,11 @@ QHash<int, QByteArray> BackendStatusModel::roleNames() const
         {PathTextRole, "pathText"},
         {LoginKeyRole, "loginKey"},
         {LoginLabelRole, "loginLabel"},
+        {ProxyKeyRole, "proxyKey"},
+        {ProxyLabelRole, "proxyLabel"},
+        {ProxyToneRole, "proxyTone"},
+        {CanStartProxyRole, "canStartProxy"},
+        {CanStopProxyRole, "canStopProxy"},
         {ChecksRole, "checks"},
         {SetupCommandsRole, "setupCommands"},
         {PercentRole, "percent"},

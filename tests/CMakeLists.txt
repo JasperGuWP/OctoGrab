@@ -103,6 +103,33 @@ target_link_libraries(tst_backendstatus PRIVATE
     octograb_core
 )
 
+# 微信后端的纯函数那一半。fixtures/wechat 下是本机跑真 exe 录制的 API 响应
+# （/api/status 与 /api/proxy/certificate/status），所以"认不认得出上游说的话"这一半用真的测；
+# 产物文件名那几条是按上游的模板渲染与文件名清洗规则造的，等真在微信里下一次再校准。
+qt_add_executable(tst_wechatoutput
+    tst_wechatoutput.cpp
+)
+
+target_link_libraries(tst_wechatoutput PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+target_compile_definitions(tst_wechatoutput PRIVATE
+    OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
+# 微信后端的适配器：临时区监视那半边用临时目录模拟（票 08 的验收项），
+# 不起真代理——起代理要动系统代理与根证书，那是人工验收的事。
+qt_add_executable(tst_wechatadapter
+    tst_wechatadapter.cpp
+)
+
+target_link_libraries(tst_wechatadapter PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
 qt_add_executable(tst_visualfoundation
     tst_visualfoundation.cpp
 )
@@ -117,7 +144,7 @@ target_compile_definitions(tst_visualfoundation PRIVATE
     OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_backendstatus tst_entrylist)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

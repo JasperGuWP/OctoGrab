@@ -11,6 +11,7 @@
 #include <core/router.h>
 #include <core/routedentry.h>
 #include <core/tier.h>
+#include <core/wechatadapter.h>
 
 namespace octograb {
 
@@ -23,6 +24,14 @@ public:
 
     // 适配器注入点。
     void addAdapter(BackendAdapter *adapter);
+
+    // 代理后端的注入点（ADR-0002 的另一种适配器形状）。
+    //
+    // 它没有"解析 URL / 下载条目"这两个动作，所以进不了上面那个接口，也不参与路由：
+    // 视频号没有 URL 入口，粘进来的链接一条也不会分派给它。服务层从它这儿只收一件事——
+    // 临时区里出现了一个写完的产物，收到就入库（规范命名 + sidecar + 哈希去重键）。
+    // 代理的起停与状态不经过服务层，那是设置页与工具条直接问适配器的事。
+    void addWeChatAdapter(WeChatAdapter *adapter);
 
     const MediaLibrary &library() const;
     const QList<RoutedEntry> &resolvedEntries() const;

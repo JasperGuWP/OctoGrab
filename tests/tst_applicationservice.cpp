@@ -15,7 +15,9 @@
 #include <core/applicationservice.h>
 #include <core/backendid.h>
 #include <core/medialibrary.h>
+#include <core/platform.h>
 #include <core/tier.h>
+#include <core/wechatadapter.h>
 
 #include "fakebackendadapter.h"
 
@@ -148,6 +150,48 @@ public:
     FakeBackendAdapter generic;
 };
 
+// 微信代理那一纵切的夹具（票 08 的验收项：以临时目录模拟临时区验证入库路径）。
+// 用的是真适配器与真服务层，只是不起代理进程——起代理要动系统代理与根证书，
+// 那是人工验收的事；入库这条路只需要临时区里出现一个写完的文件。
+class WeChatSeam
+{
+public:
+    WeChatSeam()
+        : library(libraryDir.path()),
+          service(library),
+          adapter(QString(), runtimeDir.path(), stagingDir.path())
+    {
+        service.addWeChatAdapter(&adapter);
+        // 判"写完了"靠两次扫描之间大小没变，默认的 500ms 会让每条断言都等上一秒。
+        adapter.setScanInterval(20);
+    }
+
+    // 往临时区放一个产物并等它入库。返回库里最新那条；等不到返回 std::nullopt。
+    // 库要从服务层拿：ApplicationService 收的是 MediaLibrary 的**副本**，
+    // 夹具自己那一份从构造完就没再变过。
+    std::optional<MediaEntry> ingestProduct(const QString &fileName, const QByteArray &payload)
+    {
+        QSignalSpy spy(&service, &ApplicationService::libraryChanged);
+
+        QFile file(QDir(stagingDir.path()).filePath(fileName));
+        if (!file.open(QIODevice::WriteOnly))
+            return std::nullopt;
+        file.write(payload);
+        file.close();
+
+        if (!spy.wait(10'000))
+            return std::nullopt;
+        return service.library().entries().first();
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir runtimeDir;
+    QTemporaryDir stagingDir;
+    MediaLibrary library;
+    ApplicationService service;
+    WeChatAdapter adapter;
+};
+
 // 条目入库时写全的元数据。重建要能把它一样一样读回来，缺一个就是 sidecar 白写了。
 MediaEntry fullyReportedCandidate()
 {
@@ -229,6 +273,11 @@ private slots:
     void routeDefaultForAnUnknownPlatformIsRejected();
     void perEntryBackendOverrideIsUsed();
     void overrideCanPickTheSpecializedBackendBack();
+
+    // 票 08：微信代理的产物入库。临时目录当临时区，不起代理进程。
+    void weChatProductIsIngestedFromTheStagingDirectory();
+    void weChatEntrySurvivesALibraryRebuild();
+    void identicalBytesFromTheProxyBecomeTwoEntries();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -905,6 +954,104 @@ void TstApplicationService::overrideCanPickTheSpecializedBackendBack()
     const MediaEntry ingested = seam.service.library().entries().first();
     QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
     QCOMPARE(ingested.provenance->watermarkFree, true);
+}
+
+// 票 08 的验收项：临时区里出现写完的产物，它就进库——规范命名、同主名 sidecar、
+// 去重键是文件哈希（产物没有 URL 与内容 ID）。
+void TstApplicationService::weChatProductIsIngestedFromTheStagingDirectory()
+{
+    WeChatSeam seam;
+    QVERIFY(seam.libraryDir.isValid() && seam.stagingDir.isValid());
+
+    // 1761724800 = 2025-10-29T08:00:00Z。文件名是我们给上游的模板渲染出来的：
+    // created_at~author~title（见 wechatoutput.h）。
+    const QByteArray payload(4096, 'v');
+    const auto ingested =
+        seam.ingestProduct(QStringLiteral("1761724800~张三~今天的晚霞.mp4"), payload);
+    QVERIFY2(ingested.has_value(), "临时区里的产物没入库");
+
+    QCOMPARE(ingested->platform, platforms::kWeChatChannels);
+    QCOMPARE(ingested->title, QStringLiteral("今天的晚霞"));
+    QCOMPARE(ingested->author, QStringLiteral("张三"));
+    QCOMPARE(ingested->uploadDate, std::optional{QDate({2025, 10, 29})});
+    QCOMPARE(ingested->sizeBytes, std::optional<qint64>{payload.size()});
+    QCOMPARE(ingested->mediaType, MediaType::Video);
+    QCOMPARE(ingested->contentId.size(), 16);
+    QCOMPARE(backendName(ingested->provenance->backend), QStringLiteral("wx_channels_download"));
+    QCOMPARE(ingested->provenance->watermarkFree, true);
+
+    // 规范命名：[平台] 作者 - 标题 [内容ID]，与其它两个后端同一个模板。
+    const QFileInfo mediaFile(ingested->libraryPath);
+    QCOMPARE(mediaFile.fileName(),
+             QStringLiteral("[wxchannels] 张三 - 今天的晚霞 [%1].mp4").arg(ingested->contentId));
+    QCOMPARE(mediaFile.dir().absolutePath(), QDir(seam.libraryDir.path()).absolutePath());
+    // 是移走不是复制：临时区里不该留下第二份。
+    QVERIFY(!QFileInfo::exists(
+        QDir(seam.stagingDir.path()).filePath(QStringLiteral("1761724800~张三~今天的晚霞.mp4"))));
+
+    const QJsonObject sidecar = readSidecar(*ingested);
+    QCOMPARE(sidecar.value(QStringLiteral("platform")).toString(), platforms::kWeChatChannels);
+    QCOMPARE(sidecar.value(QStringLiteral("contentId")).toString(), ingested->contentId);
+    QCOMPARE(sidecar.value(QStringLiteral("fileName")).toString(), mediaFile.fileName());
+    QCOMPARE(sidecar.value(QStringLiteral("author")).toString(), QStringLiteral("张三"));
+    QCOMPARE(sidecar.value(QStringLiteral("uploadDate")).toString(),
+             QStringLiteral("2025-10-29"));
+    QCOMPARE(sidecar.value(QStringLiteral("provenance"))
+                 .toObject()
+                 .value(QStringLiteral("backend"))
+                 .toString(),
+             QStringLiteral("wx_channels_download"));
+    // 产物没有平台上的地址与封面：sidecar 里不该凭空多出一个缩略图键
+    //（缺字段整段省略，不填零值也不猜）。
+    QVERIFY(!sidecar.contains(QStringLiteral("thumbnailUrl")));
+}
+
+// 入库的条目要能在重启后从库目录重建出来：视频号产物没有 sourceUrl 与缩略图，
+// 但平台、内容 ID 与文件名三样齐全，重建不该把它当成"读不懂的 sidecar"丢掉。
+void TstApplicationService::weChatEntrySurvivesALibraryRebuild()
+{
+    WeChatSeam seam;
+    const auto ingested =
+        seam.ingestProduct(QStringLiteral("1761724800~张三~今天的晚霞.mp4"), QByteArray(2048, 'v'));
+    QVERIFY(ingested.has_value());
+
+    MediaLibrary rebuilt(seam.libraryDir.path());
+    rebuilt.rebuild();
+
+    QCOMPARE(rebuilt.entries().size(), 1);
+    const MediaEntry &entry = rebuilt.entries().first();
+    QCOMPARE(entry.platform, platforms::kWeChatChannels);
+    QCOMPARE(entry.contentId, ingested->contentId);
+    QCOMPARE(entry.title, QStringLiteral("今天的晚霞"));
+    QCOMPARE(entry.author, QStringLiteral("张三"));
+    QCOMPARE(entry.uploadDate, std::optional{QDate({2025, 10, 29})});
+    QCOMPARE(entry.libraryPath, ingested->libraryPath);
+    QCOMPARE(entry.provenance->backend, BackendId::WxChannelsDownload);
+}
+
+// 同一批字节进来两次就是两条条目：spec 把"文件级去重与同内容多版本合并"划在范围外，
+// 而代理这条路上产物已经躺在临时区里了，没有"下载前先查键"那一步可用。
+// 撞名由统一命名那一层的 " (2)" 后缀兜住，两条都能被找到。
+// 要不要在哈希命中时直接跳过，是票 05（去重）的决定，这里只把当前行为记下来。
+void TstApplicationService::identicalBytesFromTheProxyBecomeTwoEntries()
+{
+    WeChatSeam seam;
+    const QByteArray payload(1024, 'v');
+    const QString fileName = QStringLiteral("1761724800~张三~今天的晚霞.mp4");
+
+    const auto first = seam.ingestProduct(fileName, payload);
+    QVERIFY(first.has_value());
+    // 同一条内容再下一次：上一次的文件已经被移走了，所以临时区里又是同一个名字。
+    const auto second = seam.ingestProduct(fileName, payload);
+    QVERIFY(second.has_value());
+
+    QCOMPARE(seam.service.library().entries().size(), 2);
+    // 内容一样，去重键就一样；库文件名靠 " (2)" 分开，两条都找得到。
+    QCOMPARE(first->contentId, second->contentId);
+    QVERIFY(first->libraryPath != second->libraryPath);
+    QVERIFY(QFileInfo::exists(first->libraryPath));
+    QVERIFY(QFileInfo::exists(second->libraryPath));
+    QVERIFY(second->libraryPath.contains(QStringLiteral("(2)")));
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

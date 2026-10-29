@@ -218,6 +218,20 @@ Window {
                         elide: Text.ElideMiddle
                     }
 
+                    // 微信代理的常驻芯片（ui.md 屏幕骨架 7）。系统代理会被别的程序改掉，
+                    // 所以它一直可见；点进去落到设置页的微信状态卡（第三张），起停在那儿做
+                    //（要过提权确认，工具条上放不下那一层）。
+                    ProxyChip {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.leftMargin: Theme.space3
+                        stateLabel: app.proxyStateLabel
+                        tone: app.proxyStateTone
+                        onClicked: {
+                            window.settingsVisible = true
+                            settingsPage.revealBackendCard(2)
+                        }
+                    }
+
                     // 设置入口（spec 主窗口形态）。ui.md 不做菜单栏，所以它挂在工具条右端。
                     // 契约里的 ToolTip 还没建，图标按钮暂时只有字形；键盘那条路是 Ctrl+,。
                     IconButton {

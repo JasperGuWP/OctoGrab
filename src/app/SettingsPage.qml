@@ -19,6 +19,17 @@ Item {
     // 用一个 purpose 字符串分流，比摆两个几乎一样的 Dialog 少一处会跑偏的地方。
     property string folderPurpose: ""
 
+    // 工具条上那颗代理芯片点进来要直接落到微信那张卡（ui.md 屏幕骨架 7），
+    // 而不是停在页顶让用户自己滚过两张卡去找。行号就是状态卡模型里的行序。
+    function revealBackendCard(row) {
+        const item = backendCardsRepeater.itemAt(row)
+        if (!item)
+            return
+        const target = content.y + item.y - Theme.space5
+        scrollArea.contentY = Math.max(0, Math.min(target,
+                                                   scrollArea.contentHeight - scrollArea.height))
+    }
+
     implicitWidth: content.implicitWidth
     implicitHeight: content.implicitHeight
 
@@ -65,6 +76,67 @@ Item {
                 page.session.setLibraryDirectory(path)
             else if (page.folderPurpose === "douyin")
                 page.session.setDouyinDirectory(path)
+        }
+    }
+
+    // 启动代理前的确认（ui.md 反馈三级：需要确认的走对话框——提权与改系统代理都在这一档）。
+    // 这里说清三件用户不点进来就看不到的事：整机流量会走本地代理、首次要装根证书所以
+    // Windows 会弹一次管理员确认、以及停止时系统代理会被还原成启动前的样子。
+    Dialog {
+        id: startProxyDialog
+
+        anchors.centerIn: parent
+        title: qsTr("启动微信代理？")
+
+        contentItem: ColumnLayout {
+            spacing: Theme.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("启动后整机的网络流量会经过本地代理（127.0.0.1），"
+                           + "微信视频号详情页上才会出现注入的下载按钮。"
+                           + "首次启动还要装一张根证书，Windows 会弹一次管理员确认。")
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeBody
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightBody
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("在微信里要先播放、再暂停，按钮才出现。停止代理时系统代理会还原成启动前的样子。")
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.space2
+
+                Button {
+                    text: qsTr("取消")
+                    onClicked: startProxyDialog.close()
+                }
+
+                Button {
+                    role: Button.Primary
+                    text: qsTr("启动代理")
+                    onClicked: {
+                        page.session.startWeChatProxy()
+                        startProxyDialog.close()
+                    }
+                }
+            }
         }
     }
 
@@ -141,6 +213,8 @@ Item {
                 }
 
                 Repeater {
+                    id: backendCardsRepeater
+
                     model: page.session.backendCards
 
                     delegate: BackendStatusCard {
@@ -157,6 +231,9 @@ Item {
                         pathText: model.pathText
                         loginKey: model.loginKey
                         loginLabel: model.loginLabel
+                        proxyKey: model.proxyKey
+                        proxyLabel: model.proxyLabel
+                        proxyTone: model.proxyTone
                         checks: model.checks
                         setupCommands: model.setupCommands
                         percent: model.percent
@@ -165,6 +242,8 @@ Item {
                         canLogin: model.canLogin
                         canBrowse: model.canBrowse
                         canRecheck: model.canRecheck
+                        canStartProxy: model.canStartProxy
+                        canStopProxy: model.canStopProxy
                         busy: model.busy
 
                         onInstallClicked: page.session.installBackend(index)
@@ -172,6 +251,10 @@ Item {
                         onRecheckClicked: page.session.recheckBackend(index)
                         onLoginClicked: page.session.startDouyinCookieLogin()
                         onCopyCommandsClicked: page.session.copyText(setupCommands.join("\n"))
+                        // 启动代理要改系统代理、首次还要装根证书（Windows 会弹管理员确认），
+                        // 属于 ui.md「需要确认的走对话框」那一档，所以先问一句再起。
+                        onStartProxyClicked: startProxyDialog.open()
+                        onStopProxyClicked: page.session.stopWeChatProxy()
                         onBrowseClicked: {
                             page.folderPurpose = "douyin"
                             // 已经指着某个目录就从那里开始选；没配过就不设 currentFolder，

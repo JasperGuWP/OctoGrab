@@ -399,6 +399,130 @@ TestCase {
         }
     }
 
+    // 票 08 的新控件：代理常驻芯片四态 + 微信状态卡上的起停那一行。同样放窗口左外侧单独抓。
+    Column {
+        id: ticket08Demos
+        x: -1400
+        y: 60
+        spacing: Theme.space3
+
+        // 芯片四态。配色是契约写死的两档（运行中 success、已停止 severe），
+        // 启动中与启动失败各占 accent 与 danger。
+        Rectangle {
+            width: chipsRow.implicitWidth + Theme.space3 * 2
+            height: chipsRow.implicitHeight + Theme.space3 * 2
+            color: Theme.canvasDefault
+            radius: Theme.radiusSm
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            Row {
+                id: chipsRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space3
+
+                ProxyChip { stateLabel: "运行中"; tone: "success" }
+                ProxyChip { stateLabel: "已停止"; tone: "severe" }
+                ProxyChip { stateLabel: "启动中…"; tone: "accent" }
+                ProxyChip { stateLabel: "启动失败"; tone: "danger" }
+            }
+        }
+
+        // 卡上的起停那一行：没在跑时只有「启动代理」。
+        BackendStatusCard {
+            width: 640
+            backendName: "wx_channels_download"
+            kindLabel: "代理后端"
+            versionText: "v260907"
+            stateKey: "ready"
+            stateLabel: "可用"
+            stateTone: "success"
+            detailText: "代理没在跑。点「启动代理」，然后到微信里播放并暂停一条视频号内容。"
+            pathText: "C:\\Users\\qiuku\\AppData\\Local\\OctoGrab\\OctoGrab\\backends\\wx_channels_download\\wx_video_download.exe"
+            loginKey: "none"
+            proxyKey: "stopped"
+            proxyLabel: "已停止"
+            proxyTone: "severe"
+            canStartProxy: true
+            canRecheck: true
+        }
+
+        // 跑起来之后只有「停止代理」：运行中不给启动，点了会撞端口而界面上看不出为什么。
+        BackendStatusCard {
+            width: 640
+            backendName: "wx_channels_download"
+            kindLabel: "代理后端"
+            versionText: "v260907"
+            stateKey: "ready"
+            stateLabel: "可用"
+            stateTone: "success"
+            detailText: "代理在跑（127.0.0.1:2023）。在微信里播放并暂停一条视频号内容，"
+                        + "注入的下载按钮才会出现，产物会自动入库。"
+            pathText: "C:\\Users\\qiuku\\AppData\\Local\\OctoGrab\\OctoGrab\\backends\\wx_channels_download\\wx_video_download.exe"
+            loginKey: "none"
+            proxyKey: "running"
+            proxyLabel: "运行中"
+            proxyTone: "success"
+            canStopProxy: true
+            canRecheck: true
+        }
+    }
+
+    // 启动代理前的确认：提权与改系统代理都在「需要确认的走对话框」那一档。
+    Dialog {
+        id: startProxyDialogDemo
+
+        anchors.centerIn: parent
+        title: "启动微信代理？"
+
+        contentItem: ColumnLayout {
+            spacing: Theme.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: "启动后整机的网络流量会经过本地代理（127.0.0.1），"
+                      + "微信视频号详情页上才会出现注入的下载按钮。"
+                      + "首次启动还要装一张根证书，Windows 会弹一次管理员确认。"
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeBody
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightBody
+                wrapMode: Text.Wrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "在微信里要先播放、再暂停，按钮才出现。停止代理时系统代理会还原成启动前的样子。"
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: Theme.space2
+
+                Button {
+                    text: "取消"
+                }
+
+                Button {
+                    role: Button.Primary
+                    text: "启动代理"
+                }
+            }
+        }
+    }
+
     // 删除确认对话框样张：模态遮罩与居中位置要在整窗上看。
     Dialog {
         id: dialogDemo
@@ -512,6 +636,15 @@ TestCase {
 
             grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
 
+            grabItem(ticket08Demos, "ticket08-proxy-" + schemes[s].name + ".png")
+
+            startProxyDialogDemo.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem,
+                     "ticket08-dialog-" + schemes[s].name + ".png")
+            startProxyDialogDemo.close()
+            wait(300)
+
             dialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem, "ticket03-dialog-" + schemes[s].name + ".png")
@@ -524,7 +657,8 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 14  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列、票 07 状态卡各一张
+        var expected = 18  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列、
+                           // 票 07 状态卡、票 08 芯片与状态卡列、票 08 确认对话框各一张
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

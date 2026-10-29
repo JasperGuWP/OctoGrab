@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include <QDebug>
+
 #include <core/platform.h>
 
 namespace octograb {
@@ -105,6 +107,25 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
             });
 
     m_adapters.append(adapter);
+}
+
+void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
+{
+    connect(adapter,
+            &WeChatAdapter::artifactReady,
+            this,
+            [this](const ProxyArtifact &artifact) {
+                // 条目候选是适配器从产物本身认出来的（没有解析那一步），所以这里不再去
+                // 已解析的列表里找它，直接入库。入库失败只留一条日志：文件还在临时区里，
+                // 下一次启动会重扫一遍再给一次机会，比在界面上刷一条"入库失败"更有用。
+                if (!m_library.ingest(artifact.entry,
+                                      artifact.stagedFilePath,
+                                      artifact.provenance)) {
+                    qWarning() << "微信产物没能入库:" << artifact.stagedFilePath;
+                    return;
+                }
+                emit libraryChanged();
+            });
 }
 
 const MediaLibrary &ApplicationService::library() const

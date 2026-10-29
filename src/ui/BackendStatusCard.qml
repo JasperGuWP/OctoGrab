@@ -26,6 +26,11 @@ Card {
     // 摆一行"登录态：无"是在暗示这里有个其实不存在的开关。
     property string loginKey
     property string loginLabel
+    // 微信后端的代理这一层（票 08）。"none" 时整行不出现：另外两个后端没有这个东西，
+    // 摆一行"代理：已停止"是在暗示那儿有个不存在的开关。
+    property string proxyKey
+    property string proxyLabel
+    property string proxyTone
     property var checks: []
     property var setupCommands: []
     // -1 是不知道总大小；那时进度条整条不画，只剩状态文字。
@@ -35,6 +40,8 @@ Card {
     property bool canLogin: false
     property bool canBrowse: false
     property bool canRecheck: false
+    property bool canStartProxy: false
+    property bool canStopProxy: false
     property bool busy: false
 
     signal installClicked()
@@ -43,6 +50,8 @@ Card {
     signal browseClicked()
     signal recheckClicked()
     signal copyCommandsClicked()
+    signal startProxyClicked()
+    signal stopProxyClicked()
 
     readonly property color toneFg: stateTone === "success" ? Theme.successFg
             : stateTone === "danger" ? Theme.dangerFg
@@ -55,6 +64,12 @@ Card {
             : stateTone === "accent" ? Theme.accentMuted
             : Theme.neutralMuted
     readonly property bool downloading: stateKey === "downloading"
+    // 代理那一行的字色。与上面那组 toneFg 分开算：供给可用（success）而代理启动失败（danger）
+    // 是同时为真的两件事，共用一个颜色就会少说一件。
+    readonly property color proxyFg: proxyTone === "success" ? Theme.successFg
+            : proxyTone === "danger" ? Theme.dangerFg
+            : proxyTone === "accent" ? Theme.accentFg
+            : Theme.severeFg
 
     implicitHeight: body.implicitHeight + padding * 2
 
@@ -213,6 +228,60 @@ Card {
             font.contextFontMerging: true
             // 路径两头都比中段有信息：盘符与文件名要留着，中间省略。
             elide: Text.ElideMiddle
+        }
+
+        // ---- 代理的起停（微信后端）----
+        //
+        // 用 Button 不用 Switch（ui.md 组件归属表后面那条）：Switch 承诺"点了就翻"，
+        // 而起停要过提权确认、可能失败，状态还不完全由我们掌控（系统代理能被别的程序改）。
+        // Button 表达动作，状态由这一行的字与工具条上那颗常驻芯片表达。
+        RowLayout {
+            Layout.fillWidth: true
+            visible: card.proxyKey !== "none"
+            spacing: Theme.space2
+
+            Text {
+                text: qsTr("代理")
+                color: Theme.fgMuted
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+
+            Text {
+                text: card.proxyLabel
+                color: card.proxyFg
+                font.family: Theme.fontFamilyUi
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightSemibold
+                font.contextFontMerging: true
+                verticalAlignment: Text.AlignVCenter
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Button {
+                visible: card.canStartProxy
+                enabled: !card.busy
+                role: Button.Primary
+                // 起代理要几秒（首次还夹着一次管理员确认），那段时间文字换成进行时、按钮禁掉
+                //（ui.md 加载态：单点操作用按钮内联 loading）。
+                text: card.busy ? qsTr("启动中…") : qsTr("启动代理")
+                onClicked: card.startProxyClicked()
+            }
+
+            Button {
+                visible: card.canStopProxy
+                enabled: !card.busy
+                text: qsTr("停止代理")
+                onClicked: card.stopProxyClicked()
+            }
         }
 
         // ---- 登录态与它的修复入口 ----

@@ -13,6 +13,7 @@
 #include <core/douyinenvironment.h>
 #include <core/networktransfer.h>
 #include <core/provisioning.h>
+#include <core/wechatadapter.h>
 #include <core/ytdlpadapter.h>
 
 #include "backendstatusmodel.h"
@@ -71,6 +72,14 @@ class AppSession : public QObject
                    NOTIFY provisioningOfferChanged)
     Q_PROPERTY(QString provisioningOfferText READ provisioningOfferText CONSTANT)
 
+    // ---- 微信代理（票 08）----
+
+    // 工具条右端那颗常驻芯片要的三样（ui.md 屏幕骨架 7）。key 给 QML 挑颜色与挑文案，
+    // label 与 tone 由 backendstatusmodel 里那张共用的表给——状态卡上那一行用的是同一份，
+    // 两边不会一个说"运行中"、另一个说"代理已启动"。
+    Q_PROPERTY(QString proxyStateLabel READ proxyStateLabel NOTIFY proxyStateChanged)
+    Q_PROPERTY(QString proxyStateTone READ proxyStateTone NOTIFY proxyStateChanged)
+
 public:
     explicit AppSession(QObject *parent = nullptr);
 
@@ -99,6 +108,8 @@ public:
     QVariantList routeTable() const;
     bool provisioningOfferVisible() const;
     QString provisioningOfferText() const;
+    QString proxyStateLabel() const;
+    QString proxyStateTone() const;
 
     // 第一屏的两个用户动作。返回 false 时 notice 里有一句能直接显示的话。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
@@ -135,6 +146,13 @@ public:
     // 缺失项那几行命令是给人复制到终端里去的，所以给一个一键复制。
     Q_INVOKABLE void copyText(const QString &text);
 
+    // ---- 微信代理的起停（票 08）----
+
+    // 启动前的确认对话框在界面上（ui.md：需要确认的走对话框——提权与改系统代理都在这一档），
+    // 能走到这里就是已经确认过了。两个动作都是异步的，结果由 proxyStateChanged 报。
+    Q_INVOKABLE void startWeChatProxy();
+    Q_INVOKABLE void stopWeChatProxy();
+
 signals:
     void resolvingChanged();
     void noticeChanged();
@@ -149,6 +167,7 @@ signals:
     // 登录终端已经拉起来了。界面上给一句提示，因为那个窗口不归本程序管、
     // 什么时候登录完只有人知道。
     void cookieLoginStarted();
+    void proxyStateChanged();
 
 private:
     void syncModel();
@@ -182,12 +201,19 @@ private:
     QString m_probeDirectory;
     YtDlpAdapter m_adapter;
     DouyinAdapter m_douyinAdapter;
+    // 微信后端不是 BackendAdapter（它没有 URL 入口），走服务层另一个注入点。
+    // 构造时给的是空的可执行文件路径：托管副本要等供给那边扫过磁盘才知道在哪儿，
+    // refreshBackends() 会把真值填进去。
+    WeChatAdapter m_wechat;
     ApplicationService m_service;
     EntryListModel m_model;
     BackendStatusModel m_backendCards;
     QProcess *m_versionProbe = nullptr;
     QString m_notice;
     QString m_settingsNotice;
+    // 上一次代理启动失败时顶上去的那句。记着它才分得清"设置页顶上这句是代理的失败原因"
+    // 与"别的操作留下的提示"，后者不该被代理的重试成功清掉。
+    QString m_proxyFailureNotice;
     QString m_settingsNoticeTone = QStringLiteral("accent");
     int m_categoryIndex = EntryListModel::defaultCategoryIndex();
     QString m_searchText;

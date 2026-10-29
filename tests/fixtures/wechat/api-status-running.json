@@ -1,0 +1,21 @@
+{
+  "code": 0,
+  "msg": "ok",
+  "data": {
+    "version": "260907",
+    "server_statuses": {
+      "api": "running",
+      "interceptor": "running"
+    },
+    "api": {
+      "addr": "127.0.0.1:2022",
+      "listening": true,
+      "status": "running"
+    },
+    "proxy": {
+      "addr": "127.0.0.1:2023",
+      "listening": true,
+      "status": "running"
+    }
+  }
+}
