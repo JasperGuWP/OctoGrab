@@ -1,3 +1,6 @@
+#include <algorithm>
+#include <functional>
+
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
@@ -67,6 +70,22 @@ MediaEntry douyinCandidate(const QString &title = kDouyinTitle)
     };
 }
 
+// 从合集里解析出来的一条：比单条链接多出 collection 那一段。
+MediaEntry collectionCandidate(CollectionKind kind,
+                               const QString &collectionTitle,
+                               const QString &contentId = kContentId)
+{
+    MediaEntry scripted = candidate(kTitle, kAuthor, contentId);
+    scripted.collection = Collection{kind, collectionTitle};
+    return scripted;
+}
+
+// 界面上「下载所选」递下来的那一批。这里每条都没换选后端（覆盖另有测试盯着）。
+QList<DownloadRequest> requestsFor(const QList<MediaEntry> &entries)
+{
+    return QList<DownloadRequest>{entries.begin(), entries.end()};
+}
+
 // 一次完整的用户动作：粘贴链接 → 条目出现 → 下载 → 入库。
 // 返回入库后的条目，失败返回 std::nullopt。
 std::optional<MediaEntry> ingestThroughService(ApplicationService &service,
@@ -97,6 +116,22 @@ QJsonObject readSidecar(const MediaEntry &ingested)
     if (!sidecarFile.open(QIODevice::ReadOnly))
         return {};
     return QJsonDocument::fromJson(sidecarFile.readAll()).object();
+}
+
+// 改一条已入库条目的 sidecar：读出来、按 callback 改、写回去。
+// 用来造「将来某个版本写的、这一版读不懂的字段」这种只有在真库里才会出现的情况。
+void patchSidecar(const QString &libraryPath, const std::function<void(QJsonObject &)> &patch)
+{
+    QFile file(sidecarPathFor(libraryPath));
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QJsonObject sidecar = QJsonDocument::fromJson(file.readAll()).object();
+    file.close();
+
+    patch(sidecar);
+
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(QJsonDocument(sidecar).toJson(QJsonDocument::Indented));
+    file.close();
 }
 
 // 主接缝夹具：临时库目录 + 临时临时区 + 假适配器已经接好。
@@ -169,7 +204,12 @@ public:
     // 往临时区放一个产物并等它入库。返回库里最新那条；等不到返回 std::nullopt。
     // 库要从服务层拿：ApplicationService 收的是 MediaLibrary 的**副本**，
     // 夹具自己那一份从构造完就没再变过。
-    std::optional<MediaEntry> ingestProduct(const QString &fileName, const QByteArray &payload)
+    //
+    // 哈希命中被跳过时也走「等不到」这条路（服务层压根不发 libraryChanged），所以
+    // 断言跳过的测试给一个短超时——扫描间隔是 20ms，500ms 足够它扫完两轮。
+    std::optional<MediaEntry> ingestProduct(const QString &fileName,
+                                            const QByteArray &payload,
+                                            int timeoutMilliseconds = 10'000)
     {
         QSignalSpy spy(&service, &ApplicationService::libraryChanged);
 
@@ -179,7 +219,7 @@ public:
         file.write(payload);
         file.close();
 
-        if (!spy.wait(10'000))
+        if (!spy.wait(timeoutMilliseconds))
             return std::nullopt;
         return service.library().entries().first();
     }
@@ -201,6 +241,8 @@ MediaEntry fullyReportedCandidate()
     scripted.resolutionHeight = 2160;
     scripted.uploadDate = QDate{2009, 10, 25};
     scripted.thumbnailUrl = QUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
+    scripted.collection = Collection{CollectionKind::Playlist,
+                                     QStringLiteral("Never Gonna Give You Up 合集")};
     return scripted;
 }
 
@@ -263,6 +305,11 @@ private slots:
     void removingAnEntryDeletesMediaFileAndSidecar();
     void removingOneVersionKeepsTheOther();
 
+    // 票 05：合集信息进 sidecar（「播放列表」「频道」两个分类 tab 的数据源）。
+    void collectionInformationIsWrittenToTheSidecar();
+    void rebuiltEntryCarriesItsCollection();
+    void unknownCollectionKindDropsOnlyThatField();
+
     // 票 04：路由、抖音默认、回退与出处。
     void douyinLinkIsRoutedToTheSpecializedBackendByDefault();
     void platformNotInTheRouteTableGoesToTheGenericBackend();
@@ -277,7 +324,19 @@ private slots:
     // 票 08：微信代理的产物入库。临时目录当临时区，不起代理进程。
     void weChatProductIsIngestedFromTheStagingDirectory();
     void weChatEntrySurvivesALibraryRebuild();
-    void identicalBytesFromTheProxyBecomeTwoEntries();
+
+    // 票 05：批量与去重。
+    void entriesAlreadyInTheLibraryAreReportedProcessed();
+    void secondVersionOfTheSameContentIsStillProcessed();
+    void downloadBatchIngestsEveryEntryWithItsOwnSidecar();
+    void batchDownloadsRunThroughABoundedQueue();
+    void batchInProgressStillIngestsAfterANewResolve();
+    void downloadBatchSkipsEntriesNoAdapterAccepts();
+    void rerunningTheSameCollectionIngestsNothingNew();
+    // 票 08 交接的决定：哈希命中跳过入库（原 identicalBytesFromTheProxyBecomeTwoEntries）。
+    void identicalBytesFromTheProxyAreNotIngestedTwice();
+    void differentBytesFromTheProxyBecomeASecondEntry();
+    void proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRemoved();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -495,7 +554,8 @@ void TstApplicationService::sidecarOmitsFieldsTheBackendDidNotReport()
                             "sizeBytes",
                             "resolutionHeight",
                             "uploadDate",
-                            "thumbnailUrl"}) {
+                            "thumbnailUrl",
+                            "collection"}) {
         QVERIFY2(!sidecar.contains(QLatin1StringView{key}), key);
     }
 }
@@ -1029,11 +1089,288 @@ void TstApplicationService::weChatEntrySurvivesALibraryRebuild()
     QCOMPARE(entry.provenance->backend, BackendId::WxChannelsDownload);
 }
 
-// 同一批字节进来两次就是两条条目：spec 把"文件级去重与同内容多版本合并"划在范围外，
-// 而代理这条路上产物已经躺在临时区里了，没有"下载前先查键"那一步可用。
-// 撞名由统一命名那一层的 " (2)" 后缀兜住，两条都能被找到。
-// 要不要在哈希命中时直接跳过，是票 05（去重）的决定，这里只把当前行为记下来。
-void TstApplicationService::identicalBytesFromTheProxyBecomeTwoEntries()
+// 合集信息进 sidecar（票 05 的验收项：两个分类 tab 要等它才有数据源）。
+// 种类存名字不存下标，与其它持久化字段同一个理由：下标一改顺序，老 sidecar 就全读错。
+void TstApplicationService::collectionInformationIsWrittenToTheSidecar()
+{
+    MainSeam seam;
+    const auto ingested =
+        seam.ingest(collectionCandidate(CollectionKind::Playlist, QStringLiteral("我的播放列表")));
+    QVERIFY(ingested.has_value());
+
+    const QJsonObject sidecar = readSidecar(*ingested);
+    QVERIFY(!sidecar.isEmpty());
+    const QJsonObject collection = sidecar.value(QStringLiteral("collection")).toObject();
+    QCOMPARE(collection.value(QStringLiteral("kind")).toString(), QStringLiteral("playlist"));
+    QCOMPARE(collection.value(QStringLiteral("title")).toString(), QStringLiteral("我的播放列表"));
+
+    // 频道是同一段的另一个取值。
+    const auto channel = seam.ingest(collectionCandidate(CollectionKind::Channel,
+                                                         QStringLiteral("某频道"),
+                                                         QStringLiteral("channelEntryId")));
+    QVERIFY(channel.has_value());
+    QCOMPARE(readSidecar(*channel)
+                 .value(QStringLiteral("collection"))
+                 .toObject()
+                 .value(QStringLiteral("kind"))
+                 .toString(),
+             QStringLiteral("channel"));
+}
+
+// 重启只靠扫描库目录：合集信息读不回来，两个分类 tab 就会在重启后空掉。
+void TstApplicationService::rebuiltEntryCarriesItsCollection()
+{
+    MainSeam seam;
+    const MediaEntry scripted = fullyReportedCandidate();
+    const auto ingested = seam.ingest(scripted);
+    QVERIFY(ingested.has_value());
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+
+    const MediaEntry rebuilt = restarted.library().entries().first();
+    QVERIFY(rebuilt.collection.has_value());
+    QVERIFY(rebuilt.collection->kind == scripted.collection->kind);
+    QCOMPARE(rebuilt.collection->title, scripted.collection->title);
+}
+
+// 认不出的合集种类只丢那一个字段，整条照索引。
+//
+// 这与 mediaType / provenance.backend 的待遇不同，是有意的：那两样决定「这条内容是什么、
+// 由谁下的」，认不出就等于认不出这条条目；合集只是一个分类标签，为一个读不懂的标签把整条
+// 库条目从索引里踢出去，界面上就等于「库目录里有这个文件、应用里找不到」——正是票 03 立的
+// 「库目录是唯一事实来源」的反面。将来 kind 多一个取值时，老版本读到它也不该丢条目。
+void TstApplicationService::unknownCollectionKindDropsOnlyThatField()
+{
+    MainSeam seam;
+    const auto ingested =
+        seam.ingest(collectionCandidate(CollectionKind::Playlist, QStringLiteral("我的播放列表")));
+    QVERIFY(ingested.has_value());
+
+    patchSidecar(ingested->libraryPath, [](QJsonObject &sidecar) {
+        QJsonObject collection = sidecar.value(QStringLiteral("collection")).toObject();
+        collection.insert(QStringLiteral("kind"), QStringLiteral("未来的某种合集"));
+        sidecar.insert(QStringLiteral("collection"), collection);
+    });
+
+    WarningCollector warnings;
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    const QByteArray why = warnings.messages().join(QStringLiteral("; ")).toUtf8();
+    QVERIFY2(warnings.messages().isEmpty(), why.constData());
+
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    const MediaEntry rebuilt = restarted.library().entries().first();
+    QCOMPARE(rebuilt.contentId, kContentId);
+    QCOMPARE(rebuilt.title, kTitle);
+    QVERIFY(!rebuilt.collection.has_value());
+}
+
+// 验收项 3：重跑同一个合集，已经在库里的条目报「已处理」。
+// 这一条是「默认不勾选」的输入：勾选状态归界面那一层（与后端覆盖同一个分工——
+// 服务层持有事实、模型持有选择），所以主接缝盯的是这个事实本身，
+// 「已处理的行不勾」由 tst_entrylist 盯。
+void TstApplicationService::entriesAlreadyInTheLibraryAreReportedProcessed()
+{
+    MainSeam seam;
+    const MediaEntry first = candidate(kTitle, kAuthor, QStringLiteral("firstId"));
+    const MediaEntry second = candidate(kTitle, kAuthor, QStringLiteral("secondId"));
+
+    seam.adapter.scriptResolution({first, second});
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{2});
+    // 一条都没入库时，两条都是新的。
+    QCOMPARE(seam.service.resolvedEntries().at(0).processed, false);
+    QCOMPARE(seam.service.resolvedEntries().at(1).processed, false);
+
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+
+    // 重跑同一个合集：第一条已处理，第二条仍然是新的。
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{2});
+    QCOMPARE(seam.service.resolvedEntries().at(0).processed, true);
+    QCOMPARE(seam.service.resolvedEntries().at(1).processed, false);
+
+    // 用户把库里那条删掉之后，它就不再是已处理的：这个标记跟着库走，不是一次性的记录。
+    QVERIFY(seam.service.removeFromLibrary(seam.service.library().entries().first().libraryPath));
+    QCOMPARE(seam.service.resolvedEntries().at(0).processed, false);
+}
+
+// 同一条内容的两个版本在库里各占一条（spec 故事 21），但「已处理」认的是去重键
+//（平台 + 内容 ID，CONTEXT.md）：只要有一个版本在库里，这个键就算已处理。
+void TstApplicationService::secondVersionOfTheSameContentIsStillProcessed()
+{
+    MainSeam seam;
+    const auto first = seam.ingest(candidate());
+    QVERIFY(first.has_value());
+    const auto second = seam.ingest(candidate());
+    QVERIFY(second.has_value());
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QCOMPARE(seam.service.resolvedEntries().first().processed, true);
+
+    // 删掉一个版本，键还在库里，仍然是已处理。
+    QVERIFY(seam.service.removeFromLibrary(first->libraryPath));
+    QCOMPARE(seam.service.resolvedEntries().first().processed, true);
+}
+
+// 验收项 2：一次批量下载，每条都入库、各自带 sidecar。
+void TstApplicationService::downloadBatchIngestsEveryEntryWithItsOwnSidecar()
+{
+    MainSeam seam;
+    QList<MediaEntry> batch;
+    for (const QString &contentId : {QStringLiteral("one"),
+                                     QStringLiteral("two"),
+                                     QStringLiteral("three")}) {
+        MediaEntry scripted = collectionCandidate(CollectionKind::Playlist,
+                                                 QStringLiteral("我的播放列表"),
+                                                 contentId);
+        scripted.title = QStringLiteral("条目 %1").arg(contentId);
+        batch.append(scripted);
+    }
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    const QSignalSpy libraryChanged{&seam.service, &ApplicationService::libraryChanged};
+    // 勾了两条、留一条没勾：批量下的是用户勾的范围，不是解析出来的全部。
+    const QList<DownloadRequest> selected{batch.at(0), batch.at(2)};
+    QCOMPARE(seam.service.downloadBatch(selected, TierSelection{}).size(), 2);
+
+    QCOMPARE(libraryChanged.size(), 2);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+    for (const MediaEntry &ingested : seam.service.library().entries()) {
+        QVERIFY(QFileInfo::exists(ingested.libraryPath));
+        QVERIFY(QFileInfo::exists(sidecarPathFor(ingested.libraryPath)));
+        QVERIFY(ingested.collection.has_value());
+        QCOMPARE(ingested.collection->title, QStringLiteral("我的播放列表"));
+    }
+    // 没勾的那一条没被下载：批量下的是用户勾的范围，不是解析出来的全部。
+    const QStringList contentIds{seam.service.library().entries().at(0).contentId,
+                                 seam.service.library().entries().at(1).contentId};
+    QVERIFY(contentIds.contains(QStringLiteral("one")));
+    QVERIFY(contentIds.contains(QStringLiteral("three")));
+    QVERIFY(!contentIds.contains(QStringLiteral("two")));
+}
+
+// 全选一百条不能起一百个子进程：服务层排队，同时在飞的最多 kMaxConcurrentDownloads 条。
+// 假适配器默认同步应答，所以要把下载挂住才看得见队列——holdDownload 与 holdResolution
+// 是同一个手法。
+void TstApplicationService::batchDownloadsRunThroughABoundedQueue()
+{
+    MainSeam seam;
+    QList<MediaEntry> batch;
+    for (int index = 0; index < 7; ++index)
+        batch.append(candidate(kTitle, kAuthor, QStringLiteral("id%1").arg(index)));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 7);
+    // 七条全部收下，但同时只有三条真起了进程。
+    QCOMPARE(seam.adapter.startedDownloads(), 3);
+
+    // 完成一条，队列补一条上来；名额始终是三个，不会越补越多。
+    seam.adapter.completeNextDownload();
+    QCOMPARE(seam.adapter.startedDownloads(), 4);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+
+    seam.adapter.completeNextDownload();
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+
+    // 剩下的排队条目在库变动之后仍在队列里：一次入库不该把整批冲掉。
+    while (seam.adapter.hasHeldDownloads())
+        seam.adapter.completeNextDownload();
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{7});
+    // 七条都真跑过了，没有哪一条被队列吞掉。
+    QCOMPARE(seam.adapter.startedDownloads(), 7);
+}
+
+// 接不了的后端不算收下：批量里混进一条没有后端能下的，那一条不进队列，其余照下。
+void TstApplicationService::downloadBatchSkipsEntriesNoAdapterAccepts()
+{
+    MainSeam seam;
+    MediaEntry foreign = candidate();
+    foreign.platform = QStringLiteral("vimeo");
+    foreign.contentId = QStringLiteral("148751763");
+    foreign.sourceUrl = QUrl{QStringLiteral("https://vimeo.com/148751763")};
+
+    seam.adapter.scriptResolution({candidate(), foreign});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    QCOMPARE(seam.service.downloadBatch(requestsFor({candidate(), foreign}), TierSelection{})
+                     .size(),
+             1);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().first().contentId, kContentId);
+}
+
+// 批量在飞的时候用户粘了新链接：解析结果被换掉，但已经在跑与还在排队的那些下载
+// 仍然要入库——产物是它们下出来的，不能因为列表换了就丢在临时区里、行还停在下载中。
+void TstApplicationService::batchInProgressStillIngestsAfterANewResolve()
+{
+    MainSeam seam;
+    QList<MediaEntry> batch;
+    for (const QString &contentId : {QStringLiteral("one"), QStringLiteral("two")})
+        batch.append(candidate(kTitle, kAuthor, contentId));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 2);
+    QVERIFY(seam.service.library().entries().isEmpty());
+
+    // 新链接把解析结果换成另一条内容：老的两条从列表里消失，但下载还在飞。
+    const MediaEntry unrelated = candidate(QStringLiteral("别的"), kAuthor, QStringLiteral("other"));
+    seam.adapter.scriptResolution({unrelated});
+    QVERIFY(seam.service.resolveUrl(unrelated.sourceUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+
+    seam.adapter.completeNextDownload();
+    seam.adapter.completeNextDownload();
+
+    // 两条老产物都入库了，而不是躺在临时区里没人认。
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+    const QStringList contentIds{seam.service.library().entries().at(0).contentId,
+                                 seam.service.library().entries().at(1).contentId};
+    QVERIFY(contentIds.contains(QStringLiteral("one")));
+    QVERIFY(contentIds.contains(QStringLiteral("two")));
+    QCOMPARE(QDir(seam.stagingDir.path()).entryList(QDir::Files).size(), 0);
+}
+
+// 验收项 4 的另一半：重跑同一个合集时，界面上的默认勾选是空的（已处理的解析条目被库行
+// 吸收，库行不可勾），于是「下载所选」一条都不下，库里不会多出第二个文件。
+void TstApplicationService::rerunningTheSameCollectionIngestsNothingNew()
+{
+    MainSeam seam;
+    const QList<MediaEntry> collection{candidate(kTitle, kAuthor, QStringLiteral("one")),
+                                       candidate(kTitle, kAuthor, QStringLiteral("two"))};
+
+    seam.adapter.scriptResolution(collection);
+    QVERIFY(seam.service.resolveUrl(collection.first().sourceUrl));
+    QCOMPARE(seam.service.downloadBatch(requestsFor(collection), TierSelection{}).size(), 2);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+    const qsizetype filesAfterFirstRun = QDir(seam.libraryDir.path()).entryList(QDir::Files).size();
+    QCOMPARE(filesAfterFirstRun, qsizetype{4});
+
+    // 重跑：全部已处理 → 默认勾选为空 → 什么都不下。
+    QVERIFY(seam.service.resolveUrl(collection.first().sourceUrl));
+    QVERIFY(std::ranges::all_of(seam.service.resolvedEntries(),
+                                [](const RoutedEntry &routed) { return routed.processed; }));
+    QVERIFY(seam.service.downloadBatch({}, TierSelection{}).isEmpty());
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), filesAfterFirstRun);
+}
+
+// 票 08 留下的决定：哈希命中就跳过入库。同一条视频号内容重复下载（同一批字节）
+// 不再产生第二条条目——「去重键命中时不产生第二个文件」这条验收项说的就是它。
+// 临时区里那份重复文件要删掉：留着它每次启动重扫都会被再报一次，而它对用户没有任何用处
+//（库里已经有一份字节完全相同的）。
+void TstApplicationService::identicalBytesFromTheProxyAreNotIngestedTwice()
 {
     WeChatSeam seam;
     const QByteArray payload(1024, 'v');
@@ -1041,17 +1378,53 @@ void TstApplicationService::identicalBytesFromTheProxyBecomeTwoEntries()
 
     const auto first = seam.ingestProduct(fileName, payload);
     QVERIFY(first.has_value());
+    QCOMPARE(seam.service.library().entries().size(), 1);
+
     // 同一条内容再下一次：上一次的文件已经被移走了，所以临时区里又是同一个名字。
-    const auto second = seam.ingestProduct(fileName, payload);
+    const auto second = seam.ingestProduct(fileName, payload, 500);
+    QVERIFY(!second.has_value());
+
+    QCOMPARE(seam.service.library().entries().size(), 1);
+    QCOMPARE(seam.service.library().entries().first().libraryPath, first->libraryPath);
+    // 库里只有一个媒体文件与它的 sidecar，临时区里那份重复的也收掉了。
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 2);
+    QCOMPARE(QDir(seam.stagingDir.path()).entryList(QDir::Files).size(), 0);
+}
+
+// 字节不同就不是同一条内容（微信的去重键是文件哈希），照入库：
+// 在微信里选了另一个清晰度下来的那一份，用户是要的。
+void TstApplicationService::differentBytesFromTheProxyBecomeASecondEntry()
+{
+    WeChatSeam seam;
+    const QString fileName = QStringLiteral("1761724800~张三~今天的晚霞.mp4");
+
+    const auto first = seam.ingestProduct(fileName, QByteArray(1024, 'v'));
+    QVERIFY(first.has_value());
+    const auto second = seam.ingestProduct(fileName, QByteArray(2048, 'w'));
     QVERIFY(second.has_value());
 
     QCOMPARE(seam.service.library().entries().size(), 2);
-    // 内容一样，去重键就一样；库文件名靠 " (2)" 分开，两条都找得到。
-    QCOMPARE(first->contentId, second->contentId);
+    QVERIFY(first->contentId != second->contentId);
     QVERIFY(first->libraryPath != second->libraryPath);
-    QVERIFY(QFileInfo::exists(first->libraryPath));
-    QVERIFY(QFileInfo::exists(second->libraryPath));
-    QVERIFY(second->libraryPath.contains(QStringLiteral("(2)")));
+}
+
+// 库条目被删掉之后，同一批字节再进来就该重新入库：跳过是「库里已经有一份」的结果，
+// 不是一次性的黑名单。
+void TstApplicationService::proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRemoved()
+{
+    WeChatSeam seam;
+    const QByteArray payload(1024, 'v');
+    const QString fileName = QStringLiteral("1761724800~张三~今天的晚霞.mp4");
+
+    const auto first = seam.ingestProduct(fileName, payload);
+    QVERIFY(first.has_value());
+    QVERIFY(seam.service.removeFromLibrary(first->libraryPath));
+    QCOMPARE(seam.service.library().entries().size(), 0);
+
+    const auto again = seam.ingestProduct(fileName, payload);
+    QVERIFY(again.has_value());
+    QCOMPARE(seam.service.library().entries().size(), 1);
+    QCOMPARE(again->contentId, first->contentId);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

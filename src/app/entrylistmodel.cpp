@@ -13,11 +13,20 @@ namespace octograb {
 
 namespace {
 
-// 平台与内容 ID 拼成一个键。分隔符取换行：两者都不含它，拼起来才不会被
+// 去重键：平台 + 内容 ID（CONTEXT.md）。分隔符取换行：两者都不含它，拼起来才不会被
 // ("a", "bc") 与 ("ab", "c") 撞成同一个键。
-QString entryKey(const MediaEntry &entry)
+QString dedupeKey(const MediaEntry &entry)
 {
     return entry.platform + QLatin1Char('\n') + entry.contentId;
+}
+
+// 行的身份。前缀把两种键分开：库路径与「平台 + 内容 ID」都是自由文本，
+// 不加前缀就可能撞上（库里那个文件名恰好等于另一个键的拼法）。
+QString rowKey(const MediaEntry &entry)
+{
+    if (!entry.libraryPath.isEmpty())
+        return QStringLiteral("path\n") + entry.libraryPath;
+    return QStringLiteral("key\n") + dedupeKey(entry);
 }
 
 struct CategoryChoice {
@@ -25,11 +34,13 @@ struct CategoryChoice {
     EntryListModel::Category value;
 };
 
-// 顺序就是 tab 从左到右的顺序，也是 tab 下标。
+// 顺序就是 tab 从左到右的顺序，也是 tab 下标。六个分类与 spec 故事 19 同序。
 constexpr std::array kCategoryChoices{
     CategoryChoice{u"全部", EntryListModel::Category::All},
     CategoryChoice{u"视频", EntryListModel::Category::Video},
     CategoryChoice{u"音频", EntryListModel::Category::Audio},
+    CategoryChoice{u"播放列表", EntryListModel::Category::Playlist},
+    CategoryChoice{u"频道", EntryListModel::Category::Channel},
     CategoryChoice{u"已处理", EntryListModel::Category::Processed},
 };
 
@@ -73,6 +84,22 @@ QString formatBytes(qint64 bytes)
 QString formatSpeed(double bytesPerSecond)
 {
     return formatBytes(static_cast<qint64>(bytesPerSecond)) + QStringLiteral("/s");
+}
+
+// 一条下载上路时的行状态迁移。markQueued（单行）与 markQueuedFor（一批）共用：
+// 排队态不保留进度与失败原因（它们说的是上一次尝试），也不再留在勾选里
+//（留着勾，「下载所选」会把它再排一次队）。
+void putOnItsWay(bool &selected,
+                 QString &downloadState,
+                 qreal &progress,
+                 QString &speedText,
+                 QString &failureReason)
+{
+    downloadState = EntryListModel::stateQueued;
+    progress = -1.0;
+    speedText.clear();
+    failureReason.clear();
+    selected = false;
 }
 
 } // namespace
@@ -139,6 +166,8 @@ QHash<int, QByteArray> EntryListModel::roleNames() const
         {BackendChoicesRole, "backendChoices"},
         {BackendChoiceIndexRole, "backendChoiceIndex"},
         {FailureReasonRole, "failureReason"},
+        {SelectedRole, "selected"},
+        {SelectableRole, "selectable"},
     };
 }
 
@@ -195,25 +224,49 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
         return row.routeIndex;
     case FailureReasonRole:
         return row.failureReason;
+    case SelectedRole:
+        return row.selected;
+    case SelectableRole:
+        return isSelectable(row);
     }
     return {};
+}
+
+bool EntryListModel::isSelectable(const Row &row)
+{
+    return row.downloadState != stateLibrary && row.downloadState != stateQueued
+           && row.downloadState != stateDownloading;
 }
 
 void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
                           const QList<MediaEntry> &libraryEntries)
 {
-    // 后来的盖前来的：库条目带着出处与库路径，是同一个键上更完整的那一份。
+    // 库里的去重键，以及每个键最新那一行的身份。同一条内容有多个版本时（无水印 / 带水印）
+    // 取最新入库的那一个：解析出来的那一行要接到用户刚刚看着它入库的那一条上。
+    QSet<QString> libraryDedupeKeys;
+    QHash<QString, QString> newestLibraryRowForKey;
+    for (const MediaEntry &entry : libraryEntries) {
+        const QString dedupe = dedupeKey(entry);
+        libraryDedupeKeys.insert(dedupe);
+        if (!newestLibraryRowForKey.contains(dedupe))
+            newestLibraryRowForKey.insert(dedupe, rowKey(entry));
+    }
+
     QList<QString> keys;
     QHash<QString, RoutedEntry> current;
     QSet<QString> inLibrary;
     for (const RoutedEntry &routed : resolvedEntries) {
-        const QString key = entryKey(routed.entry);
+        // 键已在库里的解析条目不单独成行：库那一行就是它（已处理、带出处与库路径）。
+        // 再排一行出来，重跑同一个合集时同一条内容就会在列表里出现两次。
+        if (libraryDedupeKeys.contains(dedupeKey(routed.entry)))
+            continue;
+        const QString key = rowKey(routed.entry);
         if (!current.contains(key))
             keys.append(key);
         current.insert(key, routed);
     }
     for (const MediaEntry &entry : libraryEntries) {
-        const QString key = entryKey(entry);
+        const QString key = rowKey(entry);
         if (!current.contains(key))
             keys.append(key);
         // 库条目没有「能走哪些后端」：出处已经是既成事实，那一格不该看上去还能改。
@@ -227,40 +280,50 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
 
     // 先按原顺序过一遍已有的行：新来的接在后面，老行不动。
     for (const Row &old : m_rows) {
-        const QString key = entryKey(old.entry);
+        QString key = rowKey(old.entry);
+        if (!current.contains(key)) {
+            // 这一行刚刚入库了：身份从去重键换成了库路径。按去重键把它接到新身份上，
+            // 否则行会在入库那一刻从列表里消失、再作为新行接到末尾去（行号会跳）。
+            key = newestLibraryRowForKey.value(dedupeKey(old.entry));
+        }
+
+        if (key.isEmpty() || carried.contains(key)) {
+            // 排队与下载中的行即使这一次两份输入里都没有也要留着：用户中途粘了新链接会把
+            // 解析结果换掉，而这些行的进度事件还在来，删了行进度就没地方显示。
+            if (old.downloadState == stateQueued || old.downloadState == stateDownloading)
+                rows.append(old);
+            continue;
+        }
         carried.insert(key);
 
-        if (const auto it = current.constFind(key); it != current.constEnd()) {
-            Row row = old;
-            // 覆盖记的是候选里的下标，而改路由默认表会把候选重排：按后端 id 把用户的选择
-            // 搬到新顺序里去，否则一次改表会静默把他选的后端换成另一个。
-            const std::optional<BackendId> chosen =
-                old.routeIndex < old.routes.size()
-                    ? std::optional{old.routes.at(old.routeIndex).backend}
-                    : std::nullopt;
-            row.entry = it->entry;
-            row.routes = it->routes;
-            row.routeIndex = 0;
-            if (chosen) {
-                for (int index = 0; index < row.routes.size(); ++index) {
-                    if (row.routes.at(index).backend == *chosen) {
-                        row.routeIndex = index;
-                        break;
-                    }
+        const RoutedEntry &routed = current[key];
+        Row row = old;
+        // 覆盖记的是候选里的下标，而改路由默认表会把候选重排：按后端 id 把用户的选择
+        // 搬到新顺序里去，否则一次改表会静默把他选的后端换成另一个。
+        const std::optional<BackendId> chosen =
+            old.routeIndex < old.routes.size()
+                ? std::optional{old.routes.at(old.routeIndex).backend}
+                : std::nullopt;
+        row.entry = routed.entry;
+        row.routes = routed.routes;
+        row.routeIndex = 0;
+        if (chosen) {
+            for (int index = 0; index < row.routes.size(); ++index) {
+                if (row.routes.at(index).backend == *chosen) {
+                    row.routeIndex = index;
+                    break;
                 }
             }
-            if (inLibrary.contains(key)) {
-                row.downloadState = stateLibrary;
-                row.progress = -1.0;
-                row.speedText.clear();
-                row.failureReason.clear();
-            }
-            rows.append(std::move(row));
-        } else if (old.downloadState == stateDownloading) {
-            // 下载中的行即使这一次两份输入里都没有也要留着：用户中途粘了新链接会把解析结果
-            // 换掉，而这一行的进度事件还在来，删了行进度就没地方显示。
-            rows.append(old);
         }
+        if (inLibrary.contains(key)) {
+            row.downloadState = stateLibrary;
+            row.progress = -1.0;
+            row.speedText.clear();
+            row.failureReason.clear();
+            // 库条目不可勾（见 isSelectable），勾选留着只会让「已选 N 条」数上一条下不动的行。
+            row.selected = false;
+        }
+        rows.append(std::move(row));
     }
 
     for (const QString &key : keys) {
@@ -270,8 +333,13 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         Row row;
         row.entry = routed.entry;
         row.routes = routed.routes;
-        if (inLibrary.contains(key))
+        if (inLibrary.contains(key)) {
             row.downloadState = stateLibrary;
+        } else {
+            // 走到这里的就是还没入库的新行：已处理的解析条目在上面就被库行吸收了，
+            // 所以新行一律默认勾上（spec 故事 8 的「勾选或全选」）。
+            row.selected = true;
+        }
         rows.append(std::move(row));
     }
 
@@ -279,6 +347,8 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
     m_rows = std::move(rows);
     m_visible = visibleSourceRows();
     endResetModel();
+    // 行的集合换了，「已选 N 条」与全选三态跟着变。
+    emit selectionChanged();
 }
 
 void EntryListModel::setCategory(Category category)
@@ -310,6 +380,18 @@ bool EntryListModel::matches(const Row &row) const
         if (row.entry.mediaType != MediaType::Audio)
             return false;
         break;
+    case Category::Playlist:
+    case Category::Channel: {
+        // 这两个分类靠 sidecar 里的合集信息分：没有合集的条目（单条链接下的、
+        // 微信代理进来的）两个都不属于。
+        if (!row.entry.collection)
+            return false;
+        const auto wanted = m_category == Category::Playlist ? CollectionKind::Playlist
+                                                            : CollectionKind::Channel;
+        if (row.entry.collection->kind != wanted)
+            return false;
+        break;
+    }
     case Category::Processed:
         // 已处理 = 该内容 ID 已在媒体库里（CONTEXT.md），在行上就是「已经入库」这一态。
         if (row.downloadState != stateLibrary)
@@ -330,6 +412,8 @@ void EntryListModel::applyFilter()
     beginResetModel();
     m_visible = visibleSourceRows();
     endResetModel();
+    // 可见的行换了，全选那颗勾选框的三态与「有没有可勾的行」跟着变。
+    emit selectionChanged();
 }
 
 QList<int> EntryListModel::visibleSourceRows() const
@@ -343,24 +427,142 @@ QList<int> EntryListModel::visibleSourceRows() const
     return visible;
 }
 
-void EntryListModel::markDownloading(int row)
+void EntryListModel::markQueued(int row)
 {
     if (row < 0 || row >= m_visible.size())
         return;
 
-    const int source = m_visible.at(row);
-    if (m_rows.at(source).downloadState == stateDownloading)
+    Row &target = m_rows[m_visible.at(row)];
+    // 已入库的行不改：把一条库条目拉回排队态，行上会同时出现播放 / 删除与「排队中」。
+    // 已经在路上的行也不改：那会把下载中的进度抹掉。
+    if (!isSelectable(target))
         return;
 
-    Row &target = m_rows[source];
-    target.downloadState = stateDownloading;
-    target.progress = -1.0;
-    target.speedText.clear();
-    // 重试要把上一次的失败原因擦掉：它还挂着的话，行上会同时出现「下载中」与一句旧原因。
-    target.failureReason.clear();
+    putOnItsWay(target.selected,
+                target.downloadState,
+                target.progress,
+                target.speedText,
+                target.failureReason);
 
     const QModelIndex changed = index(row);
     emit dataChanged(changed, changed);
+    emit selectionChanged();
+}
+
+void EntryListModel::setSelected(int row, bool selected)
+{
+    if (row < 0 || row >= m_visible.size())
+        return;
+
+    Row &target = m_rows[m_visible.at(row)];
+    if (!isSelectable(target) || target.selected == selected)
+        return;
+
+    target.selected = selected;
+    const QModelIndex changed = index(row);
+    emit dataChanged(changed, changed);
+    emit selectionChanged();
+}
+
+void EntryListModel::setAllVisibleSelected(bool selected)
+{
+    bool anythingChanged = false;
+    for (const int source : m_visible) {
+        Row &target = m_rows[source];
+        if (!isSelectable(target) || target.selected == selected)
+            continue;
+        target.selected = selected;
+        anythingChanged = true;
+    }
+    if (!anythingChanged)
+        return;
+
+    // 一次全选是一次模型变动：整段发一个 dataChanged，比逐行发便宜，视图也只需要重画一遍。
+    emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1));
+    emit selectionChanged();
+}
+
+QList<DownloadRequest> EntryListModel::selectedRequests() const
+{
+    QList<DownloadRequest> requests;
+    // 走 m_rows 而不是 m_visible：勾选跨过滤保留，被分类或搜索藏起来的行也是用户勾过的，
+    // 悄悄把它们从这一批里剔掉等于吞掉一次明确的选择。
+    for (const Row &row : m_rows) {
+        if (!row.selected)
+            continue;
+        requests.append(DownloadRequest{row.entry, backendChoiceOf(row)});
+    }
+    return requests;
+}
+
+// 服务层真收下的那一批上路了。逐行调 markQueued(row) 在这里行不通——批量里可能有被分类
+// 或搜索藏起来的行，那些行号在界面上不存在；而没被收下的行必须留在原态，
+// 标成排队中就成了永远等不到进度的僵尸行。
+void EntryListModel::markQueuedFor(const QList<DownloadRequest> &accepted)
+{
+    QSet<QString> keys;
+    keys.reserve(accepted.size());
+    for (const DownloadRequest &request : accepted)
+        keys.insert(dedupeKey(request.entry));
+
+    bool anythingChanged = false;
+    for (Row &row : m_rows) {
+        if (!row.selected || !isSelectable(row) || !keys.contains(dedupeKey(row.entry)))
+            continue;
+        putOnItsWay(row.selected,
+                    row.downloadState,
+                    row.progress,
+                    row.speedText,
+                    row.failureReason);
+        anythingChanged = true;
+    }
+    if (!anythingChanged)
+        return;
+
+    if (!m_visible.isEmpty())
+        emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1));
+    emit selectionChanged();
+}
+
+int EntryListModel::selectedCount() const
+{
+    int count = 0;
+    for (const Row &row : m_rows)
+        count += row.selected ? 1 : 0;
+    return count;
+}
+
+bool EntryListModel::allVisibleSelected() const
+{
+    int selectable = 0;
+    for (const int source : m_visible) {
+        const Row &row = m_rows.at(source);
+        if (!isSelectable(row))
+            continue;
+        ++selectable;
+        if (!row.selected)
+            return false;
+    }
+    // 一行可勾的都没有时不算「全勾上了」：那时全选那颗框该是空的，不是打勾的。
+    return selectable > 0;
+}
+
+bool EntryListModel::someVisibleSelected() const
+{
+    for (const int source : m_visible) {
+        if (m_rows.at(source).selected)
+            return true;
+    }
+    return false;
+}
+
+bool EntryListModel::hasVisibleSelectableRows() const
+{
+    for (const int source : m_visible) {
+        if (isSelectable(m_rows.at(source)))
+            return true;
+    }
+    return false;
 }
 
 void EntryListModel::applyProgress(const DownloadProgress &progress)
@@ -443,11 +645,14 @@ std::optional<BackendId> EntryListModel::backendChoiceAt(int row) const
 {
     if (row < 0 || row >= m_visible.size())
         return std::nullopt;
+    return backendChoiceOf(m_rows.at(m_visible.at(row)));
+}
 
-    const Row &target = m_rows.at(m_visible.at(row));
-    if (target.routeIndex >= target.routes.size())
+std::optional<BackendId> EntryListModel::backendChoiceOf(const Row &row)
+{
+    if (row.routeIndex >= row.routes.size())
         return std::nullopt;
-    return target.routes.at(target.routeIndex).backend;
+    return row.routes.at(row.routeIndex).backend;
 }
 
 std::optional<MediaEntry> EntryListModel::entryAt(int row) const

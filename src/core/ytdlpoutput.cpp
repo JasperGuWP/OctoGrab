@@ -122,6 +122,29 @@ std::optional<qint64> optionalInteger(const QJsonObject &info, const QString &ke
     return static_cast<qint64>(value.toDouble());
 }
 
+// 合集信息。yt-dlp 把合集自己的字段重复在每一条条目上（playlist_* 一组），
+// 于是「这条内容属于哪个合集」不用另起一次请求就能读到。
+//
+// 播放列表与频道的输出形状完全一样，唯一的判据是 playlist_id 等不等于 channel_id
+//（2026-10-30 用真输出核实并录进 fixtures/ytdlp/ 的两份合集 fixture：频道 URL 两者相等，
+// 播放列表 URL 不等）。判不出来就当播放列表——那是两者里更弱的一种断言。
+//
+// 标题缺失就整段不报：合集在界面上只显示标题，一个没标题的合集既进不了分类也说不出来。
+std::optional<Collection> collectionFromInfo(const QJsonObject &info)
+{
+    auto title = optionalString(info, QStringLiteral("playlist_title"));
+    if (!title)
+        title = optionalString(info, QStringLiteral("playlist"));
+    if (!title)
+        return std::nullopt;
+
+    const auto playlistId = optionalString(info, QStringLiteral("playlist_id"));
+    const auto channelId = optionalString(info, QStringLiteral("channel_id"));
+    const bool isChannel = playlistId && channelId && *playlistId == *channelId;
+
+    return Collection{isChannel ? CollectionKind::Channel : CollectionKind::Playlist, *title};
+}
+
 std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &requestUrl)
 {
     const auto platform = optionalString(info, QStringLiteral("extractor"));
@@ -164,6 +187,8 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
         if (date.isValid())
             entry.uploadDate = date;
     }
+
+    entry.collection = collectionFromInfo(info);
 
     return entry;
 }
@@ -381,8 +406,13 @@ QString parseVersionOutput(const QByteArray &output)
 QStringList resolveArguments(const QUrl &url)
 {
     return {
-        // 本票只吃单链接；合集解析成可勾选列表属票 05。
-        QStringLiteral("--no-playlist"),
+        // 不带 --no-playlist：合集类 URL（播放列表、频道、主页）就是要展开成条目列表，
+        // 那正是解析的用途。代价是 watch?v=X&list=PL 这种链接也会展开成整个播放列表——
+        // 这是 yt-dlp 自己的默认读法（2026-10-30 本机实测三条全出），不按平台去嗅 URL 形状。
+        //
+        // 也不用 --flat-playlist：flat 模式快得多，但报不出大小、分辨率与上传日期，
+        // 「勾选前能判断值不值得下」（spec 故事 10）就少了三样，票面的「元数据完整」也不成立。
+        // 代价是逐条完整解析，大合集期间界面停在骨架屏上（不做增量流式：那会反复重排列表）。
         QStringLiteral("--no-warnings"),
         QStringLiteral("--dump-json"),
         url.toString(),

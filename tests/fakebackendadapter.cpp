@@ -77,6 +77,7 @@ void FakeBackendAdapter::resolve(const QUrl &url)
 void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 {
     m_lastRequestedTier = tier;
+    ++m_startedDownloads;
 
     if (!m_downloadFailureReason.isEmpty()) {
         emit downloadFailed(
@@ -84,6 +85,40 @@ void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &
         return;
     }
 
+    if (m_holdDownload) {
+        m_heldDownloads.append(entry);
+        return;
+    }
+
+    completeDownload(entry);
+}
+
+void FakeBackendAdapter::holdDownload(bool hold)
+{
+    m_holdDownload = hold;
+}
+
+int FakeBackendAdapter::startedDownloads() const
+{
+    return m_startedDownloads;
+}
+
+bool FakeBackendAdapter::hasHeldDownloads() const
+{
+    return !m_heldDownloads.isEmpty();
+}
+
+void FakeBackendAdapter::completeNextDownload()
+{
+    if (m_heldDownloads.isEmpty())
+        return;
+    completeDownload(m_heldDownloads.takeFirst());
+}
+
+// 产物是在「下载完成」那一刻出现的，不是在 download() 被叫到的时候：
+// 真后端就是这么工作的，挂住的那几条在走完之前不该在临时区里留下文件。
+void FakeBackendAdapter::completeDownload(const MediaEntry &entry)
+{
     QDir staging(m_stagingDirectory);
     if (!staging.mkpath(QStringLiteral(".")))
         return;

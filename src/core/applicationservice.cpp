@@ -3,10 +3,20 @@
 #include <algorithm>
 
 #include <QDebug>
+#include <QFile>
 
 #include <core/platform.h>
 
 namespace octograb {
+
+namespace {
+
+// 同时在飞的下载上限。批量是「一次用户动作收下几百条」，不是「一次起几百个子进程」：
+// 后端会被平台限流，磁盘与内存也扛不住，而用户看得见的是三条在动、其余排队。
+// 3 是桌面下载器的通行值（对标的 4K Video Downloader+ 同款默认）。
+constexpr int kMaxConcurrentDownloads = 3;
+
+} // namespace
 
 ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
     : QObject(parent), m_library(std::move(library))
@@ -33,9 +43,14 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
 
                 m_resolvedEntries.clear();
                 m_resolvedEntries.reserve(entries.size());
-                for (const MediaEntry &entry : entries)
+                for (const MediaEntry &entry : entries) {
                     m_resolvedEntries.append(
-                        RoutedEntry{entry, routesFor(entry.sourceUrl, entry.platform)});
+                        RoutedEntry{entry,
+                                    routesFor(entry.sourceUrl, entry.platform),
+                                    // 已处理（CONTEXT.md）：去重键已在库里。界面上的默认
+                                    // 勾选照它走，所以重跑同一个合集不会重复下载（spec 故事 9）。
+                                    m_library.contains(entry.platform, entry.contentId)});
+                }
 
                 emit resolvedEntriesChanged();
                 emit resolvingChanged();
@@ -72,38 +87,44 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
             &BackendAdapter::downloadCompleted,
             this,
             [this, adapter](const DownloadOutcome &outcome) {
-                takeInFlight(adapter, outcome.platform, outcome.contentId);
-
-                const auto candidate =
-                    std::ranges::find_if(m_resolvedEntries,
-                                         [&outcome](const RoutedEntry &routed) {
-                                             return routed.entry.platform == outcome.platform
-                                                    && routed.entry.contentId == outcome.contentId;
-                                         });
-                if (candidate == m_resolvedEntries.cend())
-                    return;
-                if (!m_library.ingest(candidate->entry, outcome.stagedFilePath, outcome.provenance))
+                const auto attempt = takeRunning(adapter, outcome.platform, outcome.contentId);
+                // 没有这次尝试的记录：迟到的完成不该入库。
+                if (!attempt)
                     return;
 
-                emit libraryChanged();
+                // 入库的候选用这次尝试自己记着的条目，而不是去已解析列表里找：
+                // 用户中途粘了新链接会把解析结果整个换掉，那时产物仍然要入库——
+                // 它是这一次尝试下出来的，元数据也是它自己带来的。
+                if (m_library.ingest(attempt->entry, outcome.stagedFilePath, outcome.provenance)) {
+                    // 入库改变了去重键的命中情况：同一次解析里剩下的同内容条目
+                    //（一个合集里出现两遍的那种）现在也是已处理的了。
+                    recomputeProcessed();
+                    emit libraryChanged();
+                }
+
+                // 腾出来的名额给队列里的下一条。入库成不成都要接着跑：
+                // 一条产物取不到就把整批卡死，用户看到的是「剩下的一直在排队」。
+                pumpQueue();
             });
 
     connect(adapter,
             &BackendAdapter::downloadFailed,
             this,
             [this, adapter](const DownloadFailure &failure) {
-                const auto attempt = takeInFlight(adapter, failure.platform, failure.contentId);
+                const auto attempt = takeRunning(adapter, failure.platform, failure.contentId);
                 // 没有这次尝试的记录：迟到的失败不该再触发任何动作。
                 if (!attempt)
                     return;
 
                 if (BackendAdapter *fallback = genericFallback(adapter, attempt->entry.sourceUrl)) {
-                    m_inFlight.append(InFlight{fallback, attempt->entry, attempt->tier});
+                    // 回退占用的是同一个名额：它还是这一条的同一次下载，不额外排队。
+                    m_running.append(Attempt{fallback, attempt->entry, attempt->tier});
                     fallback->download(attempt->entry, attempt->tier);
                     return;
                 }
 
                 emit downloadFailed(failure);
+                pumpQueue();
             });
 
     m_adapters.append(adapter);
@@ -115,6 +136,20 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
             &WeChatAdapter::artifactReady,
             this,
             [this](const ProxyArtifact &artifact) {
+                // 去重键命中就跳过入库（票 08 留给本票的决定）。视频号产物没有 URL 与内容 ID，
+                // 它的键是文件内容的哈希，所以命中就是「库里已经有一份字节完全相同的」——
+                // 那不是同一条内容的另一个版本，就是同一条内容的第二次下载。
+                // 临时区里那份要删掉：留着它每次启动重扫都会被再报一次，而它没有任何用处。
+                //
+                // URL 驱动的那条路不做这个跳过：同一个内容 ID 换一个后端或换一个档位下到的
+                // 是另一份产物（无水印 / 带水印、1080p / 720p），spec 要它们共存。
+                if (m_library.contains(artifact.entry.platform, artifact.entry.contentId)) {
+                    if (!QFile::remove(artifact.stagedFilePath))
+                        qWarning() << "微信的重复产物没删掉，下次启动还会被报一次:"
+                                   << artifact.stagedFilePath;
+                    return;
+                }
+
                 // 条目候选是适配器从产物本身认出来的（没有解析那一步），所以这里不再去
                 // 已解析的列表里找它，直接入库。入库失败只留一条日志：文件还在临时区里，
                 // 下一次启动会重扫一遍再给一次机会，比在界面上刷一条"入库失败"更有用。
@@ -124,6 +159,7 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
                     qWarning() << "微信产物没能入库:" << artifact.stagedFilePath;
                     return;
                 }
+                recomputeProcessed();
                 emit libraryChanged();
             });
 }
@@ -184,6 +220,7 @@ void ApplicationService::setLibraryDirectory(const QString &directory)
     // 而"旧目录里那批怎么办"只有用户答得了。
     m_library.setDirectory(directory);
     m_library.rebuild();
+    recomputeProcessed();
     emit libraryChanged();
 }
 
@@ -221,6 +258,41 @@ bool ApplicationService::download(const MediaEntry &entry,
                                   const TierSelection &tier,
                                   std::optional<BackendId> backend)
 {
+    // 单条就是批量里的一条：走同一条路，队列与覆盖的处理才不会分成两套。
+    return !downloadBatch({DownloadRequest{entry, backend}}, tier).isEmpty();
+}
+
+QList<DownloadRequest> ApplicationService::downloadBatch(const QList<DownloadRequest> &requests,
+                                                        const TierSelection &tier)
+{
+    QList<DownloadRequest> accepted;
+    for (const DownloadRequest &request : requests) {
+        if (BackendAdapter *adapter = adapterForEntry(request.entry, request.backend)) {
+            m_queued.append(Attempt{adapter, request.entry, tier});
+            accepted.append(request);
+        }
+    }
+    // 排完再泵一次，不是每收一条泵一次：一次用户动作就是一个批次，
+    // 谁先起由入队顺序决定，不由「哪一条恰好赶上还有空名额」决定。
+    pumpQueue();
+    return accepted;
+}
+
+bool ApplicationService::removeFromLibrary(const QString &libraryPath)
+{
+    if (!m_library.remove(libraryPath))
+        return false;
+
+    // 删掉之后那个去重键可能就不在库里了：已经解析出来的条目要变回「未处理」，
+    // 界面上那一行才重新可以勾选。
+    recomputeProcessed();
+    emit libraryChanged();
+    return true;
+}
+
+BackendAdapter *ApplicationService::adapterForEntry(const MediaEntry &entry,
+                                                    std::optional<BackendId> backend) const
+{
     BackendAdapter *adapter = nullptr;
     if (backend) {
         adapter = adapterWithId(*backend);
@@ -231,20 +303,33 @@ bool ApplicationService::download(const MediaEntry &entry,
     }
     // 覆盖指到一个接不了这条链接的后端上不生效：界面只列候选，但服务层不能假设界面列对了。
     if (!adapter || !adapter->accepts(entry.sourceUrl))
-        return false;
-
-    m_inFlight.append(InFlight{adapter, entry, tier});
-    adapter->download(entry, tier);
-    return true;
+        return nullptr;
+    return adapter;
 }
 
-bool ApplicationService::removeFromLibrary(const QString &libraryPath)
+void ApplicationService::pumpQueue()
 {
-    if (!m_library.remove(libraryPath))
-        return false;
+    // 条件是每一轮重新算的，所以同步应答的假适配器在下载里就把完成事件发完、
+    // 并在这一句里递归回来泵一次，也不会把在飞的数量顶过上限。
+    while (m_running.size() < kMaxConcurrentDownloads && !m_queued.isEmpty()) {
+        const Attempt next = m_queued.takeFirst();
+        // 先记账再启动：同步应答的适配器会在 download() 里就把完成事件发完，
+        // 那时 takeRunning 要能找到这一条。
+        m_running.append(next);
+        next.adapter->download(next.entry, next.tier);
+    }
+}
 
-    emit libraryChanged();
-    return true;
+void ApplicationService::recomputeProcessed()
+{
+    if (m_resolvedEntries.isEmpty())
+        return;
+
+    for (RoutedEntry &routed : m_resolvedEntries) {
+        routed.processed =
+            m_library.contains(routed.entry.platform, routed.entry.contentId);
+    }
+    emit resolvedEntriesChanged();
 }
 
 QList<BackendAdapter *> ApplicationService::adaptersInRouteOrder(const QUrl &url,
@@ -306,22 +391,22 @@ void ApplicationService::recomputeRoutes()
     emit resolvedEntriesChanged();
 }
 
-std::optional<ApplicationService::InFlight> ApplicationService::takeInFlight(
+std::optional<ApplicationService::Attempt> ApplicationService::takeRunning(
     BackendAdapter *adapter,
     const QString &platform,
     const QString &contentId)
 {
-    const auto attempt = std::ranges::find_if(m_inFlight,
-                                              [&](const InFlight &candidate) {
+    const auto attempt = std::ranges::find_if(m_running,
+                                              [&](const Attempt &candidate) {
                                                   return candidate.adapter == adapter
                                                          && candidate.entry.platform == platform
                                                          && candidate.entry.contentId == contentId;
                                               });
-    if (attempt == m_inFlight.cend())
+    if (attempt == m_running.cend())
         return std::nullopt;
 
-    InFlight taken = std::move(*attempt);
-    m_inFlight.erase(attempt);
+    Attempt taken = std::move(*attempt);
+    m_running.erase(attempt);
     return taken;
 }
 

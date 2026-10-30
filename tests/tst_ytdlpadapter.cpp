@@ -18,6 +18,13 @@ const QUrl kYouTubeUrl{QStringLiteral("https://www.youtube.com/watch?v=dQw4w9WgX
 const QString kPlatform = QStringLiteral("youtube");
 const QString kContentId = QStringLiteral("dQw4w9WgXcQ");
 
+// 合集两份 fixture 的请求 URL 与合集名。录制时截了前三条（见 fixtures/ytdlp/record.py）。
+const QUrl kPlaylistUrl{
+    QStringLiteral("https://www.youtube.com/playlist?list=PLlaN88a7y2_qHDbY9eQbuNTAuEJUSEeuu")};
+const QUrl kChannelUrl{QStringLiteral("https://www.youtube.com/@RickAstleyYT/videos")};
+const QString kPlaylistTitle = QStringLiteral("Rick Astley Live at The O2");
+const QString kChannelTitle = QStringLiteral("Rick Astley - Videos");
+
 // 录制 fixture 的目录由 CMake 以 OCTOGRAB_FIXTURE_DIR 传进来，测试不联网、不复制文件。
 QByteArray readFixture(const char *relativePath)
 {
@@ -55,11 +62,14 @@ class TstYtDlpAdapter : public QObject
 private slots:
     void dumpJsonFixtureProducesEntryWithRealMetadata();
     void dumpJsonSkipsLinesThatAreNotInfoObjects();
+    void playlistDumpJsonYieldsEveryEntryWithItsCollection();
+    void channelDumpJsonReportsTheCollectionAsAChannel();
+    void singleLinkCarriesNoCollection();
     void progressFixtureProducesProgressEvents();
     void progressFixtureNonProgressLinesAreIgnored();
     void tierSelectionTranslatesToFormatArguments();
     void downloadArgumentsCarryStagingAndResultFile();
-    void resolveArgumentsAskForSingleLinkOnly();
+    void resolveArgumentsAskForTheWholeCollection();
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
     void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
@@ -115,6 +125,88 @@ void TstYtDlpAdapter::dumpJsonSkipsLinesThatAreNotInfoObjects()
     const QByteArray log = readFixture("ytdlp/download-progress.log");
     QVERIFY(!log.isEmpty());
     QVERIFY(ytdlp::parseDumpJson(log, kYouTubeUrl).isEmpty());
+}
+
+// 合集解析（票 05 验收项 1）：一条播放列表 URL 出多条条目，每条元数据完整、各带自己的
+// sourceUrl，并且都知道自己属于哪个合集。完整模式（不加 --flat-playlist）录制，所以
+// 大小、分辨率与上传日期都该在——「元数据完整」这条验收项说的就是这些字段不是空的。
+void TstYtDlpAdapter::playlistDumpJsonYieldsEveryEntryWithItsCollection()
+{
+    const QByteArray output = readFixture("ytdlp/youtube-playlist-dump-json.jsonl");
+    QVERIFY(!output.isEmpty());
+
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, kPlaylistUrl);
+    QCOMPARE(entries.size(), qsizetype{3});
+
+    QStringList contentIds;
+    for (const MediaEntry &entry : entries) {
+        QCOMPARE(entry.platform, kPlatform);
+        QVERIFY(!entry.contentId.isEmpty());
+        QVERIFY(!entry.title.isEmpty());
+        QCOMPARE(entry.author, QStringLiteral("Rick Astley"));
+        // 每条指向它自己那条视频，不是请求 URL：下载与重新路由都靠它。
+        QVERIFY(entry.sourceUrl.isValid());
+        QVERIFY(entry.sourceUrl.toString().contains(entry.contentId));
+
+        QVERIFY(entry.durationSeconds.has_value());
+        QVERIFY(*entry.durationSeconds > 0);
+        QVERIFY(entry.sizeBytes.has_value());
+        QVERIFY(*entry.sizeBytes > 0);
+        QVERIFY(entry.resolutionHeight.has_value());
+        QCOMPARE(*entry.resolutionHeight, 1080);
+        QVERIFY(entry.uploadDate.has_value());
+        QVERIFY(entry.thumbnailUrl.isValid());
+
+        QVERIFY(entry.collection.has_value());
+        QVERIFY(entry.collection->kind == CollectionKind::Playlist);
+        QCOMPARE(entry.collection->title, kPlaylistTitle);
+
+        contentIds << entry.contentId;
+    }
+
+    // 三条是不同的内容，不是同一条被解析了三遍。
+    QCOMPARE(contentIds.size(), 3);
+    QCOMPARE(contentIds.at(0), QStringLiteral("PXC_PYeB6F8"));
+    QCOMPARE(contentIds.at(1), QStringLiteral("LaOUkDBDjW8"));
+    QCOMPARE(contentIds.at(2), QStringLiteral("wvr7-pDJUOA"));
+}
+
+// 频道与播放列表在 yt-dlp 的输出里形状一样，区别只在 playlist_id 等不等于 channel_id
+//（录制时实测：频道 URL 两者相等，播放列表 URL 不等）。「频道」这个分类全靠这一条判据，
+// 判错了两个 tab 就会互相串。
+void TstYtDlpAdapter::channelDumpJsonReportsTheCollectionAsAChannel()
+{
+    const QByteArray output = readFixture("ytdlp/youtube-channel-dump-json.jsonl");
+    QVERIFY(!output.isEmpty());
+
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, kChannelUrl);
+    QCOMPARE(entries.size(), qsizetype{3});
+
+    for (const MediaEntry &entry : entries) {
+        QVERIFY(entry.collection.has_value());
+        QVERIFY(entry.collection->kind == CollectionKind::Channel);
+        QCOMPARE(entry.collection->title, kChannelTitle);
+    }
+
+    // 同一条内容从频道 URL 与播放列表 URL 解析出来，去重键是同一个：
+    // 键是平台 + 内容 ID，不含合集，所以重跑另一个合集不会把它当成新的。
+    const QList<MediaEntry> fromPlaylist =
+        ytdlp::parseDumpJson(readFixture("ytdlp/youtube-playlist-dump-json.jsonl"), kPlaylistUrl);
+    QCOMPARE(fromPlaylist.size(), entries.size());
+    for (int index = 0; index < entries.size(); ++index) {
+        QCOMPARE(entries.at(index).platform, fromPlaylist.at(index).platform);
+        QCOMPARE(entries.at(index).contentId, fromPlaylist.at(index).contentId);
+    }
+}
+
+// 单条链接解析出来的条目没有合集：字段缺失就是「后端没报」，不猜一个出来。
+// 猜出来的合集会让这条内容出现在「播放列表」分类下，而库里并没有那个播放列表。
+void TstYtDlpAdapter::singleLinkCarriesNoCollection()
+{
+    const QList<MediaEntry> entries =
+        ytdlp::parseDumpJson(readFixture("ytdlp/youtube-watch-dump-json.json"), kYouTubeUrl);
+    QCOMPARE(entries.size(), qsizetype{1});
+    QVERIFY(!entries.first().collection.has_value());
 }
 
 void TstYtDlpAdapter::progressFixtureProducesProgressEvents()
@@ -234,14 +326,24 @@ void TstYtDlpAdapter::downloadArgumentsCarryStagingAndResultFile()
     QCOMPARE(arguments.last(), kYouTubeUrl.toString());
 }
 
-void TstYtDlpAdapter::resolveArgumentsAskForSingleLinkOnly()
+// 票 05 起解析不再限定单条：合集类 URL 要展开成条目列表，所以 --no-playlist 从解析参数里
+// 下去（它正是「只吃单链接」那一半）。代价是 watch?v=X&list=PL 这种链接也会展开成整个
+// 播放列表——那是 yt-dlp 自己的默认读法，2026-10-30 在本机实测确认（三条全出）。
+// 下载那一边仍然带 --no-playlist：下载永远按条目走，一条条目的 sourceUrl 万一带着
+// list= 参数，也不该一次拉下整个合集。
+void TstYtDlpAdapter::resolveArgumentsAskForTheWholeCollection()
 {
-    const QStringList arguments = ytdlp::resolveArguments(kYouTubeUrl);
+    const QStringList arguments = ytdlp::resolveArguments(kPlaylistUrl);
 
     QVERIFY(arguments.contains(QStringLiteral("--dump-json")));
-    // 带 list= 参数的 watch 链接会被 yt-dlp 展开成整个播放列表；本票只吃单链接。
-    QVERIFY(arguments.contains(QStringLiteral("--no-playlist")));
-    QCOMPARE(arguments.last(), kYouTubeUrl.toString());
+    QVERIFY(!arguments.contains(QStringLiteral("--no-playlist")));
+    // flat 模式快，但报不出大小、分辨率与上传日期，验收项「元数据完整」就不成立。
+    QVERIFY(!arguments.contains(QStringLiteral("--flat-playlist")));
+    QCOMPARE(arguments.last(), kPlaylistUrl.toString());
+
+    QVERIFY(ytdlp::downloadArguments(TierSelection{}, QDir::tempPath(),
+                                     QStringLiteral("result.txt"), kYouTubeUrl)
+                .contains(QStringLiteral("--no-playlist")));
 }
 
 // 票 04 留到票 07 的那个坑：解析失败一律说"检查它是否指向一条公开的内容"，

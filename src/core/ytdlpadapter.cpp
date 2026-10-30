@@ -118,7 +118,11 @@ void YtDlpAdapter::resolve(const QUrl &url)
             [this, url, process](int exitCode, QProcess::ExitStatus exitStatus) {
                 const QByteArray output = process->readAllStandardOutput();
                 const FinishedReport report = takeFinished(process, exitCode, exitStatus);
-                if (!report.ok) {
+                const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, url);
+                // 合集里夹着一条取不到的内容（私密的、已删的）时 yt-dlp 会继续走完其余的、
+                // 但退出码非 0。那时该报的是「解析出了这些条目」，不是「整批失败」：
+                // 一条视频不该让一个频道批量下不了。一条都没解析出来才是真失败。
+                if (!report.ok && entries.isEmpty()) {
                     qWarning() << "yt-dlp 解析失败:" << url.toString() << report.backendOutput;
                     emit resolveFailed(
                         ResolveFailure{url,
@@ -126,7 +130,10 @@ void YtDlpAdapter::resolve(const QUrl &url)
                                                                    platformForUrl(url))});
                     return;
                 }
-                emit resolved(url, ytdlp::parseDumpJson(output, url));
+                if (!report.ok)
+                    qWarning() << "yt-dlp 解析部分失败（已按解析出的条目继续）:"
+                               << url.toString() << report.backendOutput;
+                emit resolved(url, entries);
             });
 
     // 进程起不来时 finished 不会发（只有 errorOccurred），同样要收尾，

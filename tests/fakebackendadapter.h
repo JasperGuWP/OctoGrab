@@ -33,6 +33,16 @@ public:
     // 就得让它先不应答，由测试自己挑时机 emit resolved。
     void holdResolution(bool hold);
 
+    // 下载那一边同一个手法：挂住之后 download() 只把这一条记下来、不发任何事件，
+    // 由测试用 completeNextDownload() 挑时机走完。批量的队列与并发上限只能这么看见——
+    // 同步应答的假适配器会让整批在一次调用里跑完，队列根本不成形。
+    void holdDownload(bool hold);
+    // 到目前为止真被叫到几次 download()（挂住的也算：那正是「起了几个子进程」的对应物）。
+    int startedDownloads() const;
+    // 让最早挂住的那一条走完：产物落临时区、发进度、发完成。没有挂住的就什么都不做。
+    void completeNextDownload();
+    bool hasHeldDownloads() const;
+
     // 脚本化失败：这一个适配器在被叫到时报失败而不是成功。回退与出处的断言全靠它——
     // 真风控不来就不来，测试不能等它。两个动作各自独立，好覆盖「解析失败但下载能成」这种组合。
     void scriptResolveFailure(QString reason);
@@ -46,11 +56,16 @@ public:
     const std::optional<TierSelection> &lastRequestedTier() const;
 
 private:
+    void completeDownload(const MediaEntry &entry);
+
     BackendId m_id;
     QString m_acceptedHost;
     QString m_stagingDirectory;
     QList<MediaEntry> m_scriptedResolution;
     bool m_holdResolution = false;
+    bool m_holdDownload = false;
+    QList<MediaEntry> m_heldDownloads;
+    int m_startedDownloads = 0;
     QString m_resolveFailureReason;
     QString m_downloadFailureReason;
     Provenance m_provenance;

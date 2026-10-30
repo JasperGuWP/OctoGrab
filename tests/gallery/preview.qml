@@ -469,6 +469,138 @@ TestCase {
         }
     }
 
+    // 票 05 的样张：条目行的四种新形态（可勾 / 已勾 / 排队中 / 已处理）与批量操作条的三态。
+    // 同样放在窗口左外侧单独抓。
+    Column {
+        id: ticket05Demos
+        x: -2100
+        y: 60
+        spacing: Theme.space3
+
+        // 待下载的批量行：勾选框默认勾上（未处理），行尾是「下载」。
+        Rectangle {
+            width: 760
+            height: Theme.entryRowHeight
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EntryRow {
+                anchors.fill: parent
+                title: "Rick Astley - Angels On My Side (Live at The O2, London, April 2026)"
+                author: "Rick Astley"
+                durationText: "3:51"
+                sizeText: "78.6 MB"
+                resolutionText: "1080p"
+                downloadState: "pending"
+                backendName: "yt-dlp"
+                watermarkFree: true
+                selectable: true
+                selected: true
+            }
+        }
+
+        // 用户取消勾选的那一行：方块收起来、只留白占位，行的左边界不跳。
+        Rectangle {
+            width: 760
+            height: Theme.entryRowHeight
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EntryRow {
+                anchors.fill: parent
+                title: "Rick Astley - Dance (Live at The O2, London, April 2026)"
+                author: "Rick Astley"
+                durationText: "3:54"
+                sizeText: "46.1 MB"
+                resolutionText: "1080p"
+                downloadState: "pending"
+                backendName: "yt-dlp"
+                watermarkFree: true
+                selectable: true
+                selected: false
+            }
+        }
+
+        // 排队中：按钮换成禁用的进行时，位置与尺寸都不动（ui.md：不换图标位置）。
+        Rectangle {
+            width: 760
+            height: Theme.entryRowHeight
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EntryRow {
+                anchors.fill: parent
+                title: "Rick Astley - Keep Singing (Live at The O2, London, April 2026)"
+                author: "Rick Astley"
+                durationText: "4:08"
+                resolutionText: "1080p"
+                downloadState: "queued"
+                backendName: "yt-dlp"
+                watermarkFree: true
+            }
+        }
+
+        // 已处理：整行文字降到 fg.muted、元数据行右端多一枚 neutral.emphasis 徽章、
+        // 没有勾选框（库条目不可勾）、行尾三个动作换成播放 / 打开位置 / 删除。
+        Rectangle {
+            width: 760
+            height: Theme.entryRowHeight
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            EntryRow {
+                anchors.fill: parent
+                title: "Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster)"
+                author: "Rick Astley"
+                durationText: "3:33"
+                sizeText: "232 MB"
+                resolutionText: "2160p"
+                downloadState: "library"
+                backendName: "yt-dlp"
+                watermarkFree: true
+            }
+        }
+
+        // 批量操作条三态：一个没勾（按钮灰着）/ 勾了一些（全选半选）/ 全勾上了。
+        Rectangle {
+            width: 760
+            height: 48 * 3 + Theme.space3 * 2
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            Column {
+                anchors.fill: parent
+                spacing: Theme.space3
+
+                SelectionBar {
+                    width: parent.width
+                    allSelected: false
+                    someSelected: false
+                    selectedCount: 0
+                }
+
+                SelectionBar {
+                    width: parent.width
+                    allSelected: false
+                    someSelected: true
+                    selectedCount: 2
+                }
+
+                SelectionBar {
+                    width: parent.width
+                    allSelected: true
+                    someSelected: true
+                    selectedCount: 18
+                }
+            }
+        }
+    }
+
     // 启动代理前的确认：提权与改系统代理都在「需要确认的走对话框」那一档。
     Dialog {
         id: startProxyDialogDemo
@@ -634,8 +766,10 @@ TestCase {
 
             grabItem(ticket04Demos, "ticket04-controls-" + schemes[s].name + ".png")
 
-            grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
+            // 票 05：行上的勾选框与已处理标记，加批量操作条的三态。
+            grabItem(ticket05Demos, "ticket05-batch-" + schemes[s].name + ".png")
 
+            grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
             grabItem(ticket08Demos, "ticket08-proxy-" + schemes[s].name + ".png")
 
             startProxyDialogDemo.open()
@@ -657,8 +791,9 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 18  // 每主题 popup、菜单、整页、票 03 控件列、票 03 对话框、票 04 控件列、
-                           // 票 07 状态卡、票 08 芯片与状态卡列、票 08 确认对话框各一张
+        var expected = 20  // 每主题十张：popup、菜单、整页、票 03 控件列、票 03 对话框、
+                           // 票 04 控件列、票 05 批量列、票 07 状态卡、票 08 芯片与状态卡列、
+                           // 票 08 确认对话框
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

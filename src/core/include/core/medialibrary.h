@@ -19,6 +19,12 @@ public:
     const QString &directory() const;
     const QList<MediaEntry> &entries() const;
 
+    // 去重键（平台 + 内容 ID，CONTEXT.md）在不在库里。
+    // 两个调用方问的是同一件事：批量解析要据此标「已处理」（spec 故事 9），
+    // 微信那条路要据此跳过入库——它的键是文件内容的哈希，命中就是字节完全相同的那一份。
+    // 同一条内容有多个版本时（无水印 / 带水印）算命中：键认的是内容，不是文件。
+    bool contains(const QString &platform, const QString &contentId) const;
+
     // 换库目录。只改指向、清空索引：文件一个都不动，新目录里有什么要靠 rebuild() 去读。
     void setDirectory(const QString &libraryDirectory);
 

@@ -35,12 +35,14 @@ qt_add_qml_module(octograb_ui
         TextField.qml
         # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow，
         # 票 04 扩展 ProvenanceBadge（出处那一格未入库时可点、就地展开覆盖下拉），
-        # 票 07 建 BackendStatusCard（版本 / 可用性 / 登录态 / 修复入口），
+        # 票 05 建 SelectionBar（批量勾选的全选与操作条）并给 EntryRow 加勾选框、
+        #   已处理徽章与排队态，票 07 建 BackendStatusCard（版本 / 可用性 / 登录态 / 修复入口），
         # 票 08 建 ProxyChip（代理运行状态的常驻芯片）并给 BackendStatusCard 加起停那一行。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml
         EmptyState.qml
+        SelectionBar.qml
         BackendStatusCard.qml
         ProxyChip.qml
 )

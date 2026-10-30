@@ -16,4 +16,9 @@ Basic.TabBar {
     spacing: Theme.space1
     leftPadding: Theme.space1
     rightPadding: Theme.space1
+
+    // Basic 的默认底是一块 palette.window 的 Rectangle：契约说「TabBar 自己不画底」，
+    // 但那是我们自己覆写之后的样子——不覆写时浅色下它与 canvas.subtle 几乎同色看不出来，
+    // 深色下就是一条白 band（票 05 在真窗口抓到，票 03 的深色走查漏了它）。
+    background: Item {}
 }

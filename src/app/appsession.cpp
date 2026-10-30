@@ -153,6 +153,7 @@ AppSession::AppSession(QObject *parent)
     });
     connect(&m_service, &ApplicationService::resolvingChanged, this, &AppSession::resolvingChanged);
     connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
+    connect(&m_model, &EntryListModel::selectionChanged, this, &AppSession::selectionChanged);
     connect(&m_service,
             &ApplicationService::downloadProgressed,
             &m_model,
@@ -400,6 +401,26 @@ QString AppSession::searchText() const
     return m_searchText;
 }
 
+int AppSession::selectedCount() const
+{
+    return m_model.selectedCount();
+}
+
+bool AppSession::allVisibleSelected() const
+{
+    return m_model.allVisibleSelected();
+}
+
+bool AppSession::someVisibleSelected() const
+{
+    return m_model.someVisibleSelected();
+}
+
+bool AppSession::selectionBarVisible() const
+{
+    return m_model.hasVisibleSelectableRows();
+}
+
 bool AppSession::resolveUrl(const QString &pastedText)
 {
     setNotice(QString());
@@ -428,7 +449,40 @@ bool AppSession::download(int row, int mediaTypeIndex, int qualityTierIndex)
     if (!m_service.download(*entry, *tier, m_model.backendChoiceAt(row)))
         return false;
 
-    m_model.markDownloading(row);
+    // 排队态而不是下载态：服务层有并发上限，这一条可能还在等名额。
+    // 进度事件一到，行自己会提成下载中。
+    m_model.markQueued(row);
+    return true;
+}
+
+void AppSession::toggleSelected(int row, bool selected)
+{
+    m_model.setSelected(row, selected);
+}
+
+void AppSession::setAllSelected(bool selected)
+{
+    m_model.setAllVisibleSelected(selected);
+}
+
+bool AppSession::downloadSelected(int mediaTypeIndex, int qualityTierIndex)
+{
+    const auto tier = tierSelection(mediaTypeIndex, qualityTierIndex);
+    const QList<DownloadRequest> requests = m_model.selectedRequests();
+    if (!tier || requests.isEmpty())
+        return false;
+
+    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, *tier);
+    if (accepted.isEmpty()) {
+        // 一条都没收下：这些链接没有后端接得了。行还挂着勾选，用户能改完再点一次。
+        setNotice(QStringLiteral("这批条目一条都没能开始下载。检查它们指向的平台是否受支持。"));
+        return false;
+    }
+
+    // 只把真收下的那些行标成排队中：downloadBatch 会丢掉没有后端接的条目，
+    // 把没被收下的行也标成排队中，它就会永远停在那一态。
+    m_model.markQueuedFor(accepted);
+    setNotice(QString());
     return true;
 }
 

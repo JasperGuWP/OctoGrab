@@ -4,6 +4,11 @@ import QtQuick.Controls.Basic as Basic
 Basic.CheckBox {
     id: control
 
+    // 只留白占位、不画方块（ui.md 条目行的密度：勾选框「悬停或已勾选才显形，未勾选时留白
+    // 占位，否则行的左边界会跳」）。隐去的只是方块：占位、命中区与可点性都还在，
+    // 所以使用方要在悬停或键盘聚焦时把它放出来，不能靠「看不见就点不到」。
+    property bool indicatorRevealed: true
+
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
                             implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Math.max(Theme.hitAreaIcon, implicitBackgroundHeight + topInset + bottomInset,
@@ -42,6 +47,12 @@ Basic.CheckBox {
         pressed: control.down
         interactive: control.enabled
         focused: control.visualFocus
+        // 淡入淡出而不是 visible 开关：ui.md 只允许对 opacity 与 transform 做动画。
+        opacity: control.indicatorRevealed ? 1 : 0
+
+        Behavior on opacity {
+            NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+        }
 
         // 勾走图标字体的字形，不走 icon.source（ui.md：icon.name 在 Windows 上静默空白）。
         Text {

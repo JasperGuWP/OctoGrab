@@ -15,8 +15,14 @@
 namespace octograb {
 
 // 通栏列表的行集合。ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个
-// 常驻列表——所以行是「解析结果 ∪ 库条目」，键为平台 + 内容 ID，顺序按首次出现，之后不乱跳
+// 常驻列表——所以行是「解析结果 ∪ 库条目」，顺序按首次出现，之后不乱跳
 // （行号会跳的列表点不准）。
+//
+// 行的身份（票 05 改过一次）：**库条目认库路径**（在库里唯一），解析出来还没入库的条目
+// 认去重键（平台 + 内容 ID，那时它还没有库路径）。原先两边都认去重键，于是同一条内容的
+// 无水印与带水印两个版本会叠成一行、其中一条在界面上删不掉（spec 故事 21 要两条都能找到）。
+// 同一次解析里键已在库的条目不再单独成行——库那一行就是它，重跑同一个合集时同一条内容
+// 不该在列表里出现两次。
 //
 // 分类与搜索在这一层过滤：界面上看得见的是过滤后的行，递进来的行号也是过滤后的行号。
 //
@@ -46,23 +52,32 @@ public:
         BackendChoicesRole,
         BackendChoiceIndexRole,
         FailureReasonRole,
+        // 批量勾选（票 05）。selectable 为假的行不画勾选框、只留白占位
+        //（ui.md 条目行的密度），理由见 isSelectable。
+        SelectedRole,
+        SelectableRole,
     };
 
-    // downloadState 的四个取值。字符串而不是枚举：跨到 QML 那边枚举要注册类型，
+    // downloadState 的五个取值。字符串而不是枚举：跨到 QML 那边枚举要注册类型，
     // 字符串不用，而这一层本来就是给界面读的。
     static inline const QString statePending = QStringLiteral("pending");
+    // 用户已经点了下载、条目在服务层的队列里。它可能立刻起、也可能在等名额，
+    // 界面上两种都显示成「排队中…」的禁用按钮；进度事件一到就提成下载中。
+    static inline const QString stateQueued = QStringLiteral("queued");
     static inline const QString stateDownloading = QStringLiteral("downloading");
     static inline const QString stateLibrary = QStringLiteral("library");
     // 回退穷尽之后的失败态。它与「取消」不是一回事（ui.md：取消不是失败，不标红），
     // 也与下载中不是一回事——票 02 留下的「失败行永远停在下载中」就是这个态补上的。
     static inline const QString stateFailed = QStringLiteral("failed");
 
-    // 分类 tabs。播放列表与频道在 v0.1 没有数据源（合集信息要等票 05 才进 sidecar），
-    // 所以这里没有它们：做出来就是两个永远为空的分类。
+    // 分类 tabs（spec 故事 19 的六个）。播放列表与频道靠 sidecar 里的合集信息分，
+    // 那份信息票 05 才开始写：在此之前这两个分类做出来就是永远空的 tab，所以票 03 撤下过。
     enum class Category {
         All,
         Video,
         Audio,
+        Playlist,
+        Channel,
         Processed,
     };
 
@@ -85,11 +100,38 @@ public:
     void setCategory(Category category);
     void setSearchText(const QString &text);
 
-    // 用户点了下载：进度事件还没来之前，行上就得先是下载态，否则还能再点一次。
-    void markDownloading(int row);
+    // 用户点了下载：条目进了服务层的队列。行上先是排队态（进度事件到了才提成下载中），
+    // 否则那一下之后还能再点一次、把同一条排两遍队。
+    void markQueued(int row);
     void applyProgress(const DownloadProgress &progress);
     // 回退穷尽之后的失败：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级：内联）。
     void applyFailure(const DownloadFailure &failure);
+
+    // ---- 批量勾选（票 05）----
+    //
+    // 勾选状态归这一层，与后端覆盖同一个分工：服务层持有事实（哪一条已处理），
+    // 模型持有用户的选择。新解析出来的行默认勾上；已处理的条目不会走到「新行」这一步
+    //（它在 sync 里被库行吸收，而库行不可勾），所以「重跑同一合集不重复下载」是结构上的：
+    // 界面上根本没有一个勾着的已处理行（spec 故事 9；不可勾是用户 2026-10-30 的决定）。
+    //
+    // 选择跨过滤保留：换了分类或搜索词不会把勾好的那批悄悄丢掉，「下载所选」下的
+    // 永远是全部勾选行，不只是看得见的那些。全选 / 全不选作用于当前可见的行——
+    // 用户看到的是哪一批，那一颗勾选框管的就是哪一批。
+    void setSelected(int row, bool selected);
+    void setAllVisibleSelected(bool selected);
+    // 勾选的那些条目，各自带上用户为它换选过的后端（覆盖）。服务层的 downloadBatch 就吃这个。
+    QList<DownloadRequest> selectedRequests() const;
+    // 服务层真收下的那一批已经上路：对应的行转排队态并退出勾选。
+    // 收请求列表而不是「全部勾选行」：downloadBatch 会丢掉没有后端接的条目，
+    // 把没被收下的行也标成排队中，它就会永远停在那一态（僵尸行）。
+    // 按去重键认行——批量的那一批里可能有被分类或搜索藏起来的行，那些行号在界面上不存在。
+    void markQueuedFor(const QList<DownloadRequest> &accepted);
+    int selectedCount() const;
+    // 全选那颗勾选框的三态：可见行里全勾了、勾了一部分、一个都没勾。
+    bool allVisibleSelected() const;
+    bool someVisibleSelected() const;
+    // 有没有可勾的可见行。批量操作条照它决定出不出现（库条目一行都不可勾时它是假的）。
+    bool hasVisibleSelectableRows() const;
 
     // 用户在出处那一格换选了后端（覆盖）。换选会清掉上一次的失败原因：那是上一个选择的后果。
     void setBackendChoice(int row, int choice);
@@ -100,6 +142,10 @@ public:
     // 下载、播放、打开位置、删除要的都是完整条目（服务层按 sourceUrl 重新路由、
     // 库按 libraryPath 认条目），界面只递行号。
     std::optional<MediaEntry> entryAt(int row) const;
+
+signals:
+    // 勾选数或可勾行变了。批量操作条上的「已选 N 条」与全选三态都绑它。
+    void selectionChanged();
 
 private:
     struct Row {
@@ -113,7 +159,14 @@ private:
         qreal progress = -1.0;
         QString speedText;
         QString failureReason;
+        bool selected = false;
     };
+
+    // 这一行能不能勾。库条目不可勾：它是既成事实，勾上再批量下载等于悄悄给同一条内容
+    // 生出第二个版本（用户 2026-10-30 明确选了「不能勾」）。排队与下载中的行也不可勾：
+    // 它们已经在这一批里了，再勾一次只会让服务层排两遍队。失败行可勾——全选加
+    // 「下载所选」就是批量重试。
+    static bool isSelectable(const Row &row);
 
     bool matches(const Row &row) const;
     QList<int> visibleSourceRows() const;
@@ -121,6 +174,9 @@ private:
     int sourceRowFor(const QString &platform, const QString &contentId) const;
     int visibleRowFor(int sourceRow) const;
     static std::optional<Provenance> displayedProvenance(const Row &row);
+    // 这一行用户换选过的后端（覆盖）。没换选、或这一行压根没有候选（已入库的条目）
+    // 时返回 std::nullopt，那时由服务层按路由表自己决定。
+    static std::optional<BackendId> backendChoiceOf(const Row &row);
 
     QList<Row> m_rows;
     // 暴露给界面的行，值是 m_rows 的下标。被过滤掉的行仍然留在 m_rows 里：

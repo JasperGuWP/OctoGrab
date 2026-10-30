@@ -27,13 +27,33 @@ MediaEntry entry(const QString &contentId, const QString &title)
     return result;
 }
 
+// 同一条内容的第 n 个版本（无水印 / 带水印、不同档位）。
+// 库路径在库里唯一，所以行身份认它：两个版本于是各占一行（票 03 之前它们会叠成一行）。
+MediaEntry versionInLibrary(const MediaEntry &candidate, int version)
+{
+    MediaEntry result = candidate;
+    result.provenance = Provenance{BackendId::YtDlp, version == 1};
+    result.libraryPath = QStringLiteral("D:/Videos/OctoGrab/[youtube] %1 [%2]%3.webm")
+                             .arg(candidate.title,
+                                  candidate.contentId,
+                                  version == 1 ? QString() : QStringLiteral(" (%1)").arg(version));
+    return result;
+}
+
 // 入库后的那一份：出处与库路径只有入库才有值。
 MediaEntry ingested(const MediaEntry &candidate)
 {
-    MediaEntry result = candidate;
-    result.provenance = Provenance{BackendId::YtDlp, true};
-    result.libraryPath = QStringLiteral("D:/Videos/OctoGrab/[youtube] %1 [%2].webm")
-                             .arg(candidate.title, candidate.contentId);
+    return versionInLibrary(candidate, 1);
+}
+
+// 从合集里解析出来的一条：分类 tabs 要靠 collection 那一段才分得出播放列表与频道。
+MediaEntry fromCollection(const QString &contentId,
+                          const QString &title,
+                          CollectionKind kind,
+                          const QString &collectionTitle)
+{
+    MediaEntry result = entry(contentId, title);
+    result.collection = Collection{kind, collectionTitle};
     return result;
 }
 
@@ -48,6 +68,21 @@ MediaEntry audio(const QString &contentId, const QString &title)
 QVariant roleAt(const EntryListModel &model, int row, EntryListModel::Role role)
 {
     return model.data(model.index(row), role);
+}
+
+bool selectedAt(const EntryListModel &model, int row)
+{
+    return roleAt(model, row, EntryListModel::SelectedRole).toBool();
+}
+
+bool selectableAt(const EntryListModel &model, int row)
+{
+    return roleAt(model, row, EntryListModel::SelectableRole).toBool();
+}
+
+DownloadProgress halfWay(const QString &contentId)
+{
+    return DownloadProgress{kPlatform, contentId, 8, qint64{16}, 1024.0, 1};
 }
 
 // 抖音那一类有两个后端可选的条目：路由默认是专用后端（无水印），
@@ -88,7 +123,7 @@ private slots:
     void tierLabelsFollowTheSpecOrder();
     void tierIndicesMapToCoreEnums();
     void defaultIndicesPointAtTheCoreDefaults();
-    void categoryLabelsFollowTheFourCategories();
+    void categoryLabelsFollowTheSixCategories();
     void videoAndAudioCategoriesSplitTheList();
     void processedCategoryShowsOnlyLibraryRows();
     void searchMatchesTitleAndAuthorIgnoringCase();
@@ -111,6 +146,28 @@ private slots:
     void retryingClearsTheFailureReason();
     void switchingTheBackendClearsTheFailure();
     void hiddenRowStillRecordsFailure();
+
+    // 票 05：行身份认库路径、批量勾选与两个合集分类。
+    void twoVersionsOfTheSameContentOccupyTwoRows();
+    void rerunningACollectionDoesNotDuplicateItsRows();
+    void ingestedRowStaysInPlaceInsteadOfJumpingToTheEnd();
+    void removingOneVersionLeavesTheOtherRow();
+    void deletingTheLibraryEntryBringsTheRowBackAsSelectable();
+    void freshRowsAreCheckedByDefaultAndProcessedOnesAreAbsorbed();
+    void libraryRowsAreNotSelectable();
+    void queuedRowsAreNotSelectable();
+    void failedRowsStaySelectableForABatchRetry();
+    void togglingOneRowDoesNotTouchTheOthers();
+    void selectAllActsOnVisibleRowsOnly();
+    void selectAllReportsItsTriState();
+    void selectionSurvivesAFilterChange();
+    void selectedRequestsCarryThePerRowBackendOverride();
+    void markingQueuedClearsTheSelection();
+    void markQueuedForPutsTheAcceptedBatchOnItsWay();
+    void queuedRowSurvivesANewResolve();
+    void queuedRowBecomesDownloadingOnFirstProgress();
+    void playlistAndChannelCategoriesSplitByCollectionKind();
+    void entriesWithoutACollectionStayOutOfBothCollectionCategories();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -264,7 +321,7 @@ void TstEntryList::downloadingRowSurvivesANewResolve()
 {
     EntryListModel model;
     model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
-    model.markDownloading(0);
+    model.applyProgress(halfWay(QStringLiteral("abc")));
 
     model.sync({}, {});
 
@@ -278,8 +335,7 @@ void TstEntryList::ingestClearsTheDownloadingState()
     EntryListModel model;
     const auto resolved = entry(QStringLiteral("abc"), QStringLiteral("标题"));
     model.sync({resolved}, {});
-    model.markDownloading(0);
-    model.applyProgress(DownloadProgress{kPlatform, QStringLiteral("abc"), 8, qint64{16}, 1024.0, 1});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
 
     model.sync({}, {ingested(resolved)});
 
@@ -360,30 +416,31 @@ void TstEntryList::defaultIndicesPointAtTheCoreDefaults()
     QVERIFY(*selection == defaults);
 }
 
-// 四个分类：播放列表与频道在 v0.1 没有数据源（合集信息要等票 05 才进 sidecar），
-// 没有数据源的 tab 不做——做出来就是两个永远为空的分类。
-void TstEntryList::categoryLabelsFollowTheFourCategories()
+// 六个分类（spec 故事 19）。播放列表与频道曾被票 03 撤下（那时 sidecar 里没有合集信息，
+// 做出来就是两个永远空的 tab）；票 05 让合集信息进了 sidecar，两个 tab 于是加回来。
+void TstEntryList::categoryLabelsFollowTheSixCategories()
 {
     QCOMPARE(EntryListModel::categoryLabels(),
              (QStringList{QStringLiteral("全部"),
                           QStringLiteral("视频"),
                           QStringLiteral("音频"),
+                          QStringLiteral("播放列表"),
+                          QStringLiteral("频道"),
                           QStringLiteral("已处理")}));
 
-    const auto all = EntryListModel::Category::All;
-    const auto video = EntryListModel::Category::Video;
-    const auto audioCategory = EntryListModel::Category::Audio;
-    const auto processed = EntryListModel::Category::Processed;
-    QVERIFY(EntryListModel::categoryAt(0) == all);
-    QVERIFY(EntryListModel::categoryAt(1) == video);
-    QVERIFY(EntryListModel::categoryAt(2) == audioCategory);
-    QVERIFY(EntryListModel::categoryAt(3) == processed);
+    QVERIFY(EntryListModel::categoryAt(0) == EntryListModel::Category::All);
+    QVERIFY(EntryListModel::categoryAt(1) == EntryListModel::Category::Video);
+    QVERIFY(EntryListModel::categoryAt(2) == EntryListModel::Category::Audio);
+    QVERIFY(EntryListModel::categoryAt(3) == EntryListModel::Category::Playlist);
+    QVERIFY(EntryListModel::categoryAt(4) == EntryListModel::Category::Channel);
+    QVERIFY(EntryListModel::categoryAt(5) == EntryListModel::Category::Processed);
 
     // tab 的下标是唯一输入，越界不能拿它去索引枚举表。
     QVERIFY(!EntryListModel::categoryAt(-1).has_value());
-    QVERIFY(!EntryListModel::categoryAt(4).has_value());
+    QVERIFY(!EntryListModel::categoryAt(6).has_value());
 
-    QVERIFY(EntryListModel::categoryAt(EntryListModel::defaultCategoryIndex()) == all);
+    QVERIFY(EntryListModel::categoryAt(EntryListModel::defaultCategoryIndex())
+            == EntryListModel::Category::All);
 }
 
 void TstEntryList::videoAndAudioCategoriesSplitTheList()
@@ -686,8 +743,7 @@ void TstEntryList::failurePutsTheRowInAFailedStateWithAReason()
 {
     EntryListModel model;
     model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("抖音作品")))}, {});
-    model.markDownloading(0);
-    model.applyProgress(DownloadProgress{kPlatform, QStringLiteral("abc"), 8, qint64{16}, 1024.0, 1});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
 
     const QSignalSpy changed{&model, &QAbstractItemModel::dataChanged};
     model.applyFailure(DownloadFailure{kPlatform,
@@ -726,11 +782,12 @@ void TstEntryList::retryingClearsTheFailureReason()
     model.sync({withTwoRoutes(entry(QStringLiteral("abc"), QStringLiteral("标题")))}, {});
     model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("abc"), QStringLiteral("旧原因。")});
 
-    model.markDownloading(0);
+    // 重试就是再点一次下载：条目重新进服务层的队列，行上先是排队态。
+    model.markQueued(0);
 
     QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
-             EntryListModel::stateDownloading);
-    // 旧原因还挂着的话，行上会同时出现「下载中」与一句已经不成立的失败原因。
+             EntryListModel::stateQueued);
+    // 旧原因还挂着的话，行上会同时出现「排队中」与一句已经不成立的失败原因。
     QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
 }
 
@@ -770,6 +827,484 @@ void TstEntryList::hiddenRowStillRecordsFailure()
              EntryListModel::stateFailed);
     QCOMPARE(roleAt(model, 1, EntryListModel::FailureReasonRole).toString(),
              QStringLiteral("失败了。"));
+}
+
+// spec 故事 21：同一条内容的无水印与带水印两个版本共存，而且都要能被找到。
+// 票 03 的行键是平台 + 内容 ID，两个版本会叠成一行、其中一条在界面上删不掉；
+// 票 05 把库条目的身份换成库路径，于是各占一行。
+void TstEntryList::twoVersionsOfTheSameContentOccupyTwoRows()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("同一条内容"));
+    model.sync({}, {versionInLibrary(candidate, 2), versionInLibrary(candidate, 1)});
+
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::LibraryPathRole).toString(),
+             versionInLibrary(candidate, 2).libraryPath);
+    QCOMPARE(roleAt(model, 1, EntryListModel::LibraryPathRole).toString(),
+             versionInLibrary(candidate, 1).libraryPath);
+    // 两行都是库条目：都能被「已处理」分类与搜索找到。
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+
+    model.setCategory(EntryListModel::Category::Processed);
+    QCOMPARE(model.rowCount(), 2);
+
+    model.setSearchText(QStringLiteral("同一条内容"));
+    QCOMPARE(model.rowCount(), 2);
+}
+
+// 重跑同一个合集：解析出来的条目键已在库里，不再单独成行——否则同一条内容会在列表里
+// 出现两次（一次是解析结果、一次是库条目），而用户看不出哪一行是哪一行。
+void TstEntryList::rerunningACollectionDoesNotDuplicateItsRows()
+{
+    EntryListModel model;
+    const auto first = entry(QStringLiteral("one"), QStringLiteral("第一条"));
+    const auto second = entry(QStringLiteral("two"), QStringLiteral("第二条"));
+
+    model.sync({RoutedEntry{first, {}, false}, RoutedEntry{second, {}, false}}, {});
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(selectedAt(model, 1));
+
+    // 第一条下完了；第二条用户没勾，还是解析结果。
+    model.sync({RoutedEntry{second, {}, false}}, {ingested(first)});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+
+    // 重跑同一个合集：两条都回来了，但第一条已在库里，于是仍然只有两行。
+    model.sync({RoutedEntry{first, {}, true}, RoutedEntry{second, {}, false}},
+               {ingested(first)});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), second.title);
+}
+
+// 行号会跳的列表点不准：一条解析结果入库之后身份从去重键换成库路径，
+// 但它在列表里得留在原处，不能消失再作为新行接到末尾去。
+void TstEntryList::ingestedRowStaysInPlaceInsteadOfJumpingToTheEnd()
+{
+    EntryListModel model;
+    const auto first = entry(QStringLiteral("one"), QStringLiteral("第一条"));
+    const auto second = entry(QStringLiteral("two"), QStringLiteral("第二条"));
+    model.sync({first, second}, {});
+
+    // 第二条先下完（用户勾的顺序与解析顺序不一定一致）。
+    model.sync({first}, {ingested(second)});
+
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), second.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QCOMPARE(roleAt(model, 1, EntryListModel::LibraryPathRole).toString(),
+             ingested(second).libraryPath);
+}
+
+// 删掉一个版本，另一个版本的那一行还在原地：两行的身份各自独立。
+void TstEntryList::removingOneVersionLeavesTheOtherRow()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("同一条内容"));
+    model.sync({}, {versionInLibrary(candidate, 2), versionInLibrary(candidate, 1)});
+    QCOMPARE(model.rowCount(), 2);
+
+    model.sync({}, {versionInLibrary(candidate, 1)});
+
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::LibraryPathRole).toString(),
+             versionInLibrary(candidate, 1).libraryPath);
+}
+
+// 库条目删掉之后，同一条内容的解析行要回来，而且是可勾的：
+// 「已处理」跟着库走，库里没有了就不是已处理。
+void TstEntryList::deletingTheLibraryEntryBringsTheRowBackAsSelectable()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("标题"));
+    model.sync({RoutedEntry{candidate, {}, true}}, {ingested(candidate)});
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QVERIFY(!selectableAt(model, 0));
+
+    model.sync({RoutedEntry{candidate, {}, false}}, {});
+
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QVERIFY(selectableAt(model, 0));
+    QVERIFY(selectedAt(model, 0));
+}
+
+// spec 故事 9 在界面上的落法：新解析出来的行默认勾上；已处理的那条不会以「勾着的行」
+// 出现——它在 sync 里被库行吸收，而库行不可勾也不勾。服务层不拦重复下载，
+// 「重跑同一合集不重复下载」靠的就是界面上根本没有一个勾着的已处理行。
+void TstEntryList::freshRowsAreCheckedByDefaultAndProcessedOnesAreAbsorbed()
+{
+    EntryListModel model;
+    const auto done = entry(QStringLiteral("old1"), QStringLiteral("已处理的"));
+    model.sync({RoutedEntry{entry(QStringLiteral("new1"), QStringLiteral("新的")), {}, false},
+                RoutedEntry{done, {}, true}},
+               {ingested(done)});
+
+    // 两条输入、两行：已处理的那条是库行，不是「解析结果 + 库条目」两行。
+    QCOMPARE(model.rowCount(), 2);
+
+    QVERIFY(selectableAt(model, 0));
+    QVERIFY(selectedAt(model, 0));
+
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QVERIFY(!selectableAt(model, 1));
+    QVERIFY(!selectedAt(model, 1));
+
+    QCOMPARE(model.selectedCount(), 1);
+    const QList<DownloadRequest> requests = model.selectedRequests();
+    QCOMPARE(requests.size(), qsizetype{1});
+    QCOMPARE(requests.first().entry.contentId, QStringLiteral("new1"));
+}
+
+// 库条目不可勾（用户 2026-10-30 的决定）：勾上再批量下载等于悄悄给同一条内容生出
+// 第二个版本。要另一个版本走单条下载与档位，那是票 06 的事。
+void TstEntryList::libraryRowsAreNotSelectable()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("标题"));
+    model.sync({}, {ingested(candidate)});
+
+    QVERIFY(!selectableAt(model, 0));
+    QVERIFY(!selectedAt(model, 0));
+    QCOMPARE(model.selectedCount(), 0);
+    QVERIFY(model.selectedRequests().isEmpty());
+    QCOMPARE(model.hasVisibleSelectableRows(), false);
+
+    // 点不动：不可勾的行递上来的勾选一律忽略。
+    model.setSelected(0, true);
+    QVERIFY(!selectedAt(model, 0));
+    QCOMPARE(model.selectedCount(), 0);
+}
+
+// 排队与下载中的行已经在这一批里了，再勾一次只会让服务层排两遍队。
+void TstEntryList::queuedRowsAreNotSelectable()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    QVERIFY(selectableAt(model, 0));
+
+    model.markQueued(0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+    QVERIFY(!selectableAt(model, 0));
+
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+    QVERIFY(!selectableAt(model, 0));
+
+    // 已经是排队态的行再点一次下载不改状态：那会把已经在跑的进度抹掉。
+    model.markQueued(0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+}
+
+// 失败的行留着可勾：全选加「下载所选」就是批量重试。
+void TstEntryList::failedRowsStaySelectableForABatchRetry()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("abc"), QStringLiteral("失败了。")});
+
+    QVERIFY(selectableAt(model, 0));
+    model.setSelected(0, true);
+    QCOMPARE(model.selectedCount(), 1);
+
+    model.markQueued(0);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+}
+
+void TstEntryList::togglingOneRowDoesNotTouchTheOthers()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙")),
+                entry(QStringLiteral("c"), QStringLiteral("丙"))},
+               {});
+    QCOMPARE(model.selectedCount(), 3);
+
+    model.setSelected(1, false);
+    QCOMPARE(model.selectedCount(), 2);
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
+    QVERIFY(selectedAt(model, 2));
+
+    // 越界的行号不改任何状态：界面递上来的行号是唯一输入。
+    model.setSelected(-1, false);
+    model.setSelected(3, false);
+    QCOMPARE(model.selectedCount(), 2);
+
+    // 重复设成同一个值不发通知：勾选框绑定的是这个角色，多发一次就多重画一次。
+    const QSignalSpy changed{&model, &EntryListModel::selectionChanged};
+    model.setSelected(1, false);
+    QCOMPARE(changed.size(), 0);
+}
+
+// 全选管的是用户看得见的那一批：换到「音频」分类再全选，勾上的是音频那些行。
+void TstEntryList::selectAllActsOnVisibleRowsOnly()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("v1"), QStringLiteral("一条视频")),
+                audio(QStringLiteral("a1"), QStringLiteral("一条音频"))},
+               {});
+    QCOMPARE(model.selectedCount(), 2);
+
+    model.setCategory(EntryListModel::Category::Audio);
+    QCOMPARE(model.rowCount(), 1);
+    model.setAllVisibleSelected(false);
+
+    // 看得见的那一条取消了，被藏起来的那一条不动（选择跨过滤保留）。
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(!selectedAt(model, 0));
+
+    model.setCategory(EntryListModel::Category::All);
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
+
+    model.setAllVisibleSelected(true);
+    QCOMPARE(model.selectedCount(), 2);
+}
+
+// 全选那颗勾选框是三态的：全勾、勾了一部分、一个没勾。
+void TstEntryList::selectAllReportsItsTriState()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙"))},
+               {});
+    QVERIFY(model.allVisibleSelected());
+    QVERIFY(model.someVisibleSelected());
+
+    model.setSelected(0, false);
+    QCOMPARE(model.allVisibleSelected(), false);
+    QVERIFY(model.someVisibleSelected());
+
+    model.setSelected(1, false);
+    QCOMPARE(model.allVisibleSelected(), false);
+    QCOMPARE(model.someVisibleSelected(), false);
+
+    // 一行可勾的都没有时（整个库都是已入库的条目）不算「全勾上了」。
+    const auto candidate = entry(QStringLiteral("c"), QStringLiteral("丙"));
+    model.sync({}, {ingested(candidate)});
+    QCOMPARE(model.allVisibleSelected(), false);
+    QCOMPARE(model.someVisibleSelected(), false);
+}
+
+// 换分类或搜索不会把勾好的那批悄悄丢掉：选择记在行上，不在可见性上。
+// 「下载所选」下的是全部勾选行，所以计数也得是全部的——只显示看得见的那些，
+// 用户点下去会发现下的比显示的多。
+void TstEntryList::selectionSurvivesAFilterChange()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("v1"), QStringLiteral("视频甲")),
+                audio(QStringLiteral("a1"), QStringLiteral("音频乙"))},
+               {});
+    model.setSelected(1, false);
+    QCOMPARE(model.selectedCount(), 1);
+
+    model.setCategory(EntryListModel::Category::Audio);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.selectedCount(), 1);
+    const QList<DownloadRequest> hidden = model.selectedRequests();
+    QCOMPARE(hidden.size(), qsizetype{1});
+    QCOMPARE(hidden.first().entry.contentId, QStringLiteral("v1"));
+
+    model.setSearchText(QStringLiteral("查不到"));
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.selectedCount(), 1);
+}
+
+// 批量下载要带上用户为**每一条**换选过的后端（覆盖）：批量不是「全部按默认后端下」。
+void TstEntryList::selectedRequestsCarryThePerRowBackendOverride()
+{
+    EntryListModel model;
+    model.sync({withTwoRoutes(entry(QStringLiteral("a"), QStringLiteral("甲"))),
+                withTwoRoutes(entry(QStringLiteral("b"), QStringLiteral("乙"))),
+                // 只有一个后端接这一条：那一格不可点，选中的就是唯一那个候选。
+                withOneRoute(entry(QStringLiteral("c"), QStringLiteral("丙"))),
+                // 一个候选都没有：覆盖是空的，交给服务层按路由表决定。
+                RoutedEntry{entry(QStringLiteral("d"), QStringLiteral("丁")), {}}},
+               {});
+
+    model.setSelected(1, false);
+    // 甲那一行从默认的专用后端换选成通用后端。
+    model.setBackendChoice(0, 1);
+    QVERIFY(model.backendChoiceAt(0) == BackendId::YtDlp);
+
+    const QList<DownloadRequest> requests = model.selectedRequests();
+    QCOMPARE(requests.size(), qsizetype{3});
+
+    QCOMPARE(requests.at(0).entry.contentId, QStringLiteral("a"));
+    QVERIFY(requests.at(0).backend.has_value());
+    QVERIFY(*requests.at(0).backend == BackendId::YtDlp);
+
+    QCOMPARE(requests.at(1).entry.contentId, QStringLiteral("c"));
+    QVERIFY(requests.at(1).backend.has_value());
+    QVERIFY(*requests.at(1).backend == BackendId::YtDlp);
+
+    QCOMPARE(requests.at(2).entry.contentId, QStringLiteral("d"));
+    QVERIFY(!requests.at(2).backend.has_value());
+}
+
+// 点了下载就退出勾选：留着勾，「下载所选」会把它再排一次队。
+void TstEntryList::markingQueuedClearsTheSelection()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙"))},
+               {});
+    QCOMPARE(model.selectedCount(), 2);
+
+    const QSignalSpy changed{&model, &EntryListModel::selectionChanged};
+    model.markQueued(0);
+
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(changed.size() >= 1);
+    QVERIFY(!selectableAt(model, 0));
+
+    // 库条目的行改不动：那会让一行同时出现播放 / 删除与「排队中」。
+    const auto candidate = entry(QStringLiteral("c"), QStringLiteral("丙"));
+    model.sync({entry(QStringLiteral("b"), QStringLiteral("乙"))}, {ingested(candidate)});
+    const int libraryRow = model.rowCount() - 1;
+    QCOMPARE(roleAt(model, libraryRow, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    model.markQueued(libraryRow);
+    QCOMPARE(roleAt(model, libraryRow, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+}
+
+// 「下载所选」是一批一起上路，其中可能有被搜索藏起来的行：那些行也得转成排队态，
+// 否则用户放开搜索会看见一条还挂着勾选的行，而它其实已经在下了。
+// 而服务层没收下的行必须留在原态：标成排队中就成了永远等不到进度的僵尸行。
+void TstEntryList::markQueuedForPutsTheAcceptedBatchOnItsWay()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("视频甲")),
+                entry(QStringLiteral("b"), QStringLiteral("视频乙")),
+                audio(QStringLiteral("c"), QStringLiteral("音频丙"))},
+               {});
+    model.setSelected(1, false);
+    model.setCategory(EntryListModel::Category::Video);
+    QCOMPARE(model.rowCount(), 2);
+
+    const QList<DownloadRequest> requests = model.selectedRequests();
+    QCOMPARE(requests.size(), qsizetype{2});
+    // 服务层只收下了第一条（第二条假设没有后端接）。
+    const QList<DownloadRequest> accepted{requests.first()};
+
+    model.markQueuedFor(accepted);
+
+    QCOMPARE(model.selectedCount(), 1);
+    // 看得见的那一条就在当前分类里，收下了就转排队态、退出勾选。
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+    QVERIFY(!selectableAt(model, 0));
+    // 没被收下的那一条原样留着：还是可勾的待下载态，勾没勾也照旧。
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QVERIFY(selectableAt(model, 1));
+    QVERIFY(!selectedAt(model, 1));
+
+    // 被藏起来的那一条在收下的名单之外：状态与勾选都不动。
+    model.setCategory(EntryListModel::Category::All);
+    QCOMPARE(roleAt(model, 2, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QVERIFY(selectedAt(model, 2));
+}
+
+// 排队中的行也要熬过一次新解析：它的进度事件还没来，删了行就没地方显示。
+void TstEntryList::queuedRowSurvivesANewResolve()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.markQueued(0);
+
+    model.sync({}, {});
+
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+}
+
+// 排队态在第一条进度到达时提成下载中：名额空出来、子进程真起来了。
+void TstEntryList::queuedRowBecomesDownloadingOnFirstProgress()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.markQueued(0);
+
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), 0.5);
+}
+
+// 「播放列表」「频道」两个分类靠 sidecar 里的合集信息分：同一条内容从播放列表 URL 与
+// 频道 URL 解析出来，去重键一样，但归的分类不一样。
+void TstEntryList::playlistAndChannelCategoriesSplitByCollectionKind()
+{
+    EntryListModel model;
+    model.sync({fromCollection(QStringLiteral("p1"),
+                               QStringLiteral("播放列表里的一条"),
+                               CollectionKind::Playlist,
+                               QStringLiteral("我的播放列表")),
+                fromCollection(QStringLiteral("c1"),
+                               QStringLiteral("频道里的一条"),
+                               CollectionKind::Channel,
+                               QStringLiteral("某频道"))},
+               {});
+    QCOMPARE(model.rowCount(), 2);
+
+    model.setCategory(EntryListModel::Category::Playlist);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(),
+             QStringLiteral("播放列表里的一条"));
+
+    model.setCategory(EntryListModel::Category::Channel);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(),
+             QStringLiteral("频道里的一条"));
+
+    // 合集条目同时属于「视频」：六个分类不是互斥的划分，是六个入口。
+    model.setCategory(EntryListModel::Category::Video);
+    QCOMPARE(model.rowCount(), 2);
+}
+
+// 单条链接下的、微信代理进来的条目都没有合集信息，两个分类都不该把它们收进去：
+// 猜一个出来，「播放列表」这个 tab 就会列出根本不属于任何播放列表的东西。
+void TstEntryList::entriesWithoutACollectionStayOutOfBothCollectionCategories()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("单条链接下的"))},
+               {ingested(entry(QStringLiteral("def"), QStringLiteral("微信进来的")))});
+    QCOMPARE(model.rowCount(), 2);
+
+    model.setCategory(EntryListModel::Category::Playlist);
+    QCOMPARE(model.rowCount(), 0);
+    model.setCategory(EntryListModel::Category::Channel);
+    QCOMPARE(model.rowCount(), 0);
+    model.setCategory(EntryListModel::Category::All);
+    QCOMPARE(model.rowCount(), 2);
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

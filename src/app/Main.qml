@@ -245,8 +245,8 @@ Window {
 
         // ---- 分类 tabs 与搜索 ----
         //
-        // 四个分类：播放列表与频道在 v0.1 没有数据源（合集信息要等票 05 才进 sidecar），
-        // 做出来就是两个永远为空的 tab，所以本票不做。
+        // 六个分类（spec 故事 19）。播放列表与频道曾被票 03 撤下（那时 sidecar 里没有
+        // 合集信息，做出来就是两个永远空的 tab）；票 05 让合集信息进了 sidecar，两个加回来。
         //
         // tab 行的底与下沿边框由这个容器出（TabBar 自己不画底，见 src/ui/TabBar.qml）：
         // tab 与搜索框共用一条底，画在控件里就会画两遍、搜索框那一段还缺底。
@@ -303,10 +303,30 @@ Window {
             }
         }
 
+        // ---- 批量操作条 ----
+        //
+        // 有可勾的行才出现（票 05 的 SelectionBar）。它插在 tabs 与列表之间：
+        // 这一条说的是「下面这批里你勾了哪些」，跟着列表走，不进工具条。
+        SelectionBar {
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            visible: app.selectionBarVisible
+            allSelected: app.allVisibleSelected
+            someSelected: app.someVisibleSelected
+            selectedCount: app.selectedCount
+            onSelectAllToggled: function (selected) {
+                app.setAllSelected(selected)
+            }
+            onDownloadClicked: app.downloadSelected(typeCombo.currentIndex,
+                                                    qualityCombo.currentIndex)
+        }
+
         // ---- 通栏列表 ----
         //
         // ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个常驻列表。
         Item {
+            id: listArea
+
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -334,10 +354,15 @@ Window {
                     backendChoices: model.backendChoices
                     backendChoiceIndex: model.backendChoiceIndex
                     failureReason: model.failureReason
+                    selectable: model.selectable
+                    selected: model.selected
 
                     onDownloadClicked: app.download(index,
                                                     typeCombo.currentIndex,
                                                     qualityCombo.currentIndex)
+                    onSelectionToggled: function (checked) {
+                        app.toggleSelected(index, checked)
+                    }
                     onBackendChoiceSelected: function (choice) {
                         app.setBackendChoice(index, choice)
                     }
@@ -359,6 +384,10 @@ Window {
             // 解析中不显示——那时候骨架行在说话。
             // 三种文案收进两张表、状态收成一个下标：title 与 hint 各写一遍三岔判断的话，
             // 加一种空态就要改两处。
+            //
+            // 表与下标声明在这个 Item 上、用 id 取：QML 的裸名字查找只走「本对象 → 文件根」，
+            // 不走对象父子链，写在 EmptyState 里直接读会 ReferenceError、空态整块不画
+            //（票 03 落地时就是这个样子，票 05 加回两个常空的 tab 时才在真窗口暴露）。
             readonly property int emptyKind: app.searchText.trim().length > 0 ? 1
                                              : app.categoryIndex > 0 ? 2 : 0
             readonly property var emptyTitles: [qsTr("库里还没有条目"),
@@ -372,8 +401,8 @@ Window {
                 anchors.fill: parent
                 visible: !app.resolving && entryList.count === 0
                 // categoryIndex 0 是「全部」：只有它还空着才是真的空库。
-                title: emptyTitles[emptyKind]
-                hint: emptyHints[emptyKind]
+                title: listArea.emptyTitles[listArea.emptyKind]
+                hint: listArea.emptyHints[listArea.emptyKind]
             }
 
             // 解析中：3–5 行骨架 + 一行「正在解析…」（ui.md 加载态两种之一）。
@@ -385,9 +414,10 @@ Window {
                 visible: app.resolving
                 spacing: 0
 
-                // 与 EntryRow 同一个文字列起点：缩略图左边界 + 图宽 + 图右间距。
-                // 在这里算一次，下面两块灰块共用，免得 EntryRow 改几何时漏改一处。
-                readonly property int textLeft: Theme.space4 + Theme.thumbnailWidth + Theme.space3
+                // 与 EntryRow 同一个左边界：勾选框的占位 + 缩略图，两块灰块共用这两个起点，
+                // 免得 EntryRow 改几何时漏改一处。
+                readonly property int thumbLeft: Theme.space4 + Theme.hitAreaIcon + Theme.space2
+                readonly property int textLeft: thumbLeft + Theme.thumbnailWidth + Theme.space3
 
                 Item {
                     width: skeleton.width
@@ -410,7 +440,7 @@ Window {
 
                         Rectangle {
                             anchors.left: parent.left
-                            anchors.leftMargin: Theme.space4
+                            anchors.leftMargin: skeleton.thumbLeft
                             anchors.verticalCenter: parent.verticalCenter
                             width: Theme.thumbnailWidth
                             height: Theme.thumbnailHeight

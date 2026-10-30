@@ -1,9 +1,11 @@
 #pragma once
 
+#include <optional>
 #include <utility>
 
 #include <QList>
 
+#include <core/backendid.h>
 #include <core/mediaentry.h>
 
 namespace octograb {
@@ -17,8 +19,8 @@ struct RoutedEntry {
     RoutedEntry() = default;
 
     // routes 可以空：已入库的条目出处是既成事实，没有可选的后端了。
-    RoutedEntry(MediaEntry entry, QList<Provenance> routes = {})
-        : entry(std::move(entry)), routes(std::move(routes))
+    RoutedEntry(MediaEntry entry, QList<Provenance> routes = {}, bool processed = false)
+        : entry(std::move(entry)), routes(std::move(routes)), processed(processed)
     {
     }
 
@@ -28,6 +30,29 @@ struct RoutedEntry {
     // 每项带着那个后端在这个平台上会报的出处，界面在还没下载时照它显示出处那一格；
     // 下载完成后的既成事实覆盖它。已入库的条目这里是空的：出处已经是事实，没有可选的了。
     QList<Provenance> routes;
+
+    // 已处理：去重键（平台 + 内容 ID，CONTEXT.md）已经在媒体库里。
+    // 批量解析时此类条目默认不勾选（spec 故事 9），所以重跑同一个合集不会重复下载。
+    //
+    // 它是服务层算出来的事实，不是界面自己比的：键的定义在核心（微信那条路的键是文件哈希），
+    // 而「勾选状态」归界面那一层——与后端覆盖同一个分工（服务层持有事实、模型持有选择）。
+    // 库里那条被删掉之后它要变回 false，所以每次库变动都重算。
+    bool processed = false;
+};
+
+// 一次下载请求：一条条目，加上用户为**这一条**换选过的后端（覆盖，CONTEXT.md）。
+// backend 为空就按路由表走。
+//
+// 单条下载与批量下载共用这一个形状，于是两者的语义不会跑偏：批量不是「把覆盖丢掉、
+// 全部按默认后端下」，用户在某一行的出处那一格换选过后端，勾选批量时那一条照样照他选的走。
+struct DownloadRequest {
+    DownloadRequest(MediaEntry entry, std::optional<BackendId> backend = std::nullopt)
+        : entry(std::move(entry)), backend(backend)
+    {
+    }
+
+    MediaEntry entry;
+    std::optional<BackendId> backend;
 };
 
 } // namespace octograb

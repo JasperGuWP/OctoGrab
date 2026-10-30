@@ -71,6 +71,11 @@ public:
     bool download(const MediaEntry &entry,
                   const TierSelection &tier,
                   std::optional<BackendId> backend = std::nullopt);
+    // 批量（spec 故事 8）：一次用户动作收下勾选的那些条目，返回真收下的那几项
+    //（没有后端接的被丢掉，不在返回值里——调用方要据此把行标成排队态，标错了就是僵尸行）。
+    // 收下不等于起了进程：见 m_queued 的说明。
+    QList<DownloadRequest> downloadBatch(const QList<DownloadRequest> &requests,
+                                         const TierSelection &tier);
     // 删除条目：库路径在库里唯一，就拿它认条目（界面递行号的话，模型一重排行号就指错人）。
     // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
     bool removeFromLibrary(const QString &libraryPath);
@@ -86,9 +91,10 @@ signals:
     void downloadFailed(const DownloadFailure &failure);
 
 private:
-    // 一次下载尝试。回退要拿同一个档位再跑一次通用后端，而失败事件里不带档位，
-    // 所以在这里记着。是列表不是单个值：用户连点两行的下载，同一时刻就有两次在飞。
-    struct InFlight {
+    // 一次下载尝试：收下之后先在队列里等名额，起到进程上就在 m_running 里。
+    // 回退要拿同一个档位再跑一次通用后端，而失败事件里不带档位，所以档位记在这里。
+    // 是列表不是单个值：用户连点两行的下载，同一时刻就有两次在飞。
+    struct Attempt {
         BackendAdapter *adapter;
         MediaEntry entry;
         TierSelection tier;
@@ -97,21 +103,32 @@ private:
     // 路由顺序：路由表选定的那个在前，其余能接这条链接的按注册顺序跟在后面。
     QList<BackendAdapter *> adaptersInRouteOrder(const QUrl &url, const QString &platform) const;
     BackendAdapter *adapterWithId(BackendId id) const;
+    // 这一条该由谁下：给了 backend 就是用户覆盖，否则按路由表。
+    // 覆盖指到一个接不了这条链接的后端上、或压根没有后端接它时返回 nullptr。
+    BackendAdapter *adapterForEntry(const MediaEntry &entry,
+                                    std::optional<BackendId> backend) const;
     // 发信号那个适配器之外的通用后端，且它得接得了这条链接。
     // 它自己就是通用后端、或压根没注册时返回 nullptr：回退只有专用 → 通用这一个方向。
     BackendAdapter *genericFallback(BackendAdapter *failed, const QUrl &url) const;
     QList<Provenance> routesFor(const QUrl &url, const QString &platform) const;
     void recomputeRoutes();
+    // 已处理标记跟着库走：入库一条、删掉一条、换库目录，都要重算已经解析出来的那些条目。
+    void recomputeProcessed();
+    // 把队列里的条目补进空出来的名额，直到名额用完或队列空。
+    void pumpQueue();
 
-    std::optional<InFlight> takeInFlight(BackendAdapter *adapter,
-                                         const QString &platform,
-                                         const QString &contentId);
+    std::optional<Attempt> takeRunning(BackendAdapter *adapter,
+                                       const QString &platform,
+                                       const QString &contentId);
 
     MediaLibrary m_library;
     Router m_router;
     QList<BackendAdapter *> m_adapters;
     QList<RoutedEntry> m_resolvedEntries;
-    QList<InFlight> m_inFlight;
+    QList<Attempt> m_running;
+    // 收下但还没起的下载。全选一个几百条的频道不能起几百个子进程：后端会被平台限流，
+    // 磁盘与内存也扛不住。同时在飞的上限见 applicationservice.cpp 顶部那个常量。
+    QList<Attempt> m_queued;
     QUrl m_pendingResolveUrl;
     QString m_resolveFailureReason;
 };

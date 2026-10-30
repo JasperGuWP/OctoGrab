@@ -12,7 +12,8 @@ Item {
     property string sizeText
     property string resolutionText
     property url thumbnailSource
-    // 四个取值来自 EntryListModel 的 downloadState 角色：pending / downloading / library / failed。
+    // 五个取值来自 EntryListModel 的 downloadState 角色：
+    // pending / queued / downloading / library / failed。
     property string downloadState: "pending"
     // <0 表示没有可显示的进度，缩略图下沿那条 overlay 就不画。
     property real progress: -1
@@ -25,20 +26,26 @@ Item {
     property int backendChoiceIndex: 0
     // 回退穷尽之后的失败原因。适配器翻译好的两句话，行上原样显示（ui.md 反馈三级：内联）。
     property string failureReason
+    // 批量勾选（票 05）。selectable 为假的行不画方块、只留白占位：库条目是既成事实，
+    // 排队与下载中的行已经在这一次批量里了（理由见 EntryListModel::isSelectable）。
+    property bool selectable: false
+    property bool selected: false
 
-    // 票 03 起库条目的三个动作直接长在行上：播放 / 打开所在位置 / 删除。
-    // 票 02 留的 actions 槽位就此收掉——它唯一的用途就是这三个按钮，
-    // 让每个使用方自己塞一遍只会把同一组图标在票 05 再抄一次。
     signal downloadClicked()
     signal playClicked()
     signal openFolderClicked()
     signal removeClicked()
     // 票 04：用户在出处那一格换选了后端。递下标而不是后端名——名字是显示用的，认后端靠 id。
     signal backendChoiceSelected(int choice)
+    signal selectionToggled(bool selected)
 
+    readonly property bool queued: downloadState === "queued"
     readonly property bool downloading: downloadState === "downloading"
     readonly property bool inLibrary: downloadState === "library"
     readonly property bool failed: downloadState === "failed"
+    // 已经在路上（排队或下载中）：行尾那一格说的是进度，不再是一颗能点的下载按钮。
+    readonly property bool onItsWay: queued || downloading
+    readonly property bool hovered: hoverHandler.hovered
 
     // 元数据的数值列。固定列宽、列内右对齐，两个数值列才会在行与行之间对齐。
     component MetricColumn: Text {
@@ -69,7 +76,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: Theme.rowHover
-        opacity: hoverHandler.hovered ? 1 : 0
+        opacity: row.hovered ? 1 : 0
 
         Behavior on opacity {
             NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
@@ -89,11 +96,28 @@ Item {
         id: hoverHandler
     }
 
+    // 勾选框在最左，命中区 24、方块 16，占位常驻（ui.md 条目行的密度）。
+    // 不可勾的行整块不出现，但占位还在：行的左边界不会随行的状态左右跳。
+    CheckBox {
+        id: selectionBox
+
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.space2
+        anchors.verticalCenter: parent.verticalCenter
+        visible: row.selectable
+        checked: row.selected
+        // 未勾选时只留白占位，悬停或键盘聚焦才把方块放出来。
+        indicatorRevealed: checked || hovered || activeFocus
+        onClicked: row.selectionToggled(checked)
+    }
+
     Thumbnail {
         id: thumbnail
 
+        // 勾选框的占位是固定的一段（命中区 24 + 左间距 8），不可勾的行也留着：
+        // 两种行的缩略图与文字列起点必须一致，否则「已处理」与「待下载」混在一起时左右晃。
         anchors.left: parent.left
-        anchors.leftMargin: Theme.space4
+        anchors.leftMargin: Theme.space4 + Theme.hitAreaIcon + Theme.space2
         anchors.verticalCenter: parent.verticalCenter
         source: row.thumbnailSource
         durationText: row.durationText
@@ -138,9 +162,12 @@ Item {
             id: downloadButton
 
             role: Button.Primary
-            // 失败之后同一个按钮就是重试：位置与尺寸都不动，只换字（ui.md：不换图标位置）。
-            text: row.failed ? qsTr("重试") : qsTr("下载")
+            // 三种文案共用一个按钮、位置与尺寸都不动（ui.md：不换图标位置）：
+            // 待下载是「下载」，失败之后同一个按钮就是「重试」，排队中是禁用进行时。
+            text: row.failed ? qsTr("重试")
+                               : row.queued ? qsTr("排队中…") : qsTr("下载")
             height: Theme.controlHeight
+            enabled: !row.queued
             visible: !row.downloading && !row.inLibrary
             onClicked: row.downloadClicked()
         }
@@ -178,7 +205,12 @@ Item {
 
             width: textColumn.width
             text: row.title
-            color: Theme.fgDefault
+            // 已处理 = 整行降到 fg.muted（ui.md 条目行的密度）。这一行上只有标题是
+            // fg.default，作者、数值列与出处徽章本来就是 fg.muted，所以「整行降」落到
+            // 实现上就是这一处换色——不给整行套 opacity：那会把已处理徽章的底与字
+            // 一起冲淡，而契约要求那个徽章是看得见的标记。
+            // 不划线、不加边框：12px 中文划掉会糊成一条线。
+            color: row.inLibrary ? Theme.fgMuted : Theme.fgDefault
             font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
@@ -188,7 +220,7 @@ Item {
             elide: Text.ElideRight
         }
 
-        // 元数据行：作者左对齐吃剩余宽度，数值列固定列位、出处徽章钉在最右
+        // 元数据行：作者左对齐吃剩余宽度，右端一簇（已处理徽章 + 数值列 + 出处徽章）钉在最右
         // （ui.md 屏幕骨架 5 与条目行的密度：超宽屏靠固定列位扫读，徽章不跟在文字后面漂）。
         // 列自带边界，所以这一行不用「·」分隔；缺的字段整格留空，不写「未知」。
         Item {
@@ -197,26 +229,39 @@ Item {
             width: textColumn.width
             height: Theme.lineHeightMeta
 
-            ProvenanceBadge {
-                id: provenanceBadge
+            // Row 会跳过不可见的子项，所以已处理徽章隐去时不会在数值列右边留一个空洞。
+            Row {
+                id: rightCluster
 
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                backendName: row.backendName
-                watermarkFree: row.watermarkFree
-                choices: row.backendChoices
-                choiceIndex: row.backendChoiceIndex
-                onChoiceSelected: function (index) {
-                    row.backendChoiceSelected(index)
+                spacing: Theme.space2
+
+                // 已处理徽章：12px 字、neutral.emphasis 底（ui.md 状态色表给这个 token 定的
+                // 用处就是它）。它说的是「这一条已经在库里」，与出处徽章说的「由谁下的」是两件事。
+                Rectangle {
+                    id: processedChip
+
+                    width: processedLabel.implicitWidth + Theme.space2 * 2
+                    height: Theme.lineHeightMeta
+                    radius: Theme.radiusSm
+                    color: Theme.neutralEmphasis
+                    visible: row.inLibrary
+
+                    Text {
+                        id: processedLabel
+
+                        anchors.centerIn: parent
+                        text: qsTr("已处理")
+                        color: Theme.fgOnEmphasis
+                        font.family: Theme.fontFamilyUi
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.weight: Theme.fontWeightRegular
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                    }
                 }
-            }
-
-            Row {
-                id: metricColumns
-
-                anchors.right: provenanceBadge.left
-                anchors.rightMargin: Theme.space2
-                anchors.verticalCenter: parent.verticalCenter
 
                 MetricColumn {
                     text: row.sizeText
@@ -225,13 +270,25 @@ Item {
                 MetricColumn {
                     text: row.resolutionText
                 }
+
+                ProvenanceBadge {
+                    id: provenanceBadge
+
+                    backendName: row.backendName
+                    watermarkFree: row.watermarkFree
+                    choices: row.backendChoices
+                    choiceIndex: row.backendChoiceIndex
+                    onChoiceSelected: function (index) {
+                        row.backendChoiceSelected(index)
+                    }
+                }
             }
 
             Text {
                 id: authorLabel
 
                 anchors.left: parent.left
-                anchors.right: metricColumns.left
+                anchors.right: rightCluster.left
                 anchors.rightMargin: Theme.space2
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.author

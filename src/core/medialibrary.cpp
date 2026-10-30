@@ -41,6 +41,9 @@ const QString kKeyUploadDate = QStringLiteral("uploadDate");
 const QString kKeyProvenance = QStringLiteral("provenance");
 const QString kKeyBackend = QStringLiteral("backend");
 const QString kKeyWatermarkFree = QStringLiteral("watermarkFree");
+const QString kKeyCollection = QStringLiteral("collection");
+const QString kKeyCollectionKind = QStringLiteral("kind");
+const QString kKeyCollectionTitle = QStringLiteral("title");
 
 // Windows 会静默吃掉文件名末尾的点与空格，留着就会与 sidecar 的主名对不上。
 void stripTrailingDotsAndSpaces(QString &text)
@@ -143,6 +146,14 @@ bool writeSidecar(const QString &sidecarPath,
     provenanceObject.insert(kKeyWatermarkFree, provenance.watermarkFree);
     sidecar.insert(kKeyProvenance, provenanceObject);
 
+    // 合集信息（票 05）：媒体库的「播放列表」「频道」两个分类全靠它，不存就重启后空掉。
+    if (entry.collection.has_value()) {
+        QJsonObject collectionObject;
+        collectionObject.insert(kKeyCollectionKind, collectionKindName(entry.collection->kind));
+        collectionObject.insert(kKeyCollectionTitle, entry.collection->title);
+        sidecar.insert(kKeyCollection, collectionObject);
+    }
+
     // 缺的字段整段省略，不写 null：读回来的时候「没有这个键」就是「后端没报」。
     QSaveFile file(sidecarPath);
     if (!file.open(QIODevice::WriteOnly))
@@ -209,6 +220,19 @@ std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
 
     entry.provenance = Provenance{*backend,
                                   provenanceObject.value(kKeyWatermarkFree).toBool()};
+
+    // 合集与上面几个字段不同待遇：认不出的种类只丢这一个字段，整条照索引。
+    // 平台 / 内容 ID / 文件名 / 类型 / 后端决定的是「这条内容是什么、由谁下的」，
+    // 认不出就等于认不出这条条目；合集只是一个分类标签，为一个读不懂的标签把整条库条目
+    // 从索引里踢出去，界面上就成了「库目录里有这个文件、应用里找不到」——正是票 03 立的
+    // 「库目录是唯一事实来源」的反面。将来种类多一个取值时，老版本读到它也不该丢条目。
+    const QJsonObject collectionObject = sidecar.value(kKeyCollection).toObject();
+    const QString collectionTitle = collectionObject.value(kKeyCollectionTitle).toString();
+    if (const auto kind =
+            collectionKindForName(collectionObject.value(kKeyCollectionKind).toString());
+        kind && !collectionTitle.isEmpty())
+        entry.collection = Collection{*kind, collectionTitle};
+
     entry.libraryPath = libraryPath;
     return entry;
 }
@@ -235,6 +259,15 @@ void MediaLibrary::setDirectory(const QString &libraryDirectory)
 const QList<MediaEntry> &MediaLibrary::entries() const
 {
     return m_entries;
+}
+
+bool MediaLibrary::contains(const QString &platform, const QString &contentId) const
+{
+    return std::ranges::any_of(m_entries,
+                               [&](const MediaEntry &candidate) {
+                                   return candidate.platform == platform
+                                          && candidate.contentId == contentId;
+                               });
 }
 
 void MediaLibrary::rebuild()

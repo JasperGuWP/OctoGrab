@@ -19,6 +19,44 @@ struct Provenance {
     friend bool operator==(const Provenance &, const Provenance &) = default;
 };
 
+// 合集的种类。媒体库的「播放列表」「频道」两个分类按它分（spec 故事 19）。
+enum class CollectionKind {
+    Playlist,
+    Channel,
+};
+
+// sidecar 里持久化的是名字而不是枚举下标：与 mediaTypeName / backendName 同一个理由。
+inline QString collectionKindName(CollectionKind kind)
+{
+    switch (kind) {
+    case CollectionKind::Playlist:
+        return QStringLiteral("playlist");
+    case CollectionKind::Channel:
+        return QStringLiteral("channel");
+    }
+    return {};
+}
+
+inline std::optional<CollectionKind> collectionKindForName(const QString &name)
+{
+    if (name == collectionKindName(CollectionKind::Playlist))
+        return CollectionKind::Playlist;
+    if (name == collectionKindName(CollectionKind::Channel))
+        return CollectionKind::Channel;
+    return std::nullopt;
+}
+
+// 这条内容是从哪个合集解析出来的。单条链接解析出来的条目没有它——后端没报就不猜。
+//
+// 只有种类与标题两样：它们是分类 tab 与界面上那一行「来自 <合集>」需要的全部。
+// 合集 ID 与合集内的序号现在没有消费方，等真有用途再加。
+struct Collection {
+    CollectionKind kind = CollectionKind::Playlist;
+    QString title;
+
+    friend bool operator==(const Collection &, const Collection &) = default;
+};
+
 // 条目：媒体库中的一条记录，一个可下载或已下载的媒体对象。
 // 解析出来时尚未入库，provenance 与 libraryPath 为空；入库后两者才有值。
 //
@@ -39,6 +77,9 @@ struct MediaEntry {
     std::optional<qint64> sizeBytes;
     std::optional<int> resolutionHeight;
     std::optional<QDate> uploadDate;
+
+    // 从合集（播放列表 / 频道 / 主页）解析出来时才有值。单条链接解析出来的是空的。
+    std::optional<Collection> collection;
 
     std::optional<Provenance> provenance;
     QString libraryPath;

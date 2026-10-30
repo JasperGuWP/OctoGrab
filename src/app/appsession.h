@@ -50,6 +50,18 @@ class AppSession : public QObject
     Q_PROPERTY(int categoryIndex READ categoryIndex NOTIFY categoryIndexChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY searchTextChanged)
 
+    // ---- 批量勾选（票 05）----
+
+    // 批量操作条上的四个读数。全选那颗勾选框是三态的，所以「全勾了」与「勾了一些」
+    // 分成两个布尔给界面，让它自己拼 checkState——传一个 0/1/2 的下标过去，
+    // 界面上就得再抄一份「哪个数字是哪个态」的对照表。
+    Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    Q_PROPERTY(bool allVisibleSelected READ allVisibleSelected NOTIFY selectionChanged)
+    Q_PROPERTY(bool someVisibleSelected READ someVisibleSelected NOTIFY selectionChanged)
+    // 一行可勾的都没有（整个列表都是库条目）时整条批量条不出现：
+    // 一条永远点不动的操作条只是在占地方。
+    Q_PROPERTY(bool selectionBarVisible READ selectionBarVisible NOTIFY selectionChanged)
+
     // ---- 设置页（票 07）----
 
     Q_PROPERTY(QAbstractItemModel *backendCards READ backendCards CONSTANT)
@@ -95,6 +107,10 @@ public:
     QStringList categoryLabels() const;
     int categoryIndex() const;
     QString searchText() const;
+    int selectedCount() const;
+    bool allVisibleSelected() const;
+    bool someVisibleSelected() const;
+    bool selectionBarVisible() const;
 
     QAbstractItemModel *backendCards();
     QString ytdlpPath() const;
@@ -114,6 +130,12 @@ public:
     // 第一屏的两个用户动作。返回 false 时 notice 里有一句能直接显示的话。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
     Q_INVOKABLE bool download(int row, int mediaTypeIndex, int qualityTierIndex);
+
+    // 批量（票 05）：勾选、全选与「下载所选」。
+    // 档位与类型取的还是工具条上那两个下拉——批量不是另一套参数，是同一个选择用在一批上。
+    Q_INVOKABLE void toggleSelected(int row, bool selected);
+    Q_INVOKABLE void setAllSelected(bool selected);
+    Q_INVOKABLE bool downloadSelected(int mediaTypeIndex, int qualityTierIndex);
 
     // 覆盖：用户在出处那一格换选了后端（ui.md 屏幕骨架 2）。下标是那一行的 backendChoices
     // 里的位置，界面只递下标、不递后端名——名字是显示用的，认后端要靠 id。
@@ -159,6 +181,8 @@ signals:
     void settingsNoticeChanged();
     void categoryIndexChanged();
     void searchTextChanged();
+    // 转发模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
+    void selectionChanged();
     void backendsChanged();
     void libraryDirectoryChanged();
     void themeModeChanged();

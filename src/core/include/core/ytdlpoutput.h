@@ -19,6 +19,8 @@ namespace octograb::ytdlp {
 
 // --dump-json 的输出（一行一个 JSON 对象）→ 条目列表。解析不出的行跳过。
 // 某个对象没报 webpage_url 时用 requestUrl 代替，保证条目一定带着能重新路由的 URL。
+// 合集类 URL 的输出是一行一条条目、每条重复合集自己的字段，所以同一个函数就是批量解析：
+// 条目带上 collection（种类与标题），单条链接的输出没有那些字段，collection 就是空的。
 QList<MediaEntry> parseDumpJson(const QByteArray &output, const QUrl &requestUrl);
 
 // 进度行 → 进度事件。以下都返回 nullopt：yt-dlp 自己打的行（[youtube] / [download] /
@@ -26,6 +28,7 @@ QList<MediaEntry> parseDumpJson(const QByteArray &output, const QUrl &requestUrl
 // 中途出现，整条完成由 downloadCompleted 报）、以及 status 为 error 的行（失败路径属票 04）。
 std::optional<DownloadProgress> parseProgressLine(QStringView line);
 
+// 解析参数。合集类 URL 会展开成条目列表（批量就是靠它），理由与代价写在实现处。
 QStringList resolveArguments(const QUrl &url);
 
 // `yt-dlp --version` 的输出 → 版本号。它只打一行（形如 "2026.10.26"），但被包管理器
