@@ -34,6 +34,10 @@ cd build\msvc-ninja\tests\shots
 | `ticket03-controls-<主题>.png` | 票 03 的 tab 行 / 行尾动作 / 空态整列 |
 | `ticket03-dialog-<主题>.png` | 删除确认对话框连模态遮罩的整窗截图 |
 | `ticket04-controls-<主题>.png` | 票 04 的出处徽章三态与失败行整列 |
+| `ticket05-batch-<主题>.png` | 票 05 的批量行四态与操作条三态（票 05 落地时漏登，票 06 补上） |
+| `ticket06-tiers-<主题>.png` | 票 06 的档位下拉两种上下文（全可用 / 抖音灰掉音频与 4K），加微信卡上的档位说明行 |
+| `ticket06-popup-type-<主题>.png` | 票 06 类型下拉的弹出层：音频档灰掉，原因跟在项后面 |
+| `ticket06-popup-quality-<主题>.png` | 票 06 档位下拉的弹出层：4K 档灰掉，原因跟在项后面 |
 | `ticket07-cards-<主题>.png` | 票 07 的三张后端状态卡（更新态 / 自备目录缺项 / 托管下载中） |
 | `ticket08-proxy-<主题>.png` | 票 08 的代理常驻芯片四态 + 微信状态卡上的起停那一行（停止态 / 运行态） |
 | `ticket08-dialog-<主题>.png` | 票 08 的启动代理确认对话框（提权与改系统代理走对话框那一档） |

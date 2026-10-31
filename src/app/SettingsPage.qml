@@ -5,7 +5,7 @@ import QtQuick.Templates as T
 import OctoGrab.UI
 
 // 设置页（票 07）。ui.md 屏幕骨架 6：整窗替换主区，不做弹层——三张状态卡加库目录、
-// yt-dlp 路径、主题三态与路由默认表塞进弹层会变成滚动套滚动。
+// yt-dlp 路径、主题三态、路由默认表与默认档位（票 06）塞进弹层会变成滚动套滚动。
 //
 // 这一页只画与转发，不含判断：三张卡的数据由 BackendStatusModel 压平过，
 // 路径与版本的取值顺序在 AppSession 里，两者都不在这里重复一遍。
@@ -234,6 +234,7 @@ Item {
                         proxyKey: model.proxyKey
                         proxyLabel: model.proxyLabel
                         proxyTone: model.proxyTone
+                        tierHint: model.tierHint
                         checks: model.checks
                         setupCommands: model.setupCommands
                         percent: model.percent
@@ -437,6 +438,49 @@ Item {
                             lineHeightMode: Text.FixedHeight
                             lineHeight: Theme.lineHeightMeta
                         }
+                    }
+                }
+            }
+
+            // ---- 默认档位（票 06）----
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                SectionTitle {
+                    text: qsTr("默认档位")
+                }
+
+                HintText {
+                    text: qsTr("每次启动时工具条上的类型与档位取自这里。粘进来的链接如果路由到"
+                               + "兑现不了某一档的后端（抖音没有音频档、最高到 1440p），"
+                               + "工具条会改到能用的那一档并说明原因，这里的默认值不动。")
+                }
+
+                RowLayout {
+                    spacing: Theme.space2
+
+                    FieldLabel {
+                        text: qsTr("类型")
+                    }
+
+                    ComboBox {
+                        model: page.session.mediaTypeLabels
+                        // 这两个下拉不按可用性灰：默认值是对"下次粘进来的随便什么链接"说的，
+                        // 那时还没有路由上下文，灰掉任何一项都是凭空造一个限制。
+                        Component.onCompleted: currentIndex = page.session.defaultMediaTypeIndex
+                        onActivated: page.session.setDefaultMediaType(currentIndex)
+                    }
+
+                    FieldLabel {
+                        text: qsTr("档位")
+                        Layout.leftMargin: Theme.space3
+                    }
+
+                    ComboBox {
+                        model: page.session.qualityTierLabels
+                        Component.onCompleted: currentIndex = page.session.defaultQualityTierIndex
+                        onActivated: page.session.setDefaultQualityTier(currentIndex)
                     }
                 }
             }

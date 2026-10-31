@@ -58,6 +58,34 @@ void FakeBackendAdapter::scriptProvenance(Provenance provenance)
     m_provenance = provenance;
 }
 
+void FakeBackendAdapter::scriptMediaTypeSupport(MediaType mediaType, TierSupport support)
+{
+    m_mediaTypeSupport.append({mediaType, std::move(support)});
+}
+
+void FakeBackendAdapter::scriptQualitySupport(QualityTier quality, TierSupport support)
+{
+    m_qualitySupport.append({quality, std::move(support)});
+}
+
+TierSupport FakeBackendAdapter::supportsMediaType(MediaType mediaType) const
+{
+    for (const auto &[scripted, support] : m_mediaTypeSupport) {
+        if (scripted == mediaType)
+            return support;
+    }
+    return {};
+}
+
+TierSupport FakeBackendAdapter::supportsQuality(QualityTier quality) const
+{
+    for (const auto &[scripted, support] : m_qualitySupport) {
+        if (scripted == quality)
+            return support;
+    }
+    return {};
+}
+
 const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() const
 {
     return m_lastRequestedTier;

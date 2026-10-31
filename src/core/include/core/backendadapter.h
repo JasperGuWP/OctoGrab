@@ -70,6 +70,22 @@ public:
     // 下载时也照它显示那一格——同一个适配器算两次，预告与既成事实不会跑偏。
     virtual Provenance provenanceFor(const QString &platform) const = 0;
 
+    // 这个后端支不支持某一档（spec 档位节：某档是否可用随当前路由到的后端动态变化）。
+    //
+    // 默认全支持：不支持是例外，由那个适配器自己说——它是唯一知道自己能把档位翻译成什么
+    // 后端参数的人（douyin 没有音频档、质量阶梯最高 1440p）。服务层不维护一张跨后端的表，
+    // 否则加一个后端就要改两处，而漏掉的那一处表现为"选了但没兑现"。
+    virtual TierSupport supportsMediaType(MediaType mediaType) const
+    {
+        Q_UNUSED(mediaType);
+        return {};
+    }
+    virtual TierSupport supportsQuality(QualityTier quality) const
+    {
+        Q_UNUSED(quality);
+        return {};
+    }
+
     // 两个动作都是异步的：返回后结果由下面的事件送达，事件里回带请求 URL，
     // 使调用方能丢弃已经过期（被更新的一次请求取代）的结果。
     virtual void resolve(const QUrl &url) = 0;

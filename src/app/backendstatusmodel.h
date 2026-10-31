@@ -69,6 +69,10 @@ struct BackendCard {
     QString proxyTone;  // success / severe / accent / danger
     bool canStartProxy = false;
     bool canStopProxy = false;
+    // 这个后端为什么没有档位可选（票 06）。只有微信后端有话说：它的质量由人在微信客户端里选，
+    // OctoGrab 既不提供也不假装提供（spec 故事 14）。空串 = 整行不出现，
+    // 另外两个后端的档位就在工具条上，写一句"这里没有"是假话。
+    QString tierHint;
     // douyin 的逐项环境检测。别的后端没有这一层，列表为空时整段不显示。
     QVariantList checks;
     QStringList setupCommands;
@@ -124,6 +128,7 @@ public:
         ProxyToneRole,
         CanStartProxyRole,
         CanStopProxyRole,
+        TierHintRole,
         ChecksRole,
         SetupCommandsRole,
         PercentRole,

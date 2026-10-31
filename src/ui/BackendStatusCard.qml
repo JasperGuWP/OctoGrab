@@ -31,6 +31,9 @@ Card {
     property string proxyKey
     property string proxyLabel
     property string proxyTone
+    // 这个后端为什么没有档位可选（票 06）。空串时整行不出现：另外两个后端的档位就在
+    // 工具条上，摆一行"这里没有档位"是在暗示那儿有个其实不存在的开关。
+    property string tierHint
     property var checks: []
     property var setupCommands: []
     // -1 是不知道总大小；那时进度条整条不画，只剩状态文字。
@@ -282,6 +285,24 @@ Card {
                 text: qsTr("停止代理")
                 onClicked: card.stopProxyClicked()
             }
+        }
+
+        // ---- 档位（微信后端）----
+        //
+        // 这一行说的是"这个后端没有档位可控"，而不是某一档不可用：视频号的质量由人在微信里
+        // 决定，OctoGrab 从代理收到的就是微信给出的那一份（spec 故事 14）。
+        Text {
+            Layout.fillWidth: true
+            text: card.tierHint
+            visible: text.length > 0
+            color: Theme.fgMuted
+            font.family: Theme.fontFamilyUi
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            wrapMode: Text.Wrap
         }
 
         // ---- 登录态与它的修复入口 ----

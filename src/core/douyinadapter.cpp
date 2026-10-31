@@ -124,6 +124,16 @@ Provenance DouyinAdapter::provenanceFor(const QString &platform) const
     return Provenance{BackendId::DouyinDownloader, true};
 }
 
+TierSupport DouyinAdapter::supportsMediaType(MediaType mediaType) const
+{
+    return douyin::mediaTypeSupport(mediaType);
+}
+
+TierSupport DouyinAdapter::supportsQuality(QualityTier quality) const
+{
+    return douyin::qualitySupport(quality);
+}
+
 void DouyinAdapter::resolve(const QUrl &url)
 {
     // canResolve() 答 false，服务层不会走到这里。真被调用了也要收尾：
@@ -134,7 +144,7 @@ void DouyinAdapter::resolve(const QUrl &url)
     });
 }
 
-void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &)
+void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 {
     if (m_douyinDirectory.isEmpty()) {
         emit downloadFailed(
@@ -163,7 +173,10 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &)
                 DownloadFailure{entry.platform, entry.contentId, kReasonStagingFailed});
             return;
         }
-        config.write(douyin::configYaml(entry.sourceUrl.toString(), runDirectory).toUtf8());
+        config.write(douyin::configYaml(entry.sourceUrl.toString(),
+                                        runDirectory,
+                                        douyin::videoQualityFor(tier.quality))
+                         .toUtf8());
     }
 
     auto *process = new QProcess(this);

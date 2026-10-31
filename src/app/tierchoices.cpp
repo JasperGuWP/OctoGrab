@@ -74,15 +74,53 @@ int defaultQualityTierIndex()
     return indexOf(kQualityTierChoices, TierSelection{}.quality);
 }
 
+std::optional<MediaType> mediaTypeAt(int mediaTypeIndex)
+{
+    const auto index = static_cast<std::size_t>(mediaTypeIndex);
+    if (mediaTypeIndex < 0 || index >= kMediaTypeChoices.size())
+        return std::nullopt;
+    return kMediaTypeChoices[index].value;
+}
+
+std::optional<QualityTier> qualityTierAt(int qualityTierIndex)
+{
+    const auto index = static_cast<std::size_t>(qualityTierIndex);
+    if (qualityTierIndex < 0 || index >= kQualityTierChoices.size())
+        return std::nullopt;
+    return kQualityTierChoices[index].value;
+}
+
+int mediaTypeIndexFor(MediaType mediaType)
+{
+    return indexOf(kMediaTypeChoices, mediaType);
+}
+
+int qualityTierIndexFor(QualityTier quality)
+{
+    return indexOf(kQualityTierChoices, quality);
+}
+
+QString mediaTypeLabel(MediaType mediaType)
+{
+    const int index = mediaTypeIndexFor(mediaType);
+    return index < 0 ? QString() : kMediaTypeChoices[static_cast<std::size_t>(index)].label.toString();
+}
+
+QString qualityTierLabel(QualityTier quality)
+{
+    const int index = qualityTierIndexFor(quality);
+    return index < 0 ? QString()
+                     : kQualityTierChoices[static_cast<std::size_t>(index)].label.toString();
+}
+
 std::optional<TierSelection> tierSelection(int mediaTypeIndex, int qualityTierIndex)
 {
-    const auto mediaType = static_cast<std::size_t>(mediaTypeIndex);
-    const auto quality = static_cast<std::size_t>(qualityTierIndex);
-    if (mediaTypeIndex < 0 || qualityTierIndex < 0 || mediaType >= kMediaTypeChoices.size()
-        || quality >= kQualityTierChoices.size())
+    const auto mediaType = mediaTypeAt(mediaTypeIndex);
+    const auto quality = qualityTierAt(qualityTierIndex);
+    if (!mediaType || !quality)
         return std::nullopt;
 
-    return TierSelection{kMediaTypeChoices[mediaType].value, kQualityTierChoices[quality].value};
+    return TierSelection{*mediaType, *quality};
 }
 
 } // namespace octograb

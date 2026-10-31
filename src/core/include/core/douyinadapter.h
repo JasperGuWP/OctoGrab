@@ -33,9 +33,14 @@ public:
     bool canResolve() const override;
     Provenance provenanceFor(const QString &platform) const override;
 
+    // 上游兑现不了的档（音频、4K）在这里说出来，界面上就是灰掉的那两项。
+    // 结论出自 douyinoutput 的纯函数，那边能不起进程就测。
+    TierSupport supportsMediaType(MediaType mediaType) const override;
+    TierSupport supportsQuality(QualityTier quality) const override;
+
     void resolve(const QUrl &url) override;
-    // 档位这一票不翻译：上游的 video_quality（original / highest / 分档）与语义档位的对应
-    // 关系是票 06 的事，这里让它用上游自己的默认值。
+    // 档位翻译成上游 config.yml 的 video_quality（douyinoutput::videoQualityFor），
+    // 翻译只发生在适配器内部——服务层与界面都不知道上游有那个键。
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
     // 用户在设置页换了自备目录、或那边刚建好 venv 时换掉这两个值。

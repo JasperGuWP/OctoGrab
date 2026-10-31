@@ -25,6 +25,25 @@ TestCase {
         border.color: Theme.borderMuted
     }
 
+    // 票 06 的档位样张用：照工具条那一段的样子铺一条 canvas.subtle 的底。
+    component Strip: Rectangle {
+        color: Theme.canvasSubtle
+        border.width: Theme.borderWidth
+        border.color: Theme.borderMuted
+        radius: Theme.radiusSm
+    }
+
+    component StripLabel: Text {
+        color: Theme.fgMuted
+        font.family: Theme.fontFamilyUi
+        font.pixelSize: Theme.fontSizeMeta
+        font.weight: Theme.fontWeightRegular
+        font.contextFontMerging: true
+        verticalAlignment: Text.AlignVCenter
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Theme.lineHeightMeta
+    }
+
     // 鼠标停泊处：抓非 hover 格之前先把鼠标挪开，否则上一格的 hover 会赖着不走。
     Item { id: mousePark; x: 8; y: 8; width: 8; height: 8 }
 
@@ -324,6 +343,130 @@ TestCase {
                 backendChoiceIndex: 0
             }
         }
+    }
+
+    // 票 06 的样张：档位下拉的两种上下文——全可用（YouTube 那类链接）与抖音
+    // （音频档与 4K 档灰掉，原因就跟在项后面）。同样放在窗口左外侧单独抓。
+    Column {
+        id: ticket06Demos
+        x: -2800
+        y: 60
+        spacing: Theme.space3
+
+        readonly property var typeLabels: ["视频", "音频"]
+        readonly property var qualityLabels: ["原始", "最高可用", "4K", "1080p", "720p"]
+        // 抖音那个后端兑现不了的两档。文案出自 douyinoutput.cpp，这里照抄一份：
+        // 样张要的是"灰态加原因长什么样"，不是把核心再连一遍。
+        readonly property var douyinTypeReasons: ["", "抖音后端只下视频作品"]
+        readonly property var douyinQualityReasons: ["", "", "抖音最高到 1440p", "", ""]
+
+        // 全可用：底是 canvas.subtle，照主屏工具条那一段的样子铺。
+        Strip {
+            width: fullRow.implicitWidth + Theme.space4 * 2
+            height: fullRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: fullRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "类型"
+                }
+                TierSelect {
+                    labels: ticket06Demos.typeLabels
+                    reasons: ["", ""]
+                    selected: 0
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "档位"
+                }
+                TierSelect {
+                    labels: ticket06Demos.qualityLabels
+                    reasons: ["", "", "", "", ""]
+                    selected: 1
+                }
+            }
+        }
+
+        // 抖音上下文：选择已经被改到能用的那一档（视频 / 最高可用），灰掉的两项还留在列表里
+        // 并各自带着原因——"为什么我的音频变视频了"这句话要在下拉里能查到。
+        Strip {
+            width: douyinRow.implicitWidth + Theme.space4 * 2
+            height: douyinRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: douyinRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "类型"
+                }
+                TierSelect {
+                    labels: ticket06Demos.typeLabels
+                    reasons: ticket06Demos.douyinTypeReasons
+                    selected: 0
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "档位"
+                }
+                TierSelect {
+                    labels: ticket06Demos.qualityLabels
+                    reasons: ticket06Demos.douyinQualityReasons
+                    selected: 1
+                }
+            }
+        }
+
+        // 微信那张卡上多出来的一行（票 06）：这个后端没有档位可控，质量由人在微信里选。
+        // 摆在这一列而不是票 08 那一列，因为这一行说的就是档位。
+        BackendStatusCard {
+            width: 640
+            backendName: "wx_channels_download"
+            kindLabel: "代理后端"
+            versionText: "v260907"
+            stateKey: "ready"
+            stateLabel: "可用"
+            stateTone: "success"
+            detailText: "代理在跑（127.0.0.1:2023）。在微信里播放并暂停一条视频号内容，"
+                        + "注入的下载按钮才会出现，产物会自动入库。"
+            pathText: "C:\\Users\\qiuku\\AppData\\Local\\OctoGrab\\OctoGrab\\backends\\wx_channels_download\\wx_video_download.exe"
+            loginKey: "none"
+            proxyKey: "running"
+            proxyLabel: "运行中"
+            proxyTone: "success"
+            tierHint: "视频号的质量在微信里选：OctoGrab 从代理收到的是微信给出的那一份，"
+                      + "这里没有档位控件。"
+            canStopProxy: true
+            canRecheck: true
+        }
+    }
+
+    // 弹出层挂在 Overlay 上，不是 page 的子项：单独抓窗口才带得到它。
+    // 抓的是抖音上下文那两个下拉——灰态与原因只有在弹出层里才看得见。
+    TierSelect {
+        id: tierPopupTypeDemo
+        x: 420
+        y: 600
+        labels: ticket06Demos.typeLabels
+        reasons: ticket06Demos.douyinTypeReasons
+        selected: 0
+    }
+
+    TierSelect {
+        id: tierPopupDemo
+        x: 760
+        y: 600
+        labels: ticket06Demos.qualityLabels
+        reasons: ticket06Demos.douyinQualityReasons
+        selected: 1
     }
 
     // 票 07 的状态卡样张：三张卡各演一种形态，把卡上会出现的段落都铺一遍。
@@ -769,6 +912,24 @@ TestCase {
             // 票 05：行上的勾选框与已处理标记，加批量操作条的三态。
             grabItem(ticket05Demos, "ticket05-batch-" + schemes[s].name + ".png")
 
+            // 票 06：档位下拉的两种上下文与微信卡上那一行；灰态与原因要在弹出层里才看得见，
+            // 所以弹出层单独抓一张整窗（它挂在 Overlay 上，不是这一列的子项）。
+            grabItem(ticket06Demos, "ticket06-tiers-" + schemes[s].name + ".png")
+
+            tierPopupTypeDemo.popup.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem,
+                     "ticket06-popup-type-" + schemes[s].name + ".png")
+            tierPopupTypeDemo.popup.close()
+            wait(300)
+
+            tierPopupDemo.popup.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem,
+                     "ticket06-popup-quality-" + schemes[s].name + ".png")
+            tierPopupDemo.popup.close()
+            wait(300)
+
             grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
             grabItem(ticket08Demos, "ticket08-proxy-" + schemes[s].name + ".png")
 
@@ -791,9 +952,10 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 20  // 每主题十张：popup、菜单、整页、票 03 控件列、票 03 对话框、
-                           // 票 04 控件列、票 05 批量列、票 07 状态卡、票 08 芯片与状态卡列、
-                           // 票 08 确认对话框
+        var expected = 26  // 每主题十三张：combobox 弹出层、菜单弹出层、整页、
+                           // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
+                           // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
+                           // 票 08 芯片与状态卡列、票 08 确认对话框
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

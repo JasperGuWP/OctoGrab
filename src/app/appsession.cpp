@@ -30,6 +30,10 @@ const QLatin1StringView kKeyDouyinDirectory{"backend/douyin/directory"};
 const QLatin1StringView kKeyLibraryDirectory{"library/directory"};
 const QLatin1StringView kKeyThemeMode{"appearance/themeMode"};
 const QLatin1StringView kKeyRoutePrefix{"route/"};
+// 默认档位（票 06）。存的是名字（"audio" / "1080p"）而不是下拉里的下标：
+// 与 sidecar 的 mediaType、路由表的后端名同一条规则——下标一改顺序，已存的偏好就指错档。
+const QLatin1StringView kKeyTierMediaType{"tier/mediaType"};
+const QLatin1StringView kKeyTierQuality{"tier/quality"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
 // 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
 // 接过来的代理不是我们的子进程，杀不到，只能按记下来的 pid 找它。
@@ -118,6 +122,16 @@ QString platformLabel(const QString &platform)
     return platform;
 }
 
+// 档位可用性那两份列表里第一个"空串"（= 这一档可选）的下标。全灰返回 -1。
+int firstAvailableIndex(const QStringList &reasons)
+{
+    for (int index = 0; index < reasons.size(); ++index) {
+        if (reasons.at(index).isEmpty())
+            return index;
+    }
+    return -1;
+}
+
 } // namespace
 
 AppSession::AppSession(QObject *parent)
@@ -142,6 +156,8 @@ AppSession::AppSession(QObject *parent)
 
     connect(&m_service, &ApplicationService::resolvedEntriesChanged, this, [this] {
         syncModel();
+        // 换了一批条目就换了一个路由上下文，档位的可用性跟着变（票 06）。
+        refreshTierSupport();
         // 解析收尾却一条都没有：链接不对，或者后端失败了。两种说法不一样——
         // 后端给了原因就照它说（票 02 留到票 04 的那一句），没给才是「没解析出条目」。
         if (!m_service.isResolving() && m_service.resolvedEntries().isEmpty()) {
@@ -225,6 +241,9 @@ AppSession::AppSession(QObject *parent)
     // 服务层在构造时已经扫过库目录：把它读出来的条目灌进模型，界面一开就看得见上次的库。
     // 等信号是不会等的，启动之后没有任何东西会变。
     syncModel();
+    // 档位可用性同理：此刻还没有解析出任何条目，所以是全可用，但两份原因列表要先成形，
+    // 工具条上那两个下拉一出现就该拿到与 labels 同长的列表。
+    refreshTierSupport();
 
     // 上一次没退干净、或用户自己起过一份：把它接过来，于是「停止代理」还能用。
     // 不接的话界面上会说"已停止"，而整机的流量还在那份代理里走着。
@@ -258,6 +277,11 @@ bool AppSession::resolving() const
 QString AppSession::notice() const
 {
     return m_notice;
+}
+
+QString AppSession::noticeTone() const
+{
+    return m_noticeTone;
 }
 
 QString AppSession::settingsNotice() const
@@ -376,14 +400,37 @@ QStringList AppSession::qualityTierLabels() const
     return octograb::qualityTierLabels();
 }
 
+int AppSession::mediaTypeIndex() const
+{
+    return mediaTypeIndexFor(m_tier.mediaType);
+}
+
+int AppSession::qualityTierIndex() const
+{
+    return qualityTierIndexFor(m_tier.quality);
+}
+
+QStringList AppSession::mediaTypeReasons() const
+{
+    return m_mediaTypeReasons;
+}
+
+QStringList AppSession::qualityReasons() const
+{
+    return m_qualityReasons;
+}
+
+// 设置页那一节显示的是持久化的偏好，不是工具条上的当前选择：两者常常不是同一个值
+//（当前选择被这一批链接的可用性改过），把它们混成一个属性，用户就会看到设置页
+// 跟着他粘的链接变。
 int AppSession::defaultMediaTypeIndex() const
 {
-    return octograb::defaultMediaTypeIndex();
+    return mediaTypeIndexFor(m_defaultTier.mediaType);
 }
 
 int AppSession::defaultQualityTierIndex() const
 {
-    return octograb::defaultQualityTierIndex();
+    return qualityTierIndexFor(m_defaultTier.quality);
 }
 
 QStringList AppSession::categoryLabels() const
@@ -438,15 +485,14 @@ bool AppSession::resolveUrl(const QString &pastedText)
     return true;
 }
 
-bool AppSession::download(int row, int mediaTypeIndex, int qualityTierIndex)
+bool AppSession::download(int row)
 {
-    const auto tier = tierSelection(mediaTypeIndex, qualityTierIndex);
     const auto entry = m_model.entryAt(row);
-    if (!tier || !entry)
+    if (!entry)
         return false;
     // 用户在出处那一格换选过后端就照他选的走（覆盖）；没换选、或这一行压根没有候选
     // （已入库的条目）就交给服务层按路由表决定。
-    if (!m_service.download(*entry, *tier, m_model.backendChoiceAt(row)))
+    if (!m_service.download(*entry, m_tier, m_model.backendChoiceAt(row)))
         return false;
 
     // 排队态而不是下载态：服务层有并发上限，这一条可能还在等名额。
@@ -465,14 +511,13 @@ void AppSession::setAllSelected(bool selected)
     m_model.setAllVisibleSelected(selected);
 }
 
-bool AppSession::downloadSelected(int mediaTypeIndex, int qualityTierIndex)
+bool AppSession::downloadSelected()
 {
-    const auto tier = tierSelection(mediaTypeIndex, qualityTierIndex);
     const QList<DownloadRequest> requests = m_model.selectedRequests();
-    if (!tier || requests.isEmpty())
+    if (requests.isEmpty())
         return false;
 
-    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, *tier);
+    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier);
     if (accepted.isEmpty()) {
         // 一条都没收下：这些链接没有后端接得了。行还挂着勾选，用户能改完再点一次。
         setNotice(QStringLiteral("这批条目一条都没能开始下载。检查它们指向的平台是否受支持。"));
@@ -484,6 +529,56 @@ bool AppSession::downloadSelected(int mediaTypeIndex, int qualityTierIndex)
     m_model.markQueuedFor(accepted);
     setNotice(QString());
     return true;
+}
+
+void AppSession::setMediaType(int index)
+{
+    const auto mediaType = mediaTypeAt(index);
+    // 灰掉的项不收：界面上它点不动，但键盘那一路仍可能把它递上来，
+    // 而"选了却兑现不了"正是票面要避免的那件事（spec 故事 13）。
+    if (!mediaType || !m_service.mediaTypeSupport(*mediaType).supported)
+        return;
+    if (m_tier.mediaType == *mediaType)
+        return;
+
+    m_tier.mediaType = *mediaType;
+    emit tierChanged();
+}
+
+void AppSession::setQualityTier(int index)
+{
+    const auto quality = qualityTierAt(index);
+    if (!quality || !m_service.qualitySupport(*quality).supported)
+        return;
+    if (m_tier.quality == *quality)
+        return;
+
+    m_tier.quality = *quality;
+    emit tierChanged();
+}
+
+void AppSession::setDefaultMediaType(int index)
+{
+    const auto mediaType = mediaTypeAt(index);
+    if (!mediaType || m_defaultTier.mediaType == *mediaType)
+        return;
+
+    m_defaultTier.mediaType = *mediaType;
+    storeValue(QString::fromLatin1(kKeyTierMediaType), mediaTypeName(*mediaType));
+    emit defaultTierChanged();
+    adoptDefaultTier();
+}
+
+void AppSession::setDefaultQualityTier(int index)
+{
+    const auto quality = qualityTierAt(index);
+    if (!quality || m_defaultTier.quality == *quality)
+        return;
+
+    m_defaultTier.quality = *quality;
+    storeValue(QString::fromLatin1(kKeyTierQuality), qualityTierName(*quality));
+    emit defaultTierChanged();
+    adoptDefaultTier();
 }
 
 void AppSession::setBackendChoice(int row, int choice)
@@ -865,6 +960,105 @@ void AppSession::loadPersistedSettings()
         if (const auto backend = backendIdForName(stored))
             m_service.setRouteDefault(platform, *backend);
     }
+
+    // 默认档位（票 06）同一条规则：认不出的名字不猜，留在内置默认上。
+    if (const auto mediaType =
+            mediaTypeForName(settings.value(QString::fromLatin1(kKeyTierMediaType)).toString()))
+        m_defaultTier.mediaType = *mediaType;
+    if (const auto quality =
+            qualityTierForName(settings.value(QString::fromLatin1(kKeyTierQuality)).toString()))
+        m_defaultTier.quality = *quality;
+    // 当前选择从默认值起。不发通知：构造期间还没有人绑着这些属性，
+    // 而可用性那两份列表由构造函数末尾的 refreshTierSupport() 一次成形。
+    m_tier = m_defaultTier;
+}
+
+void AppSession::refreshTierSupport()
+{
+    // 两个下拉的灰态与原因，与 labels 同序同长：空串 = 这一档可选。
+    // 结论由服务层给（它持有路由表与适配器），原因是适配器翻译好的那一句，
+    // 这一层一个字的文案都不写——与失败原因、状态卡上的 detail 同一个分工。
+    QStringList typeReasons;
+    const QStringList typeLabels = octograb::mediaTypeLabels();
+    for (int index = 0; index < typeLabels.size(); ++index) {
+        const auto mediaType = mediaTypeAt(index);
+        typeReasons << (mediaType ? m_service.mediaTypeSupport(*mediaType).reason : QString());
+    }
+    QStringList qualityReasons;
+    const QStringList qualityLabels = octograb::qualityTierLabels();
+    for (int index = 0; index < qualityLabels.size(); ++index) {
+        const auto quality = qualityTierAt(index);
+        qualityReasons << (quality ? m_service.qualitySupport(*quality).reason : QString());
+    }
+
+    bool supportChanged = false;
+    if (typeReasons != m_mediaTypeReasons) {
+        m_mediaTypeReasons = typeReasons;
+        supportChanged = true;
+    }
+    if (qualityReasons != m_qualityReasons) {
+        m_qualityReasons = qualityReasons;
+        supportChanged = true;
+    }
+    if (supportChanged)
+        emit tierSupportChanged();
+
+    // 当前选择落在灰掉的档上时，改到能用的档并说一句为什么：工具条上留着一个下载时
+    // 兑现不了的档位，比没有这一档更糟——用户点下载，拿到的是另一个东西。
+    // 一个能用的都没有时保持原样：那批链接本来就下不了，灰态与原因已经在下拉里了。
+    QStringList movedLabels;
+    QStringList movedReasons;
+
+    if (const TierSupport support = m_service.mediaTypeSupport(m_tier.mediaType);
+        !support.supported) {
+        // 改到哪一档：默认档位还能用就用它，否则用表里第一个能用的。直接落到"第一个"
+        // 会让 4K 变成"原始"——那只是列表顺序，与用户的偏好无关。
+        int target = mediaTypeIndexFor(m_defaultTier.mediaType);
+        if (!m_service.mediaTypeSupport(m_defaultTier.mediaType).supported)
+            target = firstAvailableIndex(typeReasons);
+        if (const auto replacement = mediaTypeAt(target)) {
+            m_tier.mediaType = *replacement;
+            movedLabels << mediaTypeLabel(*replacement);
+            movedReasons << support.reason;
+        }
+    }
+
+    if (const TierSupport support = m_service.qualitySupport(m_tier.quality); !support.supported) {
+        int target = qualityTierIndexFor(m_defaultTier.quality);
+        if (!m_service.qualitySupport(m_defaultTier.quality).supported)
+            target = firstAvailableIndex(qualityReasons);
+        if (const auto replacement = qualityTierAt(target)) {
+            m_tier.quality = *replacement;
+            movedLabels << qualityTierLabel(*replacement);
+            movedReasons << support.reason;
+        }
+    }
+
+    if (movedLabels.isEmpty())
+        return;
+
+    emit tierChanged();
+
+    // 已经挂着一句失败提示时不盖掉它：那句是 danger、要用户动手，比这句确认要紧；
+    // 灰掉的下拉项自己带着原因，这一句不说也不会没人解释。
+    if (!m_notice.isEmpty() && m_noticeTone == QLatin1StringView{"danger"})
+        return;
+
+    // ui.md 状态与反馈 6 的两句格式：一句说清改成了什么、为什么，一句说能怎么办。
+    // 类型与档位同时被改就并成一句——各说一句再加出路句就三句了，超两句封顶。
+    setNotice(QStringLiteral("已改用「%1」：%2。要别的档就在工具条上重选。")
+                  .arg(movedLabels.join(QStringLiteral(" / ")),
+                       movedReasons.join(QStringLiteral("；"))),
+              QStringLiteral("accent"));
+}
+
+void AppSession::adoptDefaultTier()
+{
+    m_tier = m_defaultTier;
+    emit tierChanged();
+    // 刚设的默认可能正是当前这批链接兑现不了的（默认设成音频，而列表里还是抖音那批）：
+    // 就地按可用性收一遍，工具条上不会留着一个点了没反应的档。
+    refreshTierSupport();
 }
 
 void AppSession::syncModel()
@@ -872,11 +1066,12 @@ void AppSession::syncModel()
     m_model.sync(m_service.resolvedEntries(), m_service.library().entries());
 }
 
-void AppSession::setNotice(const QString &notice)
+void AppSession::setNotice(const QString &notice, const QString &tone)
 {
-    if (m_notice == notice)
+    if (m_notice == notice && m_noticeTone == tone)
         return;
     m_notice = notice;
+    m_noticeTone = tone;
     emit noticeChanged();
 }
 

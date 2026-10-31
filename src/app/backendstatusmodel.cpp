@@ -266,6 +266,10 @@ BackendCard makeWeChatCard(const QList<BackendSupply> &supplies, const WeChatPro
     card.backendName = backendName(BackendId::WxChannelsDownload);
     card.kindLabel = QStringLiteral("代理后端");
     card.loginKey = QStringLiteral("none");
+    // 档位那一行（票 06）。写在供给判断之前：这句话说的是这个后端的工作方式，
+    // 与托管副本装没装好无关，装之前用户也该知道去哪儿选质量。
+    card.tierHint = QStringLiteral("视频号的质量在微信里选：OctoGrab 从代理收到的是微信给出的"
+                                   "那一份，这里没有档位控件。");
 
     const BackendSupply *supply = supplyFor(supplies, BackendId::WxChannelsDownload);
     if (!supply) {
@@ -401,6 +405,8 @@ QVariant BackendStatusModel::data(const QModelIndex &index, int role) const
         return card.canStartProxy;
     case CanStopProxyRole:
         return card.canStopProxy;
+    case TierHintRole:
+        return card.tierHint;
     case ChecksRole:
         return card.checks;
     case SetupCommandsRole:
@@ -443,6 +449,7 @@ QHash<int, QByteArray> BackendStatusModel::roleNames() const
         {ProxyToneRole, "proxyTone"},
         {CanStartProxyRole, "canStartProxy"},
         {CanStopProxyRole, "canStopProxy"},
+        {TierHintRole, "tierHint"},
         {ChecksRole, "checks"},
         {SetupCommandsRole, "setupCommands"},
         {PercentRole, "percent"},

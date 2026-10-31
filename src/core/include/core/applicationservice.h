@@ -57,6 +57,18 @@ public:
     // （platform.h 的 sampleUrlForPlatform）；链接无效就返回空表。
     QList<BackendId> candidateBackends(const QUrl &sampleUrl) const;
 
+    // 工具条那两个下拉要的档位可用性（票 06）。上下文是「已解析的这批条目按路由表会走的后端」：
+    // 一批里只要有一个后端兑现不了这一档，这一档就不可用，原因是第一个说"不"的后端给的那一句。
+    //
+    // 还没有已解析条目时一律可用：那时没有上下文，说"不可用"就是凭空造一个限制，
+    // 界面上会表现为一个从开机起就灰着的下拉项。
+    //
+    // 每行取的是路由表选定的默认后端，用户在出处那一格的覆盖不算进来：覆盖是单行的选择，
+    // 而工具条上的档位是用在整批上的，让一行去改整个下拉会让它随着勾选与覆盖闪。
+    // 代价是把某一行覆盖成通用后端，也不会让工具条上灰掉的那一档亮回来。
+    TierSupport mediaTypeSupport(MediaType mediaType) const;
+    TierSupport qualitySupport(QualityTier quality) const;
+
     // 换库目录。文件不跟着搬——库目录是唯一事实来源，搬文件等于替用户做一次他没要求的迁移。
     // 换完立刻按新目录重建索引，所以界面上看到的库会整个换掉。
     void setLibraryDirectory(const QString &directory);
@@ -111,6 +123,8 @@ private:
     // 它自己就是通用后端、或压根没注册时返回 nullptr：回退只有专用 → 通用这一个方向。
     BackendAdapter *genericFallback(BackendAdapter *failed, const QUrl &url) const;
     QList<Provenance> routesFor(const QUrl &url, const QString &platform) const;
+    // 已解析的这批条目按路由表会走的后端，去重、按注册顺序。档位可用性照它算。
+    QList<BackendAdapter *> routedAdapters() const;
     void recomputeRoutes();
     // 已处理标记跟着库走：入库一条、删掉一条、换库目录，都要重算已经解析出来的那些条目。
     void recomputeProcessed();

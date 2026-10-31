@@ -211,6 +211,42 @@ QList<BackendId> ApplicationService::candidateBackends(const QUrl &sampleUrl) co
     return candidates;
 }
 
+QList<BackendAdapter *> ApplicationService::routedAdapters() const
+{
+    QList<BackendAdapter *> routed;
+    for (const RoutedEntry &entry : m_resolvedEntries) {
+        // routes 为空 = 没有后端接这一条，它对可用性没有意见（那条下载本来也起不来）。
+        if (entry.routes.isEmpty())
+            continue;
+        if (BackendAdapter *adapter = adapterWithId(entry.routes.first().backend);
+            adapter && !routed.contains(adapter))
+            routed.append(adapter);
+    }
+    return routed;
+}
+
+TierSupport ApplicationService::mediaTypeSupport(MediaType mediaType) const
+{
+    // 第一个说"不"的后端赢，连同它给的原因：界面上灰掉的那一项要能说出为什么，
+    // 而原因归适配器翻译（与失败原因同一个分工）。
+    for (const BackendAdapter *adapter : routedAdapters()) {
+        const TierSupport support = adapter->supportsMediaType(mediaType);
+        if (!support.supported)
+            return support;
+    }
+    return {};
+}
+
+TierSupport ApplicationService::qualitySupport(QualityTier quality) const
+{
+    for (const BackendAdapter *adapter : routedAdapters()) {
+        const TierSupport support = adapter->supportsQuality(quality);
+        if (!support.supported)
+            return support;
+    }
+    return {};
+}
+
 void ApplicationService::setLibraryDirectory(const QString &directory)
 {
     if (directory.isEmpty() || m_library.directory() == directory)

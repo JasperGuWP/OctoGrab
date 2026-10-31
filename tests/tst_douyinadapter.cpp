@@ -1,4 +1,5 @@
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QSignalSpy>
 #include <QStandardPaths>
@@ -38,6 +39,12 @@ MediaEntry douyinEntry(const QString &contentId = kDouyinContentId)
     };
 }
 
+// 关心链接、路径与附件开关的那几条测试用的档位：一律按默认那一档递进去。
+QString defaultQuality()
+{
+    return douyin::videoQualityFor(TierSelection{}.quality);
+}
+
 } // namespace
 
 class TstDouyinAdapter : public QObject
@@ -51,6 +58,12 @@ private slots:
     void configSurvivesWindowsPaths();
     void configTurnsOffTheAttachmentsAndDoesNotInventACookie();
     void argumentsPointAtTheUpstreamRunPy();
+
+    // 档位（票 06）：翻译与可用性都在适配器内部，纯函数那一半能不起进程就断言。
+    void tiersTranslateToTheUpstreamQualityNames();
+    void audioAndFourKAreUnsupportedWithAReason();
+    void theRemainingTiersAreSupported();
+
     void loginExpiryPointsAtTheFix();
     void riskControlOffersTheGenericBackendAsTheWayOut();
     void outputWithoutAKnownAnchorGetsAGenericReason();
@@ -60,8 +73,9 @@ private slots:
     void itAlwaysReportsWatermarkFree();
     void missingDirectoryFailsWithoutStartingAProcess();
 
-    // 下面两条真起进程，跑的是假上游。
+    // 下面三条真起进程，跑的是假上游。
     void productIsFoundRecursivelyAndIgnoredFilesAreNotTaken();
+    void originalTierReachesTheUpstreamConfig();
     void blockedLinkFailsEvenThoughTheExitCodeIsZero();
 
 private:
@@ -80,7 +94,8 @@ void TstDouyinAdapter::initTestCase()
 void TstDouyinAdapter::configCarriesTheLinkAndTheRunDirectory()
 {
     const QString yaml = douyin::configYaml(kDouyinUrl.toString(),
-                                           QStringLiteral("C:/temp/staging/douyin-741"));
+                                           QStringLiteral("C:/temp/staging/douyin-741"),
+                                           defaultQuality());
 
     // 链接进 link 列表、临时区进 path：上游的 -u 只是往 link 里追加，而配置文件不存在会直接退出，
     // 所以「只下一条」也得有一个配置文件。
@@ -93,7 +108,8 @@ void TstDouyinAdapter::configSurvivesWindowsPaths()
 {
     const QString yaml =
         douyin::configYaml(kDouyinUrl.toString(),
-                           QStringLiteral("C:\\Users\\someone\\AppData\\Local\\Temp\\staging"));
+                           QStringLiteral("C:\\Users\\someone\\AppData\\Local\\Temp\\staging"),
+                           defaultQuality());
 
     QVERIFY(yaml.contains(QStringLiteral("path: 'C:/Users/someone/AppData/Local/Temp/staging'")));
     QVERIFY(!yaml.contains(QLatin1Char('\\')));
@@ -101,7 +117,8 @@ void TstDouyinAdapter::configSurvivesWindowsPaths()
 
 void TstDouyinAdapter::configTurnsOffTheAttachmentsAndDoesNotInventACookie()
 {
-    const QString yaml = douyin::configYaml(kDouyinUrl.toString(), QStringLiteral("C:/staging"));
+    const QString yaml =
+        douyin::configYaml(kDouyinUrl.toString(), QStringLiteral("C:/staging"), defaultQuality());
 
     // 认产物靠「目录里出现了哪个视频」，上游多落一个 .json 就多一个认错人的机会。
     QVERIFY(yaml.contains(QStringLiteral("video: true")));
@@ -111,6 +128,51 @@ void TstDouyinAdapter::configTurnsOffTheAttachmentsAndDoesNotInventACookie()
     // cookie 一律不写：上游自己会去它目录下的 config/cookies.json 找，登录态是票 07 的事。
     // 这里替它编一个值等于把「没登录」这个真原因藏起来。
     QVERIFY(!yaml.contains(QStringLiteral("cookie")));
+}
+
+// 上游认 original / highest / lowest / 1440p…360p（2026-10-31 读上游 config.example.yml
+// 与 core/downloader_base.py 的 _QUALITY_TARGET_WIDTH 核实）。认不出的值它按 highest 处理，
+// 那是一次界面上看不见的降级——所以翻不出来的档在这边就标成不可用（下一条测试），不递过去。
+void TstDouyinAdapter::tiersTranslateToTheUpstreamQualityNames()
+{
+    // 「原始」在上游是一个独立选项（探测上传原片，可能比最高转码档大数倍），
+    // 与「最高可用」（只在转码档阶梯里挑）不是同一档。yt-dlp 那边两档同值，区别只在这里成立。
+    QCOMPARE(douyin::videoQualityFor(QualityTier::Original), QStringLiteral("original"));
+    QCOMPARE(douyin::videoQualityFor(QualityTier::BestAvailable), QStringLiteral("highest"));
+    QCOMPARE(douyin::videoQualityFor(QualityTier::Resolution1080), QStringLiteral("1080p"));
+    QCOMPARE(douyin::videoQualityFor(QualityTier::Resolution720), QStringLiteral("720p"));
+}
+
+// spec 的 Out of Scope：抖音后端的音频档不实现，UI 灰掉。4K 同理——上游的质量阶梯最高 1440p。
+void TstDouyinAdapter::audioAndFourKAreUnsupportedWithAReason()
+{
+    const DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, QDir::tempPath()};
+
+    const TierSupport audio = adapter.supportsMediaType(MediaType::Audio);
+    QCOMPARE(audio.supported, false);
+    // 原因是给界面直接显示的短语，所以它得说出「为什么没有」，不能只有一个空串。
+    QVERIFY(!audio.reason.isEmpty());
+
+    const TierSupport fourK = adapter.supportsQuality(QualityTier::Resolution2160);
+    QCOMPARE(fourK.supported, false);
+    // 说出上游真实的上限，用户才知道该退到哪一档。
+    QVERIFY2(fourK.reason.contains(QStringLiteral("1440p")), fourK.reason.toUtf8().constData());
+
+    // 适配器只是把纯函数的结论转出来：两边必须是同一个答案，否则界面灰掉的与真跑的不是同一件事。
+    QCOMPARE(douyin::mediaTypeSupport(MediaType::Audio), audio);
+    QCOMPARE(douyin::qualitySupport(QualityTier::Resolution2160), fourK);
+}
+
+void TstDouyinAdapter::theRemainingTiersAreSupported()
+{
+    const DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, QDir::tempPath()};
+
+    QCOMPARE(adapter.supportsMediaType(MediaType::Video).supported, true);
+    for (const QualityTier quality : {QualityTier::Original,
+                                      QualityTier::BestAvailable,
+                                      QualityTier::Resolution1080,
+                                      QualityTier::Resolution720})
+        QCOMPARE(adapter.supportsQuality(quality).supported, true);
 }
 
 void TstDouyinAdapter::argumentsPointAtTheUpstreamRunPy()
@@ -249,6 +311,26 @@ void TstDouyinAdapter::productIsFoundRecursivelyAndIgnoredFilesAreNotTaken()
     QVERIFY(product.exists());
     QCOMPARE(product.suffix(), QStringLiteral("mp4"));
     QCOMPARE(product.dir().dirName(), QStringLiteral("video"));
+}
+
+// 票 06 的验收项「douyin 的『原始』档翻译为其 original 语义」，走完整条链断言：
+// 用户选的档位 → 适配器翻译 → 上游真读到的那份配置文件。翻译只发生在适配器内部，
+// 所以能在界面上看得见的证据就是这一份配置。
+void TstDouyinAdapter::originalTierReachesTheUpstreamConfig()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, staging.path()};
+
+    const QSignalSpy completed{&adapter, &BackendAdapter::downloadCompleted};
+    adapter.download(douyinEntry(), TierSelection{MediaType::Video, QualityTier::Original});
+    QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 30000);
+
+    QFile config(QDir(staging.path()).filePath(QStringLiteral("douyin-%1/config.yml")
+                                                   .arg(kDouyinContentId)));
+    QVERIFY(config.open(QIODevice::ReadOnly));
+    const QString yaml = QString::fromUtf8(config.readAll());
+    QVERIFY2(yaml.contains(QStringLiteral("video_quality: 'original'")), yaml.toUtf8().constData());
 }
 
 // 上游单条失败时进程仍然以 0 退出，所以「退出码是 0」不等于「下到了」。

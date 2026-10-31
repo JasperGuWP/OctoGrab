@@ -1,5 +1,6 @@
 #include <core/douyinoutput.h>
 
+#include <QDebug>
 #include <QDir>
 
 namespace octograb::douyin {
@@ -17,7 +18,7 @@ QString yamlQuoted(const QString &text)
 
 } // namespace
 
-QString configYaml(const QString &url, const QString &runDirectory)
+QString configYaml(const QString &url, const QString &runDirectory, const QString &videoQuality)
 {
     // absolutePath() 一律用正斜杠，YAML 与上游的 Python 都吃得下；
     // 直接用外面递进来的字符串就可能带着反斜杠。
@@ -27,11 +28,55 @@ QString configYaml(const QString &url, const QString &runDirectory)
                           "  - %1\n"
                           "path: %2\n"
                           "video: true\n"
+                          "video_quality: %3\n"
                           "music: false\n"
                           "cover: false\n"
                           "avatar: false\n"
                           "json: false\n")
-        .arg(yamlQuoted(url), yamlQuoted(path));
+        .arg(yamlQuoted(url), yamlQuoted(path), yamlQuoted(videoQuality));
+}
+
+QString videoQualityFor(QualityTier quality)
+{
+    switch (quality) {
+    case QualityTier::Original:
+        // 上游的 original 是"探测上传原片，比最高转码档大就下原片"，代价是每条作品多一次
+        // 探测请求。这正是 OctoGrab「原始」档的语义，所以照它自己的名字递过去。
+        return QStringLiteral("original");
+    case QualityTier::BestAvailable:
+        return QStringLiteral("highest");
+    case QualityTier::Resolution1080:
+        return QStringLiteral("1080p");
+    case QualityTier::Resolution720:
+        return QStringLiteral("720p");
+    case QualityTier::Resolution2160:
+        // 走不到这里：这一档在这个后端上不可用（qualitySupport），界面上是灰的，
+        // 会话层也拒绝灰掉的下标。真被递进来说明有人绕过了这两道，那是一次契约违约，
+        // 留一条日志让它看得见；值照上游对未知值的读法办（按 highest），不编一个
+        // 上游不认的 "2160p" 留在配置文件里装作精确。
+        qWarning() << "douyin 适配器收到了它不支持的 4K 档，按 highest 处理";
+        return QStringLiteral("highest");
+    }
+    return QStringLiteral("highest");
+}
+
+TierSupport mediaTypeSupport(MediaType mediaType)
+{
+    // spec 的 Out of Scope 写着「douyin 与微信后端的音频档位：能力不对等，UI 灰掉而非实现」。
+    // 上游有 music 模式（下作品的音频），但那是"顺带把背景音乐也下下来"，不是"只要音频不要画面"，
+    // 拿它兑 OctoGrab 的音频档会下到一个用户没要的额外文件。
+    if (mediaType == MediaType::Audio)
+        return TierSupport::unsupported(QStringLiteral("抖音后端只下视频作品"));
+    return {};
+}
+
+TierSupport qualitySupport(QualityTier quality)
+{
+    // 上游的质量阶梯是 1440p / 1080p / 720p / 540p / 480p / 360p，没有 2160p 这一档，
+    // 而它把认不出的值按 highest 处理：递一个 "2160p" 过去等于悄悄给用户下了「最高可用」。
+    if (quality == QualityTier::Resolution2160)
+        return TierSupport::unsupported(QStringLiteral("抖音最高到 1440p"));
+    return {};
 }
 
 QStringList downloadArguments(const QString &douyinDirectory, const QString &configPath)

@@ -321,6 +321,12 @@ private slots:
     void perEntryBackendOverrideIsUsed();
     void overrideCanPickTheSpecializedBackendBack();
 
+    // 票 06：档位可用性随路由到的后端动态变化。
+    void everyTierIsAvailableWhileThereIsNoRouteContext();
+    void douyinRouteDisablesTheTiersItsBackendCannotHonour();
+    void routeDefaultChangeBringsTheDisabledTierBack();
+    void oneBackendInTheBatchThatCannotHonourATierDisablesIt();
+
     // 票 08：微信代理的产物入库。临时目录当临时区，不起代理进程。
     void weChatProductIsIngestedFromTheStagingDirectory();
     void weChatEntrySurvivesALibraryRebuild();
@@ -609,6 +615,14 @@ void TstApplicationService::tierSelectionIsHandedToTheAdapter()
 
     QVERIFY(seam.adapter.lastRequestedTier().has_value());
     QVERIFY(*seam.adapter.lastRequestedTier() == tier);
+
+    // 票 06 验收项 1 在主接缝上的那一半：用户选的 1080p 原样递到适配器手里。
+    // 翻译成 yt-dlp 的 [height<=1080] 上限发生在适配器内部，那一段在 tst_ytdlpadapter 里断言。
+    const TierSelection capped{MediaType::Video, QualityTier::Resolution1080};
+    QVERIFY(seam.ingest(candidate(kTitle, kAuthor, QStringLiteral("capped1080")), capped)
+                .has_value());
+    QVERIFY(seam.adapter.lastRequestedTier().has_value());
+    QVERIFY(*seam.adapter.lastRequestedTier() == capped);
 }
 
 // 真实适配器的解析是异步子进程：前一次请求的结果姗姗来迟时，不能覆盖当前请求的条目列表。
@@ -1014,6 +1028,90 @@ void TstApplicationService::overrideCanPickTheSpecializedBackendBack()
     const MediaEntry ingested = seam.service.library().entries().first();
     QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
     QCOMPARE(ingested.provenance->watermarkFree, true);
+}
+
+// 还没粘链接时问「音频档能不能选」，答案不该是"不能"：那时没有路由上下文，
+// 说不可用就是凭空造一个限制，界面上表现为一个从开机起就灰着的下拉项。
+void TstApplicationService::everyTierIsAvailableWhileThereIsNoRouteContext()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptMediaTypeSupport(
+        MediaType::Audio, TierSupport::unsupported(QStringLiteral("只下视频作品")));
+
+    QCOMPARE(seam.service.mediaTypeSupport(MediaType::Audio).supported, true);
+    QCOMPARE(seam.service.mediaTypeSupport(MediaType::Video).supported, true);
+    QCOMPARE(seam.service.qualitySupport(QualityTier::Resolution2160).supported, true);
+}
+
+// 票 06 的验收项「路由到 douyin 时音频档灰掉且给出原因」在主接缝上的那一半：
+// 服务层照路由表选定的后端问，原因是适配器翻译好的那一句，界面只消费不加工。
+void TstApplicationService::douyinRouteDisablesTheTiersItsBackendCannotHonour()
+{
+    DouyinSeam seam;
+    const TierSupport noAudio =
+        TierSupport::unsupported(QStringLiteral("抖音后端只下视频作品"));
+    const TierSupport noFourK = TierSupport::unsupported(QStringLiteral("抖音最高到 1440p"));
+    seam.specialized.scriptMediaTypeSupport(MediaType::Audio, noAudio);
+    seam.specialized.scriptQualitySupport(QualityTier::Resolution2160, noFourK);
+
+    seam.specialized.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const TierSupport audio = seam.service.mediaTypeSupport(MediaType::Audio);
+    QCOMPARE(audio.supported, false);
+    QCOMPARE(audio.reason, noAudio.reason);
+
+    const TierSupport fourK = seam.service.qualitySupport(QualityTier::Resolution2160);
+    QCOMPARE(fourK.supported, false);
+    QCOMPARE(fourK.reason, noFourK.reason);
+
+    // 灰掉的是那一档，不是整个下拉：其余档位照常可选。
+    QCOMPARE(seam.service.mediaTypeSupport(MediaType::Video).supported, true);
+    QCOMPARE(seam.service.qualitySupport(QualityTier::Original).supported, true);
+    QCOMPARE(seam.service.qualitySupport(QualityTier::Resolution1080).supported, true);
+}
+
+// 可用性跟着路由表走，不是跟着「粘过一条抖音链接」走：表改成通用后端，那一档就回来了，
+// 而且不必等用户再粘一次——已经解析出来的那批也要重算。
+void TstApplicationService::routeDefaultChangeBringsTheDisabledTierBack()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptMediaTypeSupport(
+        MediaType::Audio, TierSupport::unsupported(QStringLiteral("只下视频作品")));
+    seam.specialized.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.mediaTypeSupport(MediaType::Audio).supported, false);
+
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp));
+    QCOMPARE(seam.service.mediaTypeSupport(MediaType::Audio).supported, true);
+}
+
+// 工具条上的选择是用在整批上的：一批里有一个后端兑现不了这一档，这一档就灰掉。
+// 不然批量下载里那一条会拿到一个它的后端不认的档位，而界面上看不出哪一条被悄悄改了。
+void TstApplicationService::oneBackendInTheBatchThatCannotHonourATierDisablesIt()
+{
+    QTemporaryDir libraryDir;
+    QTemporaryDir douyinStaging;
+    QTemporaryDir genericStaging;
+    QVERIFY(libraryDir.isValid() && douyinStaging.isValid() && genericStaging.isValid());
+
+    MediaLibrary library{libraryDir.path()};
+    ApplicationService service{library};
+    FakeBackendAdapter douyin{BackendId::DouyinDownloader, kDouyinHost, douyinStaging.path()};
+    FakeBackendAdapter generic{BackendId::YtDlp, kYouTubeHost, genericStaging.path()};
+    service.addAdapter(&douyin);
+    service.addAdapter(&generic);
+
+    douyin.scriptMediaTypeSupport(MediaType::Audio,
+                                  TierSupport::unsupported(QStringLiteral("只下视频作品")));
+    // 一次解析里混着两个平台的条目：youtube 那条走通用后端（音频没问题），
+    // douyin 那条走专用后端（没有音频档）。
+    generic.scriptResolution({candidate(), douyinCandidate()});
+    QVERIFY(service.resolveUrl(kYouTubeUrl));
+    QCOMPARE(service.resolvedEntries().size(), qsizetype{2});
+
+    QCOMPARE(service.mediaTypeSupport(MediaType::Audio).supported, false);
+    QCOMPARE(service.mediaTypeSupport(MediaType::Video).supported, true);
 }
 
 // 票 08 的验收项：临时区里出现写完的产物，它就进库——规范命名、同主名 sidecar、

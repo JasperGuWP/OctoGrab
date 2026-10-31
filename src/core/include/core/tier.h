@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 
 #include <QString>
 
@@ -45,13 +46,64 @@ enum class QualityTier {
     Resolution720,
 };
 
+// 持久化用的名字（设置里的「默认档位」）。与 mediaTypeName 同一个理由：存名字不存下标，
+// 枚举一改顺序，已存的偏好不会指错档。
+inline QString qualityTierName(QualityTier quality)
+{
+    switch (quality) {
+    case QualityTier::Original:
+        return QStringLiteral("original");
+    case QualityTier::BestAvailable:
+        return QStringLiteral("best");
+    case QualityTier::Resolution2160:
+        return QStringLiteral("2160p");
+    case QualityTier::Resolution1080:
+        return QStringLiteral("1080p");
+    case QualityTier::Resolution720:
+        return QStringLiteral("720p");
+    }
+    return {};
+}
+
+// 认不出的名字返回 std::nullopt：存进来的字符串是唯一输入，猜一个档位比留在内置默认上更糟。
+inline std::optional<QualityTier> qualityTierForName(const QString &name)
+{
+    for (const QualityTier quality : {QualityTier::Original,
+                                      QualityTier::BestAvailable,
+                                      QualityTier::Resolution2160,
+                                      QualityTier::Resolution1080,
+                                      QualityTier::Resolution720}) {
+        if (qualityTierName(quality) == name)
+            return quality;
+    }
+    return std::nullopt;
+}
+
 // 档位：用户选择的质量与类型的语义级别。翻译为后端参数发生在适配器内部，
-// 某档是否可用随路由到的后端变化，那是票 06 的事。
+// 某一档能不能选随路由到的后端变化，见下面的 TierSupport。
 struct TierSelection {
     MediaType mediaType = MediaType::Video;
     QualityTier quality = QualityTier::BestAvailable;
 
     friend bool operator==(const TierSelection &, const TierSelection &) = default;
+};
+
+// 某一档在某个后端上能不能选，不能选时为什么（spec 档位节：不可用档位灰掉并说明原因）。
+//
+// reason 是界面直接显示的短语，不是失败原因那种两句话：它出现在下拉里灰掉的那一项后面
+//（ui.md 的 fg.disabled 那一档用色），也拼进「选择被可用性改掉」时的那一句内联提示。
+// 所以它要短、要自己说得通（带上"抖音"这样的主语），并且不带句末的句号——拼接方决定标点。
+// supported 为真时 reason 一律为空：支持这一侧没有文案要写。
+struct TierSupport {
+    bool supported = true;
+    QString reason;
+
+    static TierSupport unsupported(QString reason)
+    {
+        return TierSupport{false, std::move(reason)};
+    }
+
+    friend bool operator==(const TierSupport &, const TierSupport &) = default;
 };
 
 } // namespace octograb

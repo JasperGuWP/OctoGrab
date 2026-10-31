@@ -85,6 +85,7 @@ private slots:
     void weChatCardIsBusyWhileTheProxyIsStarting();
     void supplyFailureOutranksTheProxySentence();
     void proxyRowOnlyAppearsOnTheWeChatCard();
+    void tierHintOnlyAppearsOnTheWeChatCard();
     void modelSyncOnlyReportsTheRowsThatChanged();
     void modelTranslatesRowToBackendId();
 };
@@ -502,6 +503,26 @@ void TstBackendStatus::proxyRowOnlyAppearsOnTheWeChatCard()
     QCOMPARE(cardFor(cards, BackendId::YtDlp)->proxyKey, QStringLiteral("none"));
     QCOMPARE(cardFor(cards, BackendId::DouyinDownloader)->proxyKey, QStringLiteral("none"));
     QCOMPARE(cardFor(cards, BackendId::WxChannelsDownload)->proxyKey, QStringLiteral("running"));
+}
+
+// spec 故事 14：微信来源的质量在微信内选，OctoGrab 要把这件事说出来，
+// 别让人在工具条上找一个不存在的控件。这句话与托管副本装没装好无关，
+// 所以这里故意用一份"什么都没装"的输入。
+void TstBackendStatus::tierHintOnlyAppearsOnTheWeChatCard()
+{
+    const QList<BackendCard> cards =
+        buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false);
+
+    const QString hint = cardFor(cards, BackendId::WxChannelsDownload)->tierHint;
+    QVERIFY2(hint.contains(QStringLiteral("微信")), hint.toUtf8().constData());
+    // 另外两张卡上没有这一行：那两个后端的档位就在工具条上，写一句"这里没有"是假话。
+    QVERIFY(cardFor(cards, BackendId::YtDlp)->tierHint.isEmpty());
+    QVERIFY(cardFor(cards, BackendId::DouyinDownloader)->tierHint.isEmpty());
+
+    // 角色接线也要盯一眼：漏一个 case，QML 那边就是一片空白而且不报错。
+    BackendStatusModel model;
+    model.sync(cards);
+    QCOMPARE(model.data(model.index(2, 0), BackendStatusModel::TierHintRole).toString(), hint);
 }
 
 // 下载进度每来一次就重发整个模型的话，卡上的按钮会闪、焦点会丢。

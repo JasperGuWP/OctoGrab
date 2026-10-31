@@ -120,7 +120,8 @@ Window {
             }
 
             // 内联提示：用户能就地修复的走内联，不用 toast（ui.md 状态与反馈）。
-            // 解析失败时服务层给的是适配器翻译过的那一句；后端只是没解析出条目时是另一句。
+            // 解析失败时服务层给的是适配器翻译过的那一句；后端只是没解析出条目时是另一句；
+            // 档位被可用性改掉时是 accent 那一句（票 06），所以颜色跟着 tone 走。
             // 行上的失败原因不在这里，在条目行第三行（下载失败要留在原地，不占粘贴框下面）。
             Text {
                 id: noticeLabel
@@ -128,7 +129,7 @@ Window {
                 Layout.fillWidth: true
                 text: app.notice
                 visible: app.notice.length > 0
-                color: Theme.dangerFg
+                color: app.noticeTone === "accent" ? Theme.accentFg : Theme.dangerFg
                 font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
@@ -164,11 +165,14 @@ Window {
                     text: qsTr("类型")
                 }
 
-                ComboBox {
-                    id: typeCombo
-
-                    model: app.mediaTypeLabels
-                    currentIndex: app.defaultMediaTypeIndex
+                // 档位下拉（TierSelect 归票 06）。选中项以会话为准而不是控件自己记着：
+                // 粘进来的链接换了一个后端，灰掉的档会被改到能用的那一个上，
+                // 原因就在下拉里那一项后面（ui.md 的 fg.disabled 那一档用色）。
+                TierSelect {
+                    labels: app.mediaTypeLabels
+                    reasons: app.mediaTypeReasons
+                    selected: app.mediaTypeIndex
+                    onChosen: function (index) { app.setMediaType(index) }
                 }
 
                 MetaLabel {
@@ -176,11 +180,11 @@ Window {
                     Layout.leftMargin: Theme.space3
                 }
 
-                ComboBox {
-                    id: qualityCombo
-
-                    model: app.qualityTierLabels
-                    currentIndex: app.defaultQualityTierIndex
+                TierSelect {
+                    labels: app.qualityTierLabels
+                    reasons: app.qualityReasons
+                    selected: app.qualityTierIndex
+                    onChosen: function (index) { app.setQualityTier(index) }
                 }
 
                 // 右端两个只读值。yt-dlp 的编辑入口在票 07 的设置页，本票只显示找到了什么；
@@ -317,8 +321,8 @@ Window {
             onSelectAllToggled: function (selected) {
                 app.setAllSelected(selected)
             }
-            onDownloadClicked: app.downloadSelected(typeCombo.currentIndex,
-                                                    qualityCombo.currentIndex)
+            // 「下载所选」取的是会话持有的那一份档位选择——批量不是另一套参数。
+            onDownloadClicked: app.downloadSelected()
         }
 
         // ---- 通栏列表 ----
@@ -357,9 +361,7 @@ Window {
                     selectable: model.selectable
                     selected: model.selected
 
-                    onDownloadClicked: app.download(index,
-                                                    typeCombo.currentIndex,
-                                                    qualityCombo.currentIndex)
+                    onDownloadClicked: app.download(index)
                     onSelectionToggled: function (checked) {
                         app.toggleSelected(index, checked)
                     }

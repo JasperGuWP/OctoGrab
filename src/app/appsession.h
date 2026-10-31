@@ -34,6 +34,9 @@ class AppSession : public QObject
     Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
     // 粘贴框下面那一行内联提示。ui.md：用户能就地修复的走内联，文案两句封顶。
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
+    // danger = 这句是失败、要用户动手；accent = 一句进展或确认（档位被可用性改掉那种）。
+    // 同一行文字两种颜色，所以色调单独一个属性，不靠 QML 猜内容——与设置页那句同一个分法。
+    Q_PROPERTY(QString noticeTone READ noticeTone NOTIFY noticeChanged)
     // 设置页顶上那一行内联提示。与 notice 分开：那是粘贴框下面的，两页整窗替换，
     // 混用会让主屏留下的一句话跑到设置页上来。
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsNoticeChanged)
@@ -42,8 +45,22 @@ class AppSession : public QObject
     Q_PROPERTY(QString settingsNoticeTone READ settingsNoticeTone NOTIFY settingsNoticeChanged)
     Q_PROPERTY(QStringList mediaTypeLabels READ mediaTypeLabels CONSTANT)
     Q_PROPERTY(QStringList qualityTierLabels READ qualityTierLabels CONSTANT)
-    Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex CONSTANT)
-    Q_PROPERTY(int defaultQualityTierIndex READ defaultQualityTierIndex CONSTANT)
+
+    // ---- 档位（票 06）----
+
+    // 工具条上那两个下拉的当前选择：会话级的，启动时取默认档位，之后被可用性改掉也只改它。
+    Q_PROPERTY(int mediaTypeIndex READ mediaTypeIndex NOTIFY tierChanged)
+    Q_PROPERTY(int qualityTierIndex READ qualityTierIndex NOTIFY tierChanged)
+    // 灰掉的项与它的原因，与上面两个 labels 同序同长：空串 = 这一档可选，
+    // 非空 = 灰掉、并把这句原因显示在它后面。原因是适配器翻译好的（core/tier.h 的 TierSupport），
+    // 这一层只递，不判断"这是哪一种后端"。
+    Q_PROPERTY(QStringList mediaTypeReasons READ mediaTypeReasons NOTIFY tierSupportChanged)
+    Q_PROPERTY(QStringList qualityReasons READ qualityReasons NOTIFY tierSupportChanged)
+    // 设置页那一节「默认档位」：持久化的偏好，工具条的初值取自它。
+    // 它不按可用性灰：默认值是对"下次粘进来的随便什么链接"说的，那时还没有路由上下文。
+    Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex NOTIFY defaultTierChanged)
+    Q_PROPERTY(int defaultQualityTierIndex READ defaultQualityTierIndex NOTIFY defaultTierChanged)
+
     // 媒体库的分类 tabs 与搜索（票 03）。过滤本身发生在模型里，这一层只递下标与文本：
     // 界面认下标、核心认枚举，两者的翻译表在 EntryListModel 里，改一边不会漏另一边。
     Q_PROPERTY(QStringList categoryLabels READ categoryLabels CONSTANT)
@@ -98,10 +115,15 @@ public:
     QAbstractItemModel *entries();
     bool resolving() const;
     QString notice() const;
+    QString noticeTone() const;
     QString settingsNotice() const;
     QString settingsNoticeTone() const;
     QStringList mediaTypeLabels() const;
     QStringList qualityTierLabels() const;
+    int mediaTypeIndex() const;
+    int qualityTierIndex() const;
+    QStringList mediaTypeReasons() const;
+    QStringList qualityReasons() const;
     int defaultMediaTypeIndex() const;
     int defaultQualityTierIndex() const;
     QStringList categoryLabels() const;
@@ -128,14 +150,25 @@ public:
     QString proxyStateTone() const;
 
     // 第一屏的两个用户动作。返回 false 时 notice 里有一句能直接显示的话。
+    // 档位不再从界面递下标进来：工具条上那两个下拉的选择归会话持有（票 06），
+    // 于是"批量与单条用同一个选择"与"选择被可用性改掉"两件事只有一处会发生。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
-    Q_INVOKABLE bool download(int row, int mediaTypeIndex, int qualityTierIndex);
+    Q_INVOKABLE bool download(int row);
 
     // 批量（票 05）：勾选、全选与「下载所选」。
     // 档位与类型取的还是工具条上那两个下拉——批量不是另一套参数，是同一个选择用在一批上。
     Q_INVOKABLE void toggleSelected(int row, bool selected);
     Q_INVOKABLE void setAllSelected(bool selected);
-    Q_INVOKABLE bool downloadSelected(int mediaTypeIndex, int qualityTierIndex);
+    Q_INVOKABLE bool downloadSelected();
+
+    // 工具条上换档。灰掉的项递上来会被拒绝：界面上它点不动，但键盘那一路仍可能送到这里，
+    // 而"选了却兑现不了"正是票面要避免的那件事。
+    Q_INVOKABLE void setMediaType(int index);
+    Q_INVOKABLE void setQualityTier(int index);
+    // 设置页那一节「默认档位」。改完立刻也在工具条上生效：用户改完看不到工具条跟着动，
+    // 会以为没存上。当前上下文兑现不了它时，可用性重算会把它改回来并说明原因。
+    Q_INVOKABLE void setDefaultMediaType(int index);
+    Q_INVOKABLE void setDefaultQualityTier(int index);
 
     // 覆盖：用户在出处那一格换选了后端（ui.md 屏幕骨架 2）。下标是那一行的 backendChoices
     // 里的位置，界面只递下标、不递后端名——名字是显示用的，认后端要靠 id。
@@ -181,6 +214,11 @@ signals:
     void settingsNoticeChanged();
     void categoryIndexChanged();
     void searchTextChanged();
+    // 工具条上那两个下拉（票 06）：选择变了与可用性变了分成两个通知——
+    // 用户换一次档只该动选中项，不该让下拉把整份列表重建一遍。
+    void tierChanged();
+    void tierSupportChanged();
+    void defaultTierChanged();
     // 转发模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
     void backendsChanged();
@@ -195,9 +233,15 @@ signals:
 
 private:
     void syncModel();
-    void setNotice(const QString &notice);
+    void setNotice(const QString &notice, const QString &tone = QStringLiteral("danger"));
     void setSettingsNotice(const QString &notice);
     void setSettingsWarning(const QString &notice);
+
+    // 重算档位的可用性（票 06），并在当前选择落到灰掉的档上时把它改到能用的档。
+    // 解析出新的一批、路由表改了、后端换了都要跑一次：可用性是"这批链接会走哪个后端"的函数。
+    void refreshTierSupport();
+    // 把默认档位取过来当作当前选择（改默认与启动时都走这一条），然后按可用性收一遍。
+    void adoptDefaultTier();
 
     // 供给与环境检测的结论变了之后，重算三张卡与两个适配器的接线。
     void refreshBackends();
@@ -241,6 +285,18 @@ private:
     QString m_settingsNoticeTone = QStringLiteral("accent");
     int m_categoryIndex = EntryListModel::defaultCategoryIndex();
     QString m_searchText;
+
+    // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置页那一节），
+    // 当前选择是这一次会话的、会被可用性改掉的那一个。解析到 douyin 这类后端时，
+    // 灰掉的档要改到能用的档上，而偏好不动——否则用户为一条抖音链接改一次档，
+    // 下次粘 YouTube 链接就发现偏好被悄悄改了。
+    TierSelection m_defaultTier;
+    TierSelection m_tier;
+    // 可用性变化时重算的两份原因列表（与 labels 同序）。缓存下来、比对过再发通知：
+    // 批量下载期间每入库一条都会触发一次重算，次次发通知会让那两个下拉白白重建模型。
+    QStringList m_mediaTypeReasons;
+    QStringList m_qualityReasons;
+    QString m_noticeTone = QStringLiteral("danger");
 };
 
 } // namespace octograb

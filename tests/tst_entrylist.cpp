@@ -123,6 +123,10 @@ private slots:
     void tierLabelsFollowTheSpecOrder();
     void tierIndicesMapToCoreEnums();
     void defaultIndicesPointAtTheCoreDefaults();
+    // 票 06：这张表要能双向走（可用性逐档问的是枚举，持久化的默认档位读回来要落回下标），
+    // 而名字是 QSettings 里的持久化格式，改动等于让已存的偏好失效。
+    void tierEnumsIndicesAndLabelsAgreeWithOneAnother();
+    void tierNamesAreThePersistedFormatAndUnknownNamesAreRejected();
     void categoryLabelsFollowTheSixCategories();
     void videoAndAudioCategoriesSplitTheList();
     void processedCategoryShowsOnlyLibraryRows();
@@ -414,6 +418,61 @@ void TstEntryList::defaultIndicesPointAtTheCoreDefaults()
     QVERIFY(selection.has_value());
     const TierSelection defaults{};
     QVERIFY(*selection == defaults);
+}
+
+// 三个方向（下标 → 枚举、枚举 → 下标、枚举 → 显示名）必须出自同一张表：
+// 加一档时漏掉一个方向，表现是"下拉里多了一项但选不中"或"存下来的偏好读回来指错档"。
+void TstEntryList::tierEnumsIndicesAndLabelsAgreeWithOneAnother()
+{
+    const QStringList typeLabels = mediaTypeLabels();
+    for (int index = 0; index < typeLabels.size(); ++index) {
+        const auto mediaType = mediaTypeAt(index);
+        QVERIFY(mediaType.has_value());
+        QCOMPARE(mediaTypeIndexFor(*mediaType), index);
+        QCOMPARE(mediaTypeLabel(*mediaType), typeLabels.at(index));
+    }
+
+    const QStringList qualityLabels = qualityTierLabels();
+    for (int index = 0; index < qualityLabels.size(); ++index) {
+        const auto quality = qualityTierAt(index);
+        QVERIFY(quality.has_value());
+        QCOMPARE(qualityTierIndexFor(*quality), index);
+        QCOMPARE(qualityTierLabel(*quality), qualityLabels.at(index));
+    }
+
+    // 越界的下标一律不拿去索引枚举表：界面递上来的下标是唯一输入。
+    QVERIFY(!mediaTypeAt(-1).has_value());
+    QVERIFY(!mediaTypeAt(typeLabels.size()).has_value());
+    QVERIFY(!qualityTierAt(-1).has_value());
+    QVERIFY(!qualityTierAt(qualityLabels.size()).has_value());
+}
+
+void TstEntryList::tierNamesAreThePersistedFormatAndUnknownNamesAreRejected()
+{
+    // 这几个名字就是 QSettings 里 tier/quality 的值，与 sidecar 里的 mediaType 同一条规则：
+    // 存名字不存枚举下标，下标一改顺序已存的偏好不会指错档。
+    QCOMPARE(qualityTierName(QualityTier::Original), QStringLiteral("original"));
+    QCOMPARE(qualityTierName(QualityTier::BestAvailable), QStringLiteral("best"));
+    QCOMPARE(qualityTierName(QualityTier::Resolution2160), QStringLiteral("2160p"));
+    QCOMPARE(qualityTierName(QualityTier::Resolution1080), QStringLiteral("1080p"));
+    QCOMPARE(qualityTierName(QualityTier::Resolution720), QStringLiteral("720p"));
+
+    for (const QualityTier quality : {QualityTier::Original,
+                                      QualityTier::BestAvailable,
+                                      QualityTier::Resolution2160,
+                                      QualityTier::Resolution1080,
+                                      QualityTier::Resolution720}) {
+        const auto parsed = qualityTierForName(qualityTierName(quality));
+        QVERIFY(parsed.has_value());
+        QVERIFY(*parsed == quality);
+    }
+
+    // 认不出的名字（存过别的字符串、或压根没存过）一律不猜，调用方留在内置默认上。
+    // 「4K」是显示名不是持久化名，也不认。
+    QVERIFY(!qualityTierForName(QStringLiteral("4K")).has_value());
+    QVERIFY(!qualityTierForName(QStringLiteral("1080")).has_value());
+    QVERIFY(!qualityTierForName(QString()).has_value());
+    QVERIFY(!mediaTypeForName(QStringLiteral("Video")).has_value());
 }
 
 // 六个分类（spec 故事 19）。播放列表与频道曾被票 03 撤下（那时 sidecar 里没有合集信息，
