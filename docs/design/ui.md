@@ -75,7 +75,7 @@
 
 ### 偏离与新增
 
-- **`[本项目偏离]` 主按钮不用 Primer 的 `button-primary-*`。** Primer 的主按钮是绿的（`#1f883d` / `#238636`，即 GitHub 的 merge 按钮色），与 `success.fg` 同色系。若照搬，同一屏上"下载"按钮的绿和"后端可用"的绿会互相抢注意力，状态语义被稀释。本项目的 `buttonPrimary*` 一律由 `accent.emphasis` 派生，不取 Primer 原值：浅色 hover/active 用 `Qt.darker` 加深；**深色反向用 `Qt.lighter` 提亮**——深色的 accent 已接近底色，再加深就看不出状态变化。disabled 降 `fg.disabled`。
+- **`[本项目偏离]` 主按钮不用 Primer 的 `button-primary-*`。** Primer 的主按钮是绿的（`#1f883d` / `#238636`，即 GitHub 的 merge 按钮色），与 `success.fg` 同色系。若照搬，同一屏上"下载"按钮的绿和"后端可用"的绿会互相抢注意力，状态语义被稀释。本项目的 `buttonPrimary*` 一律由 `accent.emphasis` 派生，不取 Primer 原值：浅色 hover/active 用 `Qt.darker` 加深；**深色 hover/active 是显式 token `#3a80ed` / `#508fef`（向白的固定比例混合），不用 `Qt.lighter`**——lighter 走 HSV，V 一封顶就掉饱和，票 10 首版的 1.25/1.4 把按压底冲成 `#6ca5ff`/`#ff9f9b`，白字只剩 2.48/1.97:1，比 rest 还糊。disabled 降 `fg.disabled`。
 - **`[本项目偏离]` `buttonDanger*` 同理，由 `danger.fg` 派生**（填充型，字色 `fg.onEmphasis`）。禁用态一律降到 `fg.disabled`：填充型换底、字留 `fg.onEmphasis`（灰字压灰底等于没字）；非填充型只换字色。
 - **`[本项目新增]` `row.hover` / `rowHover`**：浅 `#818b981a`、深 `#656c7633`。与 Primer 的 `button-invisible-bgColor-hover` 同值，单独立名是为了条目行不借用按钮的语义。
 - **`[本项目新增]` `thumbnail.scrim` / `thumbnailScrim`**：浅 `#00000099`、深 `#000000b3`。缩略图上时长角标的底与下沿进度条的衬底。Primer 没有图片遮罩类 token。
@@ -217,7 +217,7 @@
 - **焦点可见**：2px 焦点环 + 2px 外偏移，`accent.fg`。这是 Tab 导航的前提，不是加分项。
 - **键盘可达**：所有动作能从键盘触发。行悬停才显形的动作，**键盘聚焦到该行时必须常驻显形**，不能依赖 hover。加速键：`Ctrl+V` 聚焦粘贴框、`Ctrl+F` 聚焦搜索、`Ctrl+,` 打开设置。
 - **命中区下限**：图标按钮 24×24，工具条按钮 32×32。视觉尺寸可小于命中区（16px 图标 + 内边距撑到 24），命中区不许缩。
-- **对比度下限**：12px 文本不低于 4.5:1。元数据行用 `fg.muted`，**不得再往浅走**。
+- **对比度下限**：12px 文本不低于 4.5:1。元数据行用 `fg.muted`，**不得再往浅走**。填充按钮另记一档：白字（`fg.onEmphasis`）在静置/悬停/按压三态都不低于 3:1，由 `tst_visualfoundation.qml` 的 `test_filled_button_contrast_floor` 盯着；深色 danger 的 rest 是 3.33:1，是这一档里最紧的一格，再提亮就出档。
 
 ## Out of Scope
 

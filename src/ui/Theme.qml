@@ -211,15 +211,19 @@ QtObject {
     readonly property color buttonInvisibleBgActive: dark ? "#40656c76" : "#26818b98" // #656c7640 / #818b9826
 
     // 主按钮不取 Primer 的绿色 button-primary，一律由 accent.emphasis 派生（ui.md「偏离与新增」）。
-    // 浅色越按越深；深色的 accent 本就接近底色，只能反向提亮才看得出状态变化。
+    // 浅色越按越深；深色原写 Qt.lighter 提亮，实测 lighter 走 HSV、V 一封顶就掉饱和，1.25/1.4 会把
+    // 按压底冲成 #6ca5ff/#ff9f9b 那种浅蓝，白字对比度只剩 2.48/1.97（票 10 复测实测）。
+    // 深色改显式给向白的固定比例混合值：hover 白字 3.83:1、active 3.23:1，仍在填充按钮对比度档内。
     readonly property color buttonPrimaryBg: accentEmphasis
-    readonly property color buttonPrimaryBgHover: dark ? Qt.lighter(accentEmphasis, 1.25) : Qt.darker(accentEmphasis, 1.15)
-    readonly property color buttonPrimaryBgActive: dark ? Qt.lighter(accentEmphasis, 1.4) : Qt.darker(accentEmphasis, 1.3)
+    readonly property color buttonPrimaryBgHover: dark ? "#3a80ed" : Qt.darker(accentEmphasis, 1.15)
+    readonly property color buttonPrimaryBgActive: dark ? "#508fef" : Qt.darker(accentEmphasis, 1.3)
     readonly property color buttonPrimaryFg: fgOnEmphasis
 
+    // 危险按钮两态与浅色同向用 darker：红在深色底上本就亮（rest 对白字 3.33:1），提亮只会掉对比度，
+    // 所以深色不走 lighter 特例。hover 4.30:1、active 5.17:1。
     readonly property color buttonDangerBg: dangerFg
-    readonly property color buttonDangerBgHover: dark ? Qt.lighter(dangerFg, 1.2) : Qt.darker(dangerFg, 1.15)
-    readonly property color buttonDangerBgActive: dark ? Qt.lighter(dangerFg, 1.35) : Qt.darker(dangerFg, 1.3)
+    readonly property color buttonDangerBgHover: Qt.darker(dangerFg, 1.15)
+    readonly property color buttonDangerBgActive: Qt.darker(dangerFg, 1.3)
     readonly property color buttonDangerFg: fgOnEmphasis
 
     // 禁用态一律降到 fg.disabled（填充型换底，非填充型只换字色）。

@@ -884,6 +884,10 @@ TestCase {
                     else
                         mouseMove(mousePark, 4, 4)
                     wait(450)
+                    // 后台会话或窗口没在前台时鼠标事件送不达，而 grabToImage 离屏渲染照样出图，
+                    // hover 那一列会静默变成 rest 态的假图。送不达就明说作废，别让它冒充证据。
+                    if (state === "hover" && !control.hovered)
+                        console.log("GALLERY 警告 hover 未送达：" + entry.name + "，本列作废，别拿它对照 ui.md")
 
                     // 抓格子而不是控件：格子上有主题底色。
                     grabItem(control.parent, entry.name + "-" + state + "-" + schemes[s].name + ".png")

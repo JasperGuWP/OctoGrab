@@ -110,6 +110,16 @@ TestCase {
         return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
     }
 
+    // WCAG 相对亮度与白字对比度：填充按钮的字是 fg.onEmphasis（两套主题都是白），
+    // 底色过浅时白字会糊。上面那个 luminance 不做 gamma 解码，只能比大小，不能算对比度。
+    function linChannel(v) {
+        return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+    }
+    function contrastWithWhite(c) {
+        var l = 0.2126 * linChannel(c.r) + 0.7152 * linChannel(c.g) + 0.0722 * linChannel(c.b)
+        return 1.05 / (l + 0.05)
+    }
+
     // ui.md 抄的是 Primer/CSS 的 #RRGGBBAA，Qt 的 8 位十六进制是 #AARRGGBB：
     // 断言前把契约里的字符串换序，两边才可比。
     function qtArgb(css) {
@@ -176,6 +186,31 @@ TestCase {
         verify(luminance(Theme.buttonPrimaryBgHover) > luminance(Theme.buttonPrimaryBg),
                "深色 accent 已接近底色，hover 只能提亮")
         verify(luminance(Theme.buttonPrimaryBgActive) > luminance(Theme.buttonPrimaryBgHover), "深色 active 该比 hover 更亮")
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
+    }
+
+    // 填充按钮的白字对比度下限（ui.md「偏离与新增」记的档：静置/悬停/按压都不低于 3:1）。
+    // 票 10 首版的深色按压底是 Qt.lighter 的产物，白字只剩 2.48/1.97:1，这条断言盯着它不许回来。
+    function test_filled_button_contrast_floor() {
+        var schemes = [Qt.ColorScheme.Light, Qt.ColorScheme.Dark]
+        for (var s = 0; s < schemes.length; ++s) {
+            Qt.styleHints.colorScheme = schemes[s]
+            var fills = [[Theme.buttonPrimaryBg, "primary rest"], [Theme.buttonPrimaryBgHover, "primary hover"],
+                [Theme.buttonPrimaryBgActive, "primary active"], [Theme.buttonDangerBg, "danger rest"],
+                [Theme.buttonDangerBgHover, "danger hover"], [Theme.buttonDangerBgActive, "danger active"]]
+            for (var i = 0; i < fills.length; ++i) {
+                verify(contrastWithWhite(fills[i][0]) >= 3.0,
+                       fills[i][0] + " 上的白字对比度 " + contrastWithWhite(fills[i][0]).toFixed(2) + " 低于 3:1")
+            }
+        }
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Dark
+        verify(!Qt.colorEqual(Theme.buttonPrimaryBgActive, "#6ca5ff"), "深色按压底回到过浅的 #6ca5ff")
+        verify(!Qt.colorEqual(Theme.buttonPrimaryBgHover, "#4890ff"), "深色悬停底回到过浅的 #4890ff")
+        verify(!Qt.colorEqual(Theme.buttonDangerBgActive, "#ff9f9b"), "深色危险按压底回到过浅的 #ff9f9b")
+        verify(luminance(Theme.buttonDangerBgHover) < luminance(Theme.buttonDangerBg),
+               "深色危险按钮该越按越深：红在深底上本就亮，提亮只会掉对比度")
 
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
     }
