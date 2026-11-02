@@ -1,6 +1,24 @@
 {
   "version": 1,
   "skills": {
+    "hv-analysis": {
+      "source": "KKKKhazix/khazix-skills",
+      "sourceType": "github",
+      "skillPath": "hv-analysis/SKILL.md",
+      "computedHash": "68d259e046e7862fffcdb631cb24c2d5cb3cc22d5745f1a73a267608772800cf"
+    },
+    "leader": {
+      "source": "KKKKhazix/khazix-skills",
+      "sourceType": "github",
+      "skillPath": "leader/SKILL.md",
+      "computedHash": "96baea98fa60f11d15aac4ac8ec95e9a3970c27e3c81756bc28b40888f509c83"
+    },
+    "neat-freak": {
+      "source": "KKKKhazix/khazix-skills",
+      "sourceType": "github",
+      "skillPath": "neat-freak/SKILL.md",
+      "computedHash": "c6d9eb04a4c46c7fb8c22714199402ebd06307a1679340001b4d289a17542254"
+    },
     "qt-cmake-project": {
       "source": "theqtcompanyrnd/agent-skills",
       "sourceType": "github",
