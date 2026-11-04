@@ -139,7 +139,7 @@ AppSession::AppSession(QObject *parent)
       m_ytdlpOverride(resolvedYtdlpOverride()),
       m_douyinDirectory(resolvedDouyinDirectory()),
       m_provisioner(defaultBackendRoot(), &m_transfer),
-      m_adapter(QString(), stagingDirectory()),
+      m_adapter(QString(), QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
       m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
       m_service(MediaLibrary{resolvedLibraryDirectory()}),
@@ -231,7 +231,7 @@ AppSession::AppSession(QObject *parent)
     m_provisioner.rescan();
     refreshDouyinEnvironment();
     m_ytdlpPath = resolveYtdlpPath();
-    m_adapter.setExecutablePath(m_ytdlpPath);
+    applyYtDlpPaths();
     // 微信后端只有托管副本这一个来源：它不像 yt-dlp 那样在 PATH 上有一份也有意义
     //（跑起来的代理要与我们生成的配置、临时区对得上，随便一份 exe 对不上）。
     m_wechat.setExecutablePath(m_provisioner.managedExecutable(BackendId::WxChannelsDownload));
@@ -256,6 +256,10 @@ AppSession::AppSession(QObject *parent)
                                  && (m_provisioner.supply(BackendId::YtDlp).state
                                          == SupplyState::NotInstalled
                                      || m_provisioner.supply(BackendId::WxChannelsDownload).state
+                                            == SupplyState::NotInstalled
+                                     // 合并依赖是这一版新增的供给项、也是新的上游来源：
+                                     // 老机器上要约不会再为两个后端弹一次，为它得弹。
+                                     || m_provisioner.supply(BackendId::Ffmpeg).state
                                             == SupplyState::NotInstalled);
 
     // "并保持更新"（spec 故事 29）是每次启动的事，不只是首次运行那一次：两次 GET 的代价
@@ -370,8 +374,9 @@ bool AppSession::provisioningOfferVisible() const
 
 QString AppSession::provisioningOfferText() const
 {
-    return QStringLiteral("OctoGrab 要从上游的官方发行页下载它托管的两个后端可执行文件"
-                          "（yt-dlp 与 wx_channels_download，合计数十 MB），装到下面这个目录。"
+    return QStringLiteral("OctoGrab 要从上游的官方发行页下载缺着的托管供给"
+                          "（yt-dlp 与 wx_channels_download 两个后端，加上 yt-dlp 合流用的 "
+                          "ffmpeg，ffmpeg 那一份约 110 MB），装到下面这个目录。"
                           "douyin-downloader 不下载——它由你自备目录。");
 }
 
@@ -650,6 +655,16 @@ void AppSession::installBackend(int row)
         return;
     // 不托管的后端（douyin-downloader）在这里什么都不发生：install 认不出它就返回。
     // 界面上那颗按钮本来也不会亮，这一层只是不把"点了没反应"变成崩溃。
+    // yt-dlp 自己好好的、只缺合并依赖 ffmpeg 时只补 ffmpeg：重拉一遍 yt-dlp
+    // 只是让用户多等一次四十兆，修的不是他点这颗按钮想修的那件事。
+    if (*backend == BackendId::YtDlp
+        && m_provisioner.supply(BackendId::YtDlp).state == SupplyState::Ready) {
+        const SupplyState ffmpeg = m_provisioner.supply(BackendId::Ffmpeg).state;
+        if (ffmpeg == SupplyState::NotInstalled || ffmpeg == SupplyState::Failed) {
+            m_provisioner.install(BackendId::Ffmpeg);
+            return;
+        }
+    }
     m_provisioner.install(*backend);
 }
 
@@ -818,15 +833,30 @@ void AppSession::refreshBackends()
     if (path != m_ytdlpPath) {
         m_ytdlpPath = path;
         m_ytdlpVersion.clear();
-        m_adapter.setExecutablePath(path);
         // 路由与"哪个后端能用"跟着变：已经解析出来的那些行要重算出处那一格。
         m_service.backendsChanged();
         probeYtdlpVersion();
     }
+    // ffmpeg 的供给状态会自己变（后台装完），不跟 yt-dlp 路径同变，所以每轮都递一遍。
+    applyYtDlpPaths();
     // 托管副本刚装好（或升级完）时，微信那张卡上的起停那一行才亮得起来。
     m_wechat.setExecutablePath(m_provisioner.managedExecutable(BackendId::WxChannelsDownload));
     refreshBackendCards();
     emit backendsChanged();
+}
+
+void AppSession::applyYtDlpPaths()
+{
+    m_adapter.setExecutablePath(m_ytdlpPath);
+    // 托管 yt-dlp 配托管 ffmpeg：下载参数带 --ffmpeg-location，合流不再依赖用户 PATH 上
+    // 碰巧有没有 ffmpeg。生效的是用户自备那一份时递空串——它怎么找 ffmpeg 是它自己的事。
+    QString ffmpeg;
+    if (m_ytdlpPath == m_provisioner.managedExecutable(BackendId::YtDlp)) {
+        ffmpeg = m_provisioner.managedExecutable(BackendId::Ffmpeg);
+        if (!QFileInfo::exists(ffmpeg))
+            ffmpeg.clear();
+    }
+    m_adapter.setFfmpegLocation(ffmpeg);
 }
 
 void AppSession::refreshBackendCards()

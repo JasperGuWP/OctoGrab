@@ -49,7 +49,8 @@ QString formatSelectorFor(const TierSelection &tier)
     const QStringList arguments = ytdlp::downloadArguments(tier,
                                                            QDir::tempPath(),
                                                            QStringLiteral("result.txt"),
-                                                           kYouTubeUrl);
+                                                           kYouTubeUrl,
+                                                           QString());
     return arguments.value(arguments.indexOf(QStringLiteral("-f")) + 1);
 }
 
@@ -69,6 +70,8 @@ private slots:
     void progressFixtureNonProgressLinesAreIgnored();
     void tierSelectionTranslatesToFormatArguments();
     void downloadArgumentsCarryStagingAndResultFile();
+    void downloadArgumentsCarryFfmpegLocationOnlyWhenSet();
+    void missingProductBlamesFfmpegOnlyWhenTheMergeWarningIsThere();
     void resolveArgumentsAskForTheWholeCollection();
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
@@ -295,7 +298,8 @@ void TstYtDlpAdapter::tierSelectionTranslatesToFormatArguments()
         TierSelection{MediaType::Video, QualityTier::Resolution1080},
         QDir::tempPath(),
         QStringLiteral("result.txt"),
-        kYouTubeUrl);
+        kYouTubeUrl,
+        QString());
     QCOMPARE(arguments.count(QStringLiteral("-f")), 1);
 }
 
@@ -305,7 +309,8 @@ void TstYtDlpAdapter::downloadArgumentsCarryStagingAndResultFile()
     const QString resultFile = QDir{staging}.filePath(QStringLiteral("dQw4w9WgXcQ.result"));
 
     const QStringList arguments = ytdlp::downloadArguments(
-        TierSelection{MediaType::Video, QualityTier::Resolution1080}, staging, resultFile, kYouTubeUrl);
+        TierSelection{MediaType::Video, QualityTier::Resolution1080}, staging, resultFile,
+        kYouTubeUrl, QString());
 
     // 一行一条进度，不然读到的是被回车覆写的同一行。
     QVERIFY(arguments.contains(QStringLiteral("--newline")));
@@ -326,6 +331,43 @@ void TstYtDlpAdapter::downloadArgumentsCarryStagingAndResultFile()
     QCOMPARE(arguments.last(), kYouTubeUrl.toString());
 }
 
+// 合并依赖按目录递：yt-dlp 找不到 ffmpeg 时多流视频「下完了但合不起来」、还以 0 退出
+// （2026-11-04 实机）。空串 = 没有托管副本，那时不传，让 yt-dlp 照旧在 PATH 上找。
+void TstYtDlpAdapter::downloadArgumentsCarryFfmpegLocationOnlyWhenSet()
+{
+    const TierSelection tier{MediaType::Video, QualityTier::Resolution1080};
+    const QStringList without = ytdlp::downloadArguments(tier, QDir::tempPath(),
+                                                         QStringLiteral("result.txt"),
+                                                         kYouTubeUrl, QString());
+    QVERIFY(!without.contains(QStringLiteral("--ffmpeg-location")));
+
+    const QStringList with = ytdlp::downloadArguments(tier, QDir::tempPath(),
+                                                      QStringLiteral("result.txt"), kYouTubeUrl,
+                                                      QStringLiteral("C:/managed/ffmpeg/ffmpeg.exe"));
+    const int index = with.indexOf(QStringLiteral("--ffmpeg-location"));
+    QVERIFY(index >= 0);
+    QCOMPARE(with.value(index + 1), QStringLiteral("C:/managed/ffmpeg/ffmpeg.exe"));
+    // URL 仍然在最后：--ffmpeg-location 不该把它挤出末位。
+    QCOMPARE(with.last(), kYouTubeUrl.toString());
+}
+
+void TstYtDlpAdapter::missingProductBlamesFfmpegOnlyWhenTheMergeWarningIsThere()
+{
+    const QString reason = ytdlp::productMissingReason(
+        QStringLiteral("WARNING: You have requested merging of multiple formats but ffmpeg is not "
+                       "installed. The formats won't be merged"));
+    QVERIFY(reason.contains(QStringLiteral("ffmpeg")));
+    QVERIFY(reason.contains(QStringLiteral("设置页")));
+    // 两句封顶：<出了什么>。<你可以怎么办>。（ui.md）
+    QCOMPARE(reason.count(u'。'), 2);
+
+    // 没有这个锚点就只能如实说没取到产物：怪到 ffmpeg 头上是一条假指引。
+    const QString generic = ytdlp::productMissingReason(QStringLiteral("[download] 100% of 75.9MiB"));
+    QVERIFY(generic.contains(QStringLiteral("临时区")));
+    QVERIFY(!generic.contains(QStringLiteral("ffmpeg")));
+    QCOMPARE(generic.count(u'。'), 2);
+}
+
 // 票 05 起解析不再限定单条：合集类 URL 要展开成条目列表，所以 --no-playlist 从解析参数里
 // 下去（它正是「只吃单链接」那一半）。代价是 watch?v=X&list=PL 这种链接也会展开成整个
 // 播放列表——那是 yt-dlp 自己的默认读法，2026-10-30 在本机实测确认（三条全出）。
@@ -342,7 +384,7 @@ void TstYtDlpAdapter::resolveArgumentsAskForTheWholeCollection()
     QCOMPARE(arguments.last(), kPlaylistUrl.toString());
 
     QVERIFY(ytdlp::downloadArguments(TierSelection{}, QDir::tempPath(),
-                                     QStringLiteral("result.txt"), kYouTubeUrl)
+                                     QStringLiteral("result.txt"), kYouTubeUrl, QString())
                 .contains(QStringLiteral("--no-playlist")));
 }
 

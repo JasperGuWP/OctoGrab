@@ -59,9 +59,13 @@ void warnOnStartFailure(QProcess *process)
 
 } // namespace
 
-YtDlpAdapter::YtDlpAdapter(QString executablePath, QString stagingDirectory, QObject *parent)
+YtDlpAdapter::YtDlpAdapter(QString executablePath,
+                           QString ffmpegLocation,
+                           QString stagingDirectory,
+                           QObject *parent)
     : BackendAdapter(parent),
       m_executablePath(std::move(executablePath)),
+      m_ffmpegLocation(std::move(ffmpegLocation)),
       m_stagingDirectory(std::move(stagingDirectory))
 {
 }
@@ -79,6 +83,11 @@ void YtDlpAdapter::setExecutablePath(const QString &executablePath)
 const QString &YtDlpAdapter::executablePath() const
 {
     return m_executablePath;
+}
+
+void YtDlpAdapter::setFfmpegLocation(const QString &path)
+{
+    m_ffmpegLocation = path;
 }
 
 bool YtDlpAdapter::accepts(const QUrl &url) const
@@ -168,7 +177,8 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     QFile::remove(resultFilePath);
 
     QProcess *process = prepareProcess(
-        ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl));
+        ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl,
+                                 m_ffmpegLocation));
 
     // --newline 保证一行一条进度，所以能按行读；半行留在 QIODevice 的行缓冲里等下一次。
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
@@ -209,8 +219,10 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 
                 if (stagedFilePath.isEmpty() || !QFileInfo::exists(stagedFilePath)) {
                     qWarning() << "yt-dlp 报的产物不在临时区里:" << stagedFilePath;
-                    emit downloadFailed(
-                        DownloadFailure{entry.platform, entry.contentId, kReasonProductMissing});
+                    emit downloadFailed(DownloadFailure{
+                        entry.platform,
+                        entry.contentId,
+                        ytdlp::productMissingReason(report.backendOutput)});
                     return;
                 }
 

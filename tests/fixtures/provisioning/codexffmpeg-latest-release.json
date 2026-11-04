@@ -1,0 +1,44 @@
+{
+  "tag_name": "9.0.2",
+  "name": "ffmpeg 9.0.2 builds",
+  "prerelease": false,
+  "draft": false,
+  "assets": [
+    {
+      "name": "ffmpeg-9.0.2-essentials_build.7z",
+      "size": 35430500,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.7z",
+      "content_type": "application/octet-stream"
+    },
+    {
+      "name": "ffmpeg-9.0.2-essentials_build.zip",
+      "size": 114768076,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip",
+      "content_type": "application/x-zip-compressed"
+    },
+    {
+      "name": "ffmpeg-9.0.2-full_build-shared.7z",
+      "size": 59758994,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build-shared.7z",
+      "content_type": "application/octet-stream"
+    },
+    {
+      "name": "ffmpeg-9.0.2-full_build-shared.zip",
+      "size": 99899672,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build-shared.zip",
+      "content_type": "application/zip"
+    },
+    {
+      "name": "ffmpeg-9.0.2-full_build.7z",
+      "size": 168971636,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.7z",
+      "content_type": "application/octet-stream"
+    },
+    {
+      "name": "ffmpeg-9.0.2-full_build.zip",
+      "size": 257736868,
+      "browser_download_url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip",
+      "content_type": "application/zip"
+    }
+  ]
+}

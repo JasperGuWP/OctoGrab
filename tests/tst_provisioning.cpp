@@ -117,12 +117,16 @@ class TstProvisioning : public QObject
 private slots:
     void picksWindowsExecutableFromRecordedYtDlpRelease();
     void picksUncompressedWindowsArchiveForWeChatBackend();
+    void picksEssentialsZipFromRecordedFfmpegRelease();
     void releaseWithoutWindowsAssetYieldsNothing();
     void draftAndPrereleaseReleasesAreSkipped();
     void versionComparisonIsNumericPerSegment();
     void installManifestRoundTrips();
     void missingOrUnreadableManifestYieldsNothing();
     void managedDirectoryIsNamedAfterTheBackend();
+    void collectNestedExecutableMovesBinUpAndClearsTopDirectory();
+    void collectNestedExecutableIsNoOpOnFlatLayout();
+    void collectNestedExecutableReportsMissingExecutable();
 
     void rescanReportsInstalledCopy();
     void rescanWithoutExecutableIsNotInstalled();
@@ -251,6 +255,65 @@ void TstProvisioning::managedDirectoryIsNamedAfterTheBackend()
              QStringLiteral("R:/somewhere/backends/yt-dlp"));
     QCOMPARE(managedBackendDirectory(root, BackendId::WxChannelsDownload),
              QStringLiteral("R:/somewhere/backends/wx_channels_download"));
+    QCOMPARE(managedBackendDirectory(root, BackendId::Ffmpeg),
+             QStringLiteral("R:/somewhere/backends/ffmpeg"));
+}
+
+// ffmpeg 的 Windows 资产是 essentials 构建的 zip：full_build 两百多兆、多出来的编码器
+// 一个也用不上，.7z 则 bsdtar 解不开。版本号是上游 tag 原文，照录照比。
+void TstProvisioning::picksEssentialsZipFromRecordedFfmpegRelease()
+{
+    const QByteArray json = readFixture("provisioning/codexffmpeg-latest-release.json");
+    QVERIFY(!json.isEmpty());
+
+    const auto asset = pickReleaseAsset(json, BackendId::Ffmpeg);
+    QVERIFY(asset.has_value());
+    QCOMPARE(asset->version, QStringLiteral("9.0.2"));
+    QVERIFY(asset->downloadUrl.toString().endsWith(QStringLiteral("-essentials_build.zip")));
+}
+
+// Gyan 的 zip 套一层顶层目录、executable 在顶层目录的 bin\ 里：解包完要搬上托管根、
+// 再把顶层目录删掉，不然每次升级都在托管目录里积一个旧版本名的空壳。
+void TstProvisioning::collectNestedExecutableMovesBinUpAndClearsTopDirectory()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+    const QString top = QDir(root).filePath(QStringLiteral("ffmpeg-9.0.2-essentials_build"));
+    const QString bin = QDir(top).filePath(QStringLiteral("bin"));
+    QVERIFY(QDir().mkpath(bin));
+    for (const QString &name : {QStringLiteral("ffmpeg.exe"), QStringLiteral("ffprobe.exe")}) {
+        QFile file{QDir(bin).filePath(name)};
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+    QVERIFY(QDir().mkpath(QDir(top).filePath(QStringLiteral("doc"))));
+
+    QVERIFY(collectNestedExecutable(root, QStringLiteral("ffmpeg.exe")));
+    QVERIFY(QFileInfo::exists(QDir(root).filePath(QStringLiteral("ffmpeg.exe"))));
+    QVERIFY(QFileInfo::exists(QDir(root).filePath(QStringLiteral("ffprobe.exe"))));
+    QVERIFY(!QFileInfo::exists(top));
+}
+
+// wx 的 zip 是平的：executable 已经在根上时什么都不做。
+void TstProvisioning::collectNestedExecutableIsNoOpOnFlatLayout()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString root = temporary.path();
+    QFile file{QDir(root).filePath(QStringLiteral("wx_video_download.exe"))};
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("x");
+
+    QVERIFY(collectNestedExecutable(root, QStringLiteral("wx_video_download.exe")));
+    QVERIFY(QFileInfo::exists(QDir(root).filePath(QStringLiteral("wx_video_download.exe"))));
+}
+
+void TstProvisioning::collectNestedExecutableReportsMissingExecutable()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    QVERIFY(!collectNestedExecutable(temporary.path(), QStringLiteral("ffmpeg.exe")));
 }
 
 void TstProvisioning::rescanReportsInstalledCopy()

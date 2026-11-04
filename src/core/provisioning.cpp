@@ -4,6 +4,7 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -18,8 +19,10 @@ namespace octograb {
 
 namespace {
 
-// 托管的两个后端与它们的上游发行源。douyin-downloader 不在这张表里：它由用户自备
+// 托管的三个供给与它们的上游发行源。douyin-downloader 不在这张表里：它由用户自备
 // （ADR-0003），环境检测在 douyinenvironment.h。这张表的顺序就是状态卡的顺序。
+// ffmpeg 排在 yt-dlp 后面：它不是下载后端，是 yt-dlp 合并多流视频的依赖（backendid.h），
+// 供给与升级跟着这套机制走，界面上挂在 yt-dlp 那张卡上说。
 struct ManagedBackend {
     BackendId id;
     QString repository;
@@ -32,6 +35,9 @@ const QList<ManagedBackend> &managedBackends()
         ManagedBackend{BackendId::YtDlp,
                        QStringLiteral("yt-dlp/yt-dlp"),
                        QStringLiteral("yt-dlp.exe")},
+        ManagedBackend{BackendId::Ffmpeg,
+                       QStringLiteral("GyanD/codexffmpeg"),
+                       QStringLiteral("ffmpeg.exe")},
         ManagedBackend{BackendId::WxChannelsDownload,
                        QStringLiteral("ltaoo/wx_channels_download"),
                        QStringLiteral("wx_video_download.exe")},
@@ -50,9 +56,10 @@ const ManagedBackend *descriptorFor(BackendId backend)
 
 // 资产名的判定，按偏好顺序排。前一条命中就用它，不再往下看。
 //
-// 不用通配模式串而用一串谓词：这两个上游的资产命名各有各的历史（yt-dlp 的 Windows
+// 不用通配模式串而用一串谓词：这几个上游的资产命名各有各的历史（yt-dlp 的 Windows
 // 单文件干脆就叫 yt-dlp.exe，与那个没有扩展名的 Linux 版只差一个后缀；wx 后端的名字里
-// 嵌着版本号与架构），一张模式表要么写得比谓词长，要么漏掉一个变体。
+// 嵌着版本号与架构；ffmpeg 上游同一次发行里 zip 与 7z、essentials 与 full 并存），
+// 一张模式表要么写得比谓词长，要么漏掉一个变体。
 QList<std::function<bool(const QString &)>> assetMatchers(BackendId backend)
 {
     switch (backend) {
@@ -73,6 +80,15 @@ QList<std::function<bool(const QString &)>> assetMatchers(BackendId backend)
             [](const QString &name) {
                 return name.startsWith(QLatin1StringView{"wx_video_download_"})
                        && name.endsWith(QLatin1StringView{"_windows_x86_64.zip"});
+            },
+        };
+    case BackendId::Ffmpeg:
+        return {
+            // 后缀钉死 essentials 的 zip：同发行版里还有 full_build（250MB+，多出的编码器
+            // 合并用不上）与 .7z（bsdtar 解不开）。essentials 里的 ffmpeg/ffprobe 是静态构建，
+            // 搬出 bin\ 也不缺兄弟文件。
+            [](const QString &name) {
+                return name.endsWith(QLatin1StringView{"-essentials_build.zip"});
             },
         };
     case BackendId::DouyinDownloader:
@@ -371,6 +387,23 @@ void BackendProvisioner::checkForUpdates()
 void BackendProvisioner::install(BackendId backend)
 {
     startReleaseQuery(backend, /*isInstall=*/true);
+    // 装 yt-dlp 顺带把它的合并依赖也装上：卡上那颗按钮修的是「这条路不能用」，
+    // 而 ffmpeg 缺失同样让视频档整档不能用（2026-11-04 实机：没 ffmpeg 时 yt-dlp
+    // 下完两条流合并不了、仍以 0 退出）。不链这一步，「yt-dlp 装好了但合并不了」
+    // 就要等到下一次启动的 installMissing 才补得上。
+    if (backend == BackendId::YtDlp)
+        ensureFfmpegSupply();
+}
+
+void BackendProvisioner::ensureFfmpegSupply()
+{
+    const int index = supplyIndex(BackendId::Ffmpeg);
+    if (index < 0 || m_jobs.at(index).active)
+        return;
+    const SupplyState state = m_supplies.at(index).state;
+    if (state == SupplyState::NotInstalled || state == SupplyState::Failed
+        || state == SupplyState::UpdateAvailable)
+        startReleaseQuery(BackendId::Ffmpeg, /*isInstall=*/true);
 }
 
 void BackendProvisioner::installMissing()
@@ -580,10 +613,49 @@ bool BackendProvisioner::placeExecutable(BackendId backend,
     }
 
     QFile::remove(archive);
-    if (!QFileInfo::exists(target)) {
+    // wx 的 zip 是平的，解完 executable 就在根上；ffmpeg 上游的 zip 套一层顶层目录
+    // （目录名跟着版本走），executable 在顶层目录的 bin\ 里。两种形状都收得下：
+    if (!collectNestedExecutable(directory, descriptor->executableName)) {
         qWarning() << "解包完没有找到" << target;
         return false;
     }
+    return true;
+}
+
+// 见 provisioning.h 的声明。实现认形状不认版本名：以 executable 为锚往下找，
+// 不假设顶层目录叫什么——上游改一次目录名不该是一次供给事故。
+bool collectNestedExecutable(const QString &directory, const QString &executableName)
+{
+    const QDir root(directory);
+    if (QFileInfo::exists(root.filePath(executableName)))
+        return true;
+
+    QString found;
+    QDirIterator it(directory, {executableName}, QDir::Files, QDirIterator::Subdirectories);
+    if (it.hasNext())
+        found = it.next();
+    if (found.isEmpty())
+        return false;
+
+    // 把 executable 那一目录里的文件整体搬上根：ffprobe 与它同目录，yt-dlp 两个都要认。
+    // 升级时根上躺着旧版同名文件，rename 不覆盖，先删再搬。
+    const QDir sourceDir = QFileInfo(found).absolutePath();
+    const QStringList siblings = sourceDir.entryList(QDir::Files);
+    for (const QString &name : siblings) {
+        const QString destination = root.filePath(name);
+        QFile::remove(destination);
+        if (!QFile::rename(sourceDir.filePath(name), destination)) {
+            qWarning() << "搬不动托管供给的文件:" << sourceDir.filePath(name) << destination;
+            return false;
+        }
+    }
+
+    // 顶层目录（含搬空了的 bin\ 与 doc\、presets\ 这些我们用不着的）整棵删掉：
+    // 升级会解出一个新名字的顶层目录，旧的留着就在托管目录里永远积着。
+    const QString relative = root.relativeFilePath(sourceDir.absolutePath());
+    const QString top = relative.section(QLatin1Char{'/'}, 0, 0);
+    if (top != QLatin1StringView{"."} && !top.startsWith(QLatin1StringView{".."}))
+        QDir(root.filePath(top)).removeRecursively();
     return true;
 }
 

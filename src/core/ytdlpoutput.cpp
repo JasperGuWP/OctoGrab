@@ -381,6 +381,15 @@ QString downloadFailureReason(QStringView backendOutput, const QString &platform
     return QStringLiteral("yt-dlp 没能下完这条内容。稍后再试一次，或换一个后端。");
 }
 
+QString productMissingReason(QStringView backendOutput)
+{
+    if (backendOutput.toString().toLower().contains(
+            QLatin1StringView{"merging of multiple formats but ffmpeg is not installed"}))
+        return QStringLiteral("这台机器上没有 ffmpeg，多流视频合不起来。"
+                              "到设置页看 ffmpeg 的供给状态，供给完成后再试一次。");
+    return QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
+}
+
 QString parseVersionOutput(const QByteArray &output)
 {
     // 包管理器装的 shim 会在版本号前面多打几行告警，所以逐行找，不取第一行。
@@ -422,11 +431,13 @@ QStringList resolveArguments(const QUrl &url)
 QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
-                              const QUrl &url)
+                              const QUrl &url,
+                              const QString &ffmpegLocation)
 {
-    return {
+    QStringList arguments{
         QStringLiteral("--no-playlist"),
-        QStringLiteral("--no-warnings"),
+        // 这里不像解析那样带 --no-warnings：缺 ffmpeg 时「合不起来」只以警告出现、
+        // 进程仍以 0 退出，那条警告是缺产物时唯一的线索，吞了它行上那句就会指错方向。
         // --newline：一行一条进度，不然 QProcess 读到的是被回车覆写的同一行。
         QStringLiteral("--newline"),
         // --print 会把进度整个吞掉，所以走 --print-to-file：进度留在 stdout，
@@ -441,8 +452,15 @@ QStringList downloadArguments(const TierSelection &tier,
         QDir(stagingDirectory).filePath(QStringLiteral("%(id)s.%(ext)s")),
         QStringLiteral("-f"),
         formatSelector(tier),
-        url.toString(),
     };
+    // 合并依赖：不传时 yt-dlp 自己在 PATH 上找 ffmpeg，找不到的机器上多流视频
+    // 「下完了但合不起来」还以 0 退出（2026-11-04 实机）。空串 = 没有托管副本，
+    // 那就让它照旧找 PATH（用户自备的 yt-dlp 配自己的 ffmpeg 是它自己的事）。
+    if (!ffmpegLocation.isEmpty())
+        arguments << QStringLiteral("--ffmpeg-location") << ffmpegLocation;
+    // URL 必须是最后一个：混在中间会被 yt-dlp 当成第二个位置参数。
+    arguments << url.toString();
+    return arguments;
 }
 
 } // namespace octograb::ytdlp

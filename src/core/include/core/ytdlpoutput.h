@@ -57,12 +57,19 @@ FailureKind classifyFailure(QStringView backendOutput);
 QString resolveFailureReason(QStringView backendOutput, const QString &platform);
 QString downloadFailureReason(QStringView backendOutput, const QString &platform);
 
+// 退出码是 0、临时区里却没有产物时的那一句。最常见的原因是没有 ffmpeg、多流合不起来：
+// 那种情况下 yt-dlp 只留一条警告就以 0 退出（2026-11-04 实测，yt-dlp 2026.10.26），
+// 它报回来的产物路径指向一个从未出生的合并输出——不认这个锚点，行上那句就会
+// 怪到临时区头上，把用户指去重试一条永远走不通的路。
+QString productMissingReason(QStringView backendOutput);
+
 // 下载参数，档位到 yt-dlp 参数的翻译在这里。
 // resultFilePath 是 yt-dlp 用 --print-to-file 写最终产物路径的地方——合并多格式时
 // 产物名与扩展名都由 yt-dlp 决定，靠扫目录猜不可靠。
 QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
-                              const QUrl &url);
+                              const QUrl &url,
+                              const QString &ffmpegLocation);
 
 } // namespace octograb::ytdlp

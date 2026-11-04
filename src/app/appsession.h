@@ -248,6 +248,9 @@ private:
     void refreshBackendCards();
     void refreshDouyinEnvironment();
     void probeYtdlpVersion();
+    // 生效的 yt-dlp 路径与托管 ffmpeg 的位置一起递进适配器：两者同属「这次起哪个进程、
+    // 带什么合并依赖」，分开递就会有一条路径忘了刷。
+    void applyYtDlpPaths();
     // 生效的 yt-dlp 路径。全项目只有这一处推导它，取值顺序的理由写在那里。
     QString resolveYtdlpPath() const;
     void applyThemeMode(int mode);

@@ -184,6 +184,36 @@ BackendCard makeYtDlpCard(const QList<BackendSupply> &supplies,
         card.canInstall = !supplyBusy;
         card.canUpdate = supply && supply->state == SupplyState::UpdateAvailable;
     }
+    // 合并依赖 ffmpeg 挂在这张卡上（它不是下载后端，不配自己的卡）：它缺着时视频档
+    // 整档不能用，总得在一个地方说清。只在托管卡上说——用户自备的 yt-dlp 自己在
+    // PATH 上找 ffmpeg，OctoGrab 托管目录里有没有它不关心。
+    if (managedInUse) {
+        if (const BackendSupply *ffmpeg = supplyFor(supplies, BackendId::Ffmpeg)) {
+            const bool ffmpegThere = !ffmpeg->executablePath.isEmpty();
+            const StateText ffmpegState = stateForSupply(*ffmpeg);
+            const bool ffmpegBusy = isBusyState(ffmpegState.key);
+            QVariantMap row;
+            row.insert(QStringLiteral("key"), QStringLiteral("ffmpeg"));
+            row.insert(QStringLiteral("item"), QStringLiteral("合并依赖 ffmpeg"));
+            row.insert(QStringLiteral("state"),
+                       ffmpegThere ? QStringLiteral("ok")
+                                   : ffmpegBusy ? QStringLiteral("unknown")
+                                                : QStringLiteral("missing"));
+            row.insert(QStringLiteral("detail"),
+                       ffmpegThere ? ffmpeg->installedVersion
+                                   : ffmpegBusy ? QStringLiteral("供给中…")
+                                                : (ffmpeg->detail.isEmpty()
+                                                       ? QStringLiteral("没有它多流视频合并不了")
+                                                       : ffmpeg->detail));
+            card.checks.append(row);
+            if (!ffmpegThere && !ffmpegBusy)
+                card.canInstall = true;
+            if (ffmpegBusy && !card.busy) {
+                card.busy = true;
+                card.percent = ffmpeg->percent;
+            }
+        }
+    }
     card.canRecheck = true;
     return card;
 }

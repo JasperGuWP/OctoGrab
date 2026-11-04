@@ -70,6 +70,7 @@ class TstBackendStatus : public QObject
 private slots:
     void cardsComeInAFixedOrder();
     void managedCopyInUseTakesVersionAndStateFromSupply();
+    void ffmpegRowRidesOnTheYtDlpCardOnlyWhereItMatters();
     void overridePathInUseReportsAvailabilityNotSupplyState();
     void managedDownloadIsVisibleEvenWhenAnOverrideIsInUse();
     void missingManagedCopyOffersInstall();
@@ -568,6 +569,52 @@ void TstBackendStatus::modelTranslatesRowToBackendId()
     // 界面递上来的行号可能已经过期（卡片增减过）：认不出来就是认不出来，不猜。
     QVERIFY(!model.backendAt(3).has_value());
     QVERIFY(!model.backendAt(-1).has_value());
+}
+
+// ffmpeg 不是下载后端、不配自己的卡：它缺着时视频档整档不能用，这一行必须在 yt-dlp 卡上
+// 说清，并且把安装按钮点亮。生效的是用户自备 yt-dlp 时整行不出现——那份怎么找 ffmpeg
+// 是它自己的事。
+void TstBackendStatus::ffmpegRowRidesOnTheYtDlpCardOnlyWhereItMatters()
+{
+    const QString managed = QStringLiteral("C:/managed/yt-dlp/yt-dlp.exe");
+    const QList<BackendCard> missing = buildBackendCards(
+        {makeSupply(BackendId::YtDlp, SupplyState::Ready, QStringLiteral("2026.10.26"), QString(),
+                    managed),
+         makeSupply(BackendId::Ffmpeg, SupplyState::NotInstalled, QString())},
+        DouyinEnvironment{}, managed, QStringLiteral("2026.10.26"), true, WeChatProxyStatus{});
+    const BackendCard *card = cardFor(missing, BackendId::YtDlp);
+    QVERIFY(card);
+    QCOMPARE(card->checks.size(), 1);
+    const QVariantMap row = card->checks.first().toMap();
+    QCOMPARE(row.value(QStringLiteral("state")).toString(), QStringLiteral("missing"));
+    QVERIFY(row.value(QStringLiteral("detail")).toString().contains(QStringLiteral("合并")));
+    // 缺着就要有入口：这颗按钮链到 ffmpeg 的供给（appsession 里那一层）。
+    QVERIFY(card->canInstall);
+
+    const QList<BackendCard> there = buildBackendCards(
+        {makeSupply(BackendId::YtDlp, SupplyState::Ready, QStringLiteral("2026.10.26"), QString(),
+                    managed),
+         makeSupply(BackendId::Ffmpeg, SupplyState::Ready, QStringLiteral("9.0.2"), QString(),
+                    QStringLiteral("C:/managed/ffmpeg/ffmpeg.exe"))},
+        DouyinEnvironment{}, managed, QStringLiteral("2026.10.26"), true, WeChatProxyStatus{});
+    const BackendCard *readyCard = cardFor(there, BackendId::YtDlp);
+    QVERIFY(readyCard);
+    QCOMPARE(readyCard->checks.size(), 1);
+    const QVariantMap okRow = readyCard->checks.first().toMap();
+    QCOMPARE(okRow.value(QStringLiteral("state")).toString(), QStringLiteral("ok"));
+    QCOMPARE(okRow.value(QStringLiteral("detail")).toString(), QStringLiteral("9.0.2"));
+    QVERIFY(!readyCard->canInstall);
+
+    // 用户自备的 yt-dlp：整行不出现。
+    const QList<BackendCard> overrideInUse = buildBackendCards(
+        {makeSupply(BackendId::YtDlp, SupplyState::Ready, QStringLiteral("2026.10.26"), QString(),
+                    managed),
+         makeSupply(BackendId::Ffmpeg, SupplyState::NotInstalled, QString())},
+        DouyinEnvironment{}, QStringLiteral("D:/tools/yt-dlp.exe"), QStringLiteral("2026.10.26"),
+        true, WeChatProxyStatus{});
+    const BackendCard *overrideCard = cardFor(overrideInUse, BackendId::YtDlp);
+    QVERIFY(overrideCard);
+    QVERIFY(overrideCard->checks.isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstBackendStatus)

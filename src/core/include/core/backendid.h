@@ -11,6 +11,9 @@ enum class BackendId {
     YtDlp,
     DouyinDownloader,
     WxChannelsDownload,
+    // 不是下载后端：yt-dlp 的合并依赖，只进托管供给（provisioning.h）与设置页那张 yt-dlp 卡。
+    // 它永远不写进出处——出处记的是「实际取回字节的那个后端」，ffmpeg 没取过任何字节。
+    Ffmpeg,
 };
 
 // 后端名就是上游项目名。它是 sidecar 里出处的持久化形式，也是界面上徽章显示的名字，

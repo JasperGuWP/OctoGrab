@@ -15,6 +15,8 @@ namespace octograb {
 
 // 后端供给（ADR-0003 的自动那一半）：yt-dlp 与 wx_channels_download 都是上游发行的
 // Windows 可执行文件，由 OctoGrab 拉取、装进托管目录、并按上游的新发行版升级。
+// ffmpeg 也走这套机制，但它不是下载后端：它是 yt-dlp 合并多流视频的依赖，
+// 界面上挂在 yt-dlp 那张卡上说（backendid.h 里它不进出处）。
 // douyin-downloader 不在这里——它由用户自备（ADR-0003），环境检测在 douyinenvironment.h。
 
 // ---- 发行版解析：纯函数，用录制的真实 GitHub 响应测，测试不联网 ----
@@ -69,6 +71,13 @@ QString defaultBackendRoot();
 // 磁盘上再同名就省掉一张映射表。
 QString managedBackendDirectory(const QString &backendRoot, BackendId backend);
 
+// zip 解包后的归置：executable 还在顶层目录里时（Gyan ffmpeg 的 zip 是
+// 顶层目录\bin\ffmpeg.exe，wx 的 zip 是平的），把它所在目录的文件整体搬上托管根、
+// 再删掉顶层目录（升级会解出新名字的顶层目录，旧的不清就永远积着）。
+// 已经在根上时什么都不做返回 true；整棵树里都找不到返回 false。
+// 单独成函数是为了不靠 115MB 的真 zip 也能测这个形状处理。
+bool collectNestedExecutable(const QString &directory, const QString &executableName);
+
 // ---- 下载接缝 ----
 
 // 真实实现走 QNetworkAccessManager（networktransfer.h），测试里换成按脚本给字节的假件。
@@ -78,8 +87,8 @@ class HttpTransfer : public QObject
 public:
     using QObject::QObject;
 
-    // 取 url 的整个响应体。不做流式落盘：最大的资产 37MB，落盘就要处理半个文件、
-    // 续传与磁盘满，v0.1 不值得；代价是下载期间峰值内存多这么大一块。
+    // 取 url 的整个响应体。不做流式落盘：最大的资产是 ffmpeg 的 zip（约 115MB），落盘就要
+    // 处理半个文件、续传与磁盘满，v0.1 不值得；代价是下载期间峰值内存多这么大一块。
     virtual void get(const QUrl &url) = 0;
 
 signals:
@@ -119,7 +128,8 @@ struct BackendSupply {
     int percent = -1;
 };
 
-// 供给的执行者。它只管两个托管后端，也不知道路由与媒体库：
+// 供给的执行者。它只管托管表里那几个供给（yt-dlp、ffmpeg、wx_channels_download），
+// 也不知道路由与媒体库：
 // "哪个后端现在能用"由 AppSession 把这里的结论与用户覆盖的路径合起来判。
 class BackendProvisioner : public QObject
 {
@@ -162,6 +172,8 @@ private:
 
     void startReleaseQuery(BackendId backend, bool isInstall);
     void applyRelease(BackendId backend, const QByteArray &releaseJson);
+    // 装 yt-dlp 时链一步：合并依赖 ffmpeg 缺着或有过期版本就一起装/升。
+    void ensureFfmpegSupply();
     void startAssetDownload(BackendId backend, const ReleaseAsset &asset);
     void finishInstall(BackendId backend, const QByteArray &payload, const ReleaseAsset &asset);
     void fail(BackendId backend, const QString &detail);

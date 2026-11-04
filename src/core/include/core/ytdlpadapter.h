@@ -19,7 +19,10 @@ class YtDlpAdapter : public BackendAdapter
 public:
     // 可执行文件位置由设置项手动指定（本票没有自动供给，那是票 07）；
     // 临时区也由外面给：产物落哪儿不该由适配器自己决定。
-    YtDlpAdapter(QString executablePath, QString stagingDirectory, QObject *parent = nullptr);
+    YtDlpAdapter(QString executablePath,
+                 QString ffmpegLocation,
+                 QString stagingDirectory,
+                 QObject *parent = nullptr);
 
     BackendId id() const override;
     bool accepts(const QUrl &url) const override;
@@ -32,6 +35,9 @@ public:
     // 已经起来的进程不受影响（它们的程序名早就传给了系统），改的是下一次起哪个。
     void setExecutablePath(const QString &executablePath);
     const QString &executablePath() const;
+    // 托管 yt-dlp 配托管 ffmpeg 时由 AppSession 递进来；下载参数会带上
+    // --ffmpeg-location，合流不再依赖用户 PATH 上碰巧有没有 ffmpeg。
+    void setFfmpegLocation(const QString &path);
 
 private:
     // 建好进程、填上程序与参数，但不 start()：调用方连完信号再启动，
@@ -39,6 +45,7 @@ private:
     QProcess *prepareProcess(const QStringList &arguments);
 
     QString m_executablePath;
+    QString m_ffmpegLocation;
     QString m_stagingDirectory;
 };
 
