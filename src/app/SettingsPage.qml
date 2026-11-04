@@ -71,7 +71,10 @@ Item {
         id: folderDialog
 
         onAccepted: {
-            const path = selectedFile.toString().replace(/^file:\/*/, "")
+            // FolderDialog 的选中结果是 selectedFolder；selectedFile 是 FileDialog 的属性，
+            // 在这里是未定义标识符，onAccepted 会抛 ReferenceError 而把选中的目录丢掉。
+            // 目录 URL 恒以 / 结尾，去掉尾斜杠再交给会话，避免与已存路径比出假差异。
+            const path = selectedFolder.toString().replace(/^file:\/*/, "").replace(/\/+$/, "")
             if (page.folderPurpose === "library")
                 page.session.setLibraryDirectory(path)
             else if (page.folderPurpose === "douyin")
