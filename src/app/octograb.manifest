@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  OctoGrab 的发布 manifest。核心一条是 requestedExecutionLevel=asInvoker：
+  主程序始终以普通权限跑（下载、入库都不需要管理员），微信那一路只有装根证书那一步
+  经 ShellExecuteExW 的 "runas" 单独提权 certutil（见 src/core/wechatadapter.cpp），
+  那一下才弹 UAC。若这里写成 requireAdministrator，每次启动都会弹 UAC、整程序提权，
+  反而让"只有装证书才提权"这个契约失真。其余几项是 Windows 桌面发布的常规声明。
+-->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="OctoGrab" version="0.1.0.0"/>
+
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 与 Windows 11 共用这一个 GUID。声明了它，系统才按 Win10/11 的
+           行为对待本进程（版本探测、PerMonitorV2 等都以此为前提）。 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <!-- 与 Qt 6 的默认一致：PerMonitorV2。写进 manifest 是为了在进程起来那一刻就生效，
+           不必等 QGuiApplication 运行时再设，避免多屏拖拽时的一次重排闪动。 -->
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <!-- 库目录可以被放到很深的用户路径下，超 260 字符的路径要能读写。 -->
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+</assembly>

@@ -17,6 +17,7 @@
 - 全部测试：`scripts\devenv.bat ctest --preset msvc-ninja`
 - 单个测试（看逐条断言输出）：`scripts\devenv.bat ctest --test-dir build/msvc-ninja -R tst_applicationservice -V`
 - 运行 GUI：`build\msvc-ninja\octograb.exe`（同样要在 devenv 环境里，Qt DLL 才在 PATH 上）
+- 打包发布：`scripts\devenv.bat scripts\package.bat` → `out\OctoGrab-win64\`（单目录，含 Qt 运行时与 app-local MSVC 运行库，解压即运行）与同名 zip。发布包本身不依赖 devenv / Qt / Python。
 - VS 2026 里 F5 调 GUI：直接打开本文件夹，配置选 `msvc-ninja`、启动项选 octograb。前提是机器级
   环境已备：系统变量 `CMAKE_PREFIX_PATH` 与系统 PATH 里的 Qt bin（不走 devenv 的入口靠它们）。
   若调试目标列表空白或报 `LNK1104 kernel32.lib`：是 VsDevCmd 崩了、LIB 没注入进去，先查系统

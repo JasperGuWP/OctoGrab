@@ -36,3 +36,16 @@ target_link_libraries(octograb PRIVATE
     octograb_ui
     octograb_core
 )
+
+# 发布 manifest：把执行级别钉成 asInvoker（只有微信装证书那一步单独提权），
+# 并声明 Win10/11、PerMonitorV2、长路径。理由写在文件里。MSVC 认 .manifest 源，
+# 会把它并进 exe 内嵌的那份。
+target_sources(octograb PRIVATE octograb.manifest)
+
+# 单目录发布：`cmake --install <build> --prefix <stage>` 把 octograb.exe 放到包根，
+# 剩下的 Qt 运行时由 scripts/package.bat 调 windeployqt 补齐（见该脚本）。
+install(TARGETS octograb RUNTIME DESTINATION .)
+
+# 包里留一张自述版本，解压出来就知道这是哪一版。CMAKE_INSTALL_PREFIX 转义后在
+# 安装期求值，才会跟着 --prefix 走，而不是写死 configure 时的前缀。
+install(CODE "file(WRITE \"\${CMAKE_INSTALL_PREFIX}/version.txt\" \"OctoGrab ${PROJECT_VERSION}\n\")")
