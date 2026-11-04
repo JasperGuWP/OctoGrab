@@ -19,6 +19,7 @@ TestCase {
     TextField { id: textField }
     ComboBox { id: comboBox; model: ListModel { ListElement { text: "1080p · 245 MB" } } }
     CheckBox { id: checkBox; text: "已勾选"; checked: true }
+    IconButton { id: iconButtonDemo; glyph: Theme.iconCheck }
     ProgressBar { id: progressBar; value: 0.35 }
     ScrollBar { id: scrollBar; orientation: Qt.Vertical; size: 0.4; position: 0.2; policy: ScrollBar.AlwaysOn }
 
@@ -27,6 +28,9 @@ TestCase {
     MenuItem { id: menuItemRest; text: "douyin-downloader" }
     MenuItem { id: menuItemChecked; text: "yt-dlp"; checkable: true; checked: true }
     MenuItem { id: menuItemDisabled; text: "wx_channels_download"; enabled: false }
+
+    // 对话框进出 Transition 的断言对象：slow 档不许再当死 token（只有定义与断言、零控件用）。
+    Dialog { id: dialogDemo; title: "删除这条？" }
 
     Item { id: ringTarget; width: 100; height: Theme.controlHeight }
     FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
@@ -239,7 +243,9 @@ TestCase {
 
         // focus：环显形，宿主边框仍是 1px（不许靠加粗表达焦点）
         surface.focused = true
-        compare(surface.ring.opacity, 1)
+        // 环走补间：同一轮事件循环里 opacity 还该停在 0，硬切会当场变 1。
+        compare(surface.ring.opacity, 0, "焦点环必须淡入，不许硬切")
+        tryVerify(function () { return surface.ring.opacity === 1 })
         compare(surface.ring.border.width, Theme.focusRingWidth)
         compare(surface.border.width, Theme.borderWidth)
 
@@ -275,7 +281,7 @@ TestCase {
         // focus
         buttonPrimary.forceActiveFocus(Qt.TabFocusReason)
         tryVerify(function () { return buttonPrimary.visualFocus })
-        compare(primary.ring.opacity, 1)
+        tryVerify(function () { return primary.ring.opacity === 1 })
         compare(primary.ring.border.width, Theme.borderWidth * 2, "环是 2px 描边")
         compare(primary.ring.width, primary.width + (Theme.focusRingOffset + Theme.focusRingWidth) * 2,
                 "环要比宿主外扩 offset+width 一圈")
@@ -283,7 +289,7 @@ TestCase {
         compare(primary.border.width, Theme.borderWidth, "焦点不许靠加粗边框表达")
         buttonPrimary.focus = false
         tryVerify(function () { return !buttonPrimary.visualFocus })
-        compare(primary.ring.opacity, 0)
+        tryVerify(function () { return primary.ring.opacity === 0 })
 
         // disabled
         buttonPrimary.enabled = false
@@ -299,7 +305,7 @@ TestCase {
         compare(field.ring.opacity, 0)
         textField.forceActiveFocus()
         tryVerify(function () { return textField.activeFocus })
-        compare(field.ring.opacity, 1)
+        tryVerify(function () { return field.ring.opacity === 1 })
         textField.focus = false
     }
 
@@ -312,6 +318,7 @@ TestCase {
         compare([Theme.focusRingWidth, Theme.focusRingOffset], [2, 2])
         compare([Theme.durationFast, Theme.durationBase, Theme.durationSlow], [120, 180, 240])
         compare(Theme.easingBezier, [0.2, 0, 0, 1])
+        compare([Theme.pressScale, Theme.dialogEnterScale], [0.96, 0.98])
         compare([Theme.fontSizeMeta, Theme.fontSizeBody, Theme.fontSizeSection,
             Theme.fontSizePageTitle, Theme.fontSizeDisplay], [12, 14, 16, 20, 24])
         compare([Theme.fontWeightRegular, Theme.fontWeightSemibold], [400, 600])
@@ -419,19 +426,73 @@ TestCase {
         compare(menuItemRest.indicator.text, "")
 
         // 选中项的底是 accent.muted，静置项透明：菜单里当前选的是哪一个要一眼看得出。
+        // 选中是持久底色，留在底上；瞬时的按下/高亮走叠加层淡入，不直接换 color。
         verify(Qt.colorEqual(menuItemChecked.background.color, Theme.accentMuted))
         compare(menuItemRest.background.color.a, 0, "静置的菜单项不许有底")
         compare(menuItemRest.background.radius, Theme.radiusSm)
+        compare(menuItemRest.background.overlay.opacity, 0)
 
         // 按下与高亮用按钮那套 invisible 叠加色，与 ComboBox 的下拉项同源。
         menuItemRest.down = true
-        verify(Qt.colorEqual(menuItemRest.background.color, Theme.buttonInvisibleBgActive))
+        compare(menuItemRest.background.overlay.opacity, 0, "高亮必须淡入，不许硬切")
+        tryVerify(function () { return menuItemRest.background.overlay.opacity === 1 })
+        verify(Qt.colorEqual(menuItemRest.background.overlay.color, Theme.buttonInvisibleBgActive))
         menuItemRest.down = false
+        tryVerify(function () { return menuItemRest.background.overlay.opacity === 0 })
 
         verify(Qt.colorEqual(menuItemDisabled.contentItem.color, Theme.fgDisabled))
 
         // 命中区下限 24：菜单项比它矮就点不准。
         verify(menuItemRest.implicitHeight >= Theme.hitAreaIcon,
                "菜单项高 " + menuItemRest.implicitHeight + " < " + Theme.hitAreaIcon)
+    }
+
+    // 按压只缩 contentItem 与 background 两个子项：Control 自身 scale 必须恒为 1。
+    // 探针实测整控件 scale 会让命中区跟着变换收缩（0.98 档左右各让 0.52px、上下各 0.32px，
+    // 0.97 档 0.78 / 0.48px），最外圈那不到半像素的点击会被吞；只缩子项则命中区零变化。
+    function test_press_scale_is_children_only() {
+        compare(buttonPrimary.scale, 1)
+        compare(iconButtonDemo.scale, 1)
+
+        buttonPrimary.down = true
+        compare(buttonPrimary.contentItem.scale, 1, "补间没起步时子项还该是 1，硬缩会跳过回弹")
+        tryVerify(function () { return buttonPrimary.contentItem.scale === Theme.pressScale })
+        tryVerify(function () { return buttonPrimary.background.scale === Theme.pressScale })
+        compare(buttonPrimary.scale, 1, "Control 自身几何不许动：命中区会跟着缩")
+        buttonPrimary.down = false
+        tryVerify(function () { return buttonPrimary.contentItem.scale === 1 })
+        tryVerify(function () { return buttonPrimary.background.scale === 1 })
+
+        iconButtonDemo.down = true
+        tryVerify(function () { return iconButtonDemo.contentItem.scale === Theme.pressScale })
+        tryVerify(function () { return iconButtonDemo.background.scale === Theme.pressScale })
+        compare(iconButtonDemo.scale, 1, "图标按钮 24×24 的命中区更经不起缩")
+        iconButtonDemo.down = false
+        tryVerify(function () { return iconButtonDemo.contentItem.scale === 1 })
+    }
+
+    // 勾选形淡入 fast：方块本来就在淡，勾不能再走 visible 硬切（同一个组件两条时间轴）。
+    function test_check_glyph_fades() {
+        compare(checkBox.checkState, Qt.Checked)
+        compare(checkBox.checkGlyph.opacity, 1)
+
+        checkBox.checked = false
+        compare(checkBox.checkGlyph.opacity, 1, "勾必须淡出，不许硬切")
+        tryVerify(function () { return checkBox.checkGlyph.opacity === 0 })
+
+        checkBox.checked = true
+        tryVerify(function () { return checkBox.checkGlyph.opacity === 1 })
+    }
+
+    // 弹出层进出都要有 Transition：对话框走 slow 加 scale，菜单与下拉走 base 只做 opacity。
+    // slow / base 两档不许再当死 token（只有定义与断言、零控件用）。
+    function test_popup_enter_exit_are_wired() {
+        verify(dialogDemo.enter !== null, "对话框必须有进场 Transition")
+        verify(dialogDemo.exit !== null, "退场也要有：只进不出的对话框关起来是硬切")
+
+        verify(menu.enter !== null, "菜单必须有进场 Transition：就地展开不许硬切")
+        verify(menu.exit !== null, "菜单退场也要有")
+        verify(comboBox.popup.enter !== null, "下拉必须有进场 Transition")
+        verify(comboBox.popup.exit !== null, "下拉退场也要有")
     }
 }

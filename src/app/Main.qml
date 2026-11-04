@@ -55,9 +55,22 @@ Window {
         id: settingsPage
 
         anchors.fill: parent
-        visible: window.settingsVisible
+        // 推入/推出而不是 visible 硬切（ui.md「动效」）：整页是不透明大幅面，从右边缘
+        // 平移进出，主区反向让 space6 做视差；不透明对不透明，没有交叉淡入的重影。
+        // z 抬到主区上面才推得动它。仍然不用 Loader：设置页里有正在飞的下载进度与
+        // 环境探针，每次进出都重建一遍会把它们打断（屏幕骨架 6 的同一条理由）。
+        z: 1
+        enabled: window.settingsVisible
         session: app
         onBackClicked: window.settingsVisible = false
+
+        transform: Translate {
+            x: window.settingsVisible ? 0 : window.width
+
+            Behavior on x {
+                NumberAnimation { duration: Theme.durationSlow; easing.bezierCurve: Theme.easingBezier }
+            }
+        }
     }
 
     // 页面级标签。字号五档、行高五档、字体族与混排开关每条都要写一遍，
@@ -80,7 +93,17 @@ Window {
 
         anchors.fill: parent
         spacing: 0
-        visible: !window.settingsVisible
+        // 设置页推入时主区反向让 space6 做视差，换页才有方向感；主区不淡出——
+        // 两页都是不透明大幅面，交叉淡入会重影。设置页开着时主区不可点也不可 Tab 进。
+        enabled: !window.settingsVisible
+
+        transform: Translate {
+            x: window.settingsVisible ? -Theme.space6 : 0
+
+            Behavior on x {
+                NumberAnimation { duration: Theme.durationSlow; easing.bezierCurve: Theme.easingBezier }
+            }
+        }
 
         // ---- 粘贴入口 ----
         //

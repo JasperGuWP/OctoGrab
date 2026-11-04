@@ -19,6 +19,17 @@ Basic.Button {
             : danger ? Theme.dangerFg
             : Theme.fgMuted
 
+    // 与 Button 同一套按压手感：只缩两个子项，24×24 的命中区更经不起整控件缩放。
+    // 不能是 readonly：Behavior 在补间期间要往这个属性里写值。
+    property real pressAmount: down ? Theme.pressScale : 1
+
+    Behavior on pressAmount {
+        NumberAnimation {
+            duration: down ? Theme.durationFast : Theme.durationBase
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
+
     implicitWidth: Theme.hitAreaIcon
     implicitHeight: Theme.hitAreaIcon
     padding: 0
@@ -30,6 +41,8 @@ Basic.Button {
         color: control.glyphColor
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
+        scale: control.pressAmount
+        transformOrigin: Item.Center
     }
 
     background: ControlSurface {
@@ -44,5 +57,7 @@ Basic.Button {
         pressed: control.down
         interactive: control.enabled
         focused: control.visualFocus
+        scale: control.pressAmount
+        transformOrigin: Item.Center
     }
 }

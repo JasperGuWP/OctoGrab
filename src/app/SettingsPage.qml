@@ -33,6 +33,14 @@ Item {
     implicitWidth: content.implicitWidth
     implicitHeight: content.implicitHeight
 
+    // 整幅底自己出：换页是推入/推出，主区留在底下做视差层（ui.md「动效」），
+    // 这一页任何一处透明缝隙都会把主区漏上来。与 Dialog / 弹层面板同一条规矩：
+    // 全幅面自己 owning 自己的底。
+    Rectangle {
+        anchors.fill: parent
+        color: Theme.canvasDefault
+    }
+
     component SectionTitle: Text {
         color: Theme.fgDefault
         font.family: Theme.fontFamilyUi

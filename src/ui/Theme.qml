@@ -159,6 +159,12 @@ QtObject {
     readonly property int durationBase: 180
     readonly property int durationSlow: 240
     readonly property var easingBezier: [0.2, 0, 0, 1]
+    // 按压只缩 contentItem 与 background 两个子项、对话框进场从这档起。
+    // 两档不一样大是有原因的：感知阈值按像素算不按百分比算。400px 宽的对话框缩 2% 是
+    // 8px 位移，看得见；32px 高的按钮缩 2% 只有 0.64px，看不见——首版取 0.98 就是
+    // 这么变成"没有动画"的。按钮取 0.96（52×32 → 约 49.9×30.7，1.3px 位移）才过阈值。
+    readonly property real pressScale: 0.96
+    readonly property real dialogEnterScale: 0.98
 
     // ---- 底、字、边框 ----
     //

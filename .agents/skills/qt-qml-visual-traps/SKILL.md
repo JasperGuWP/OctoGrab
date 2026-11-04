@@ -81,6 +81,12 @@ description: Qt 6.8 QML 视觉层已实测确认的陷阱与验证手法——�
   `offset + width`（=4），圆角同样加 4 才与宿主同心。
 - 悬停/按压别给 `color` 做补间（契约只允许动 opacity 与 transform）：底色画 rest 色，
   上面叠一层 hover/active 色，动它的 `opacity`。
+- **`Behavior` 不能挂在 `readonly` 属性上**：补间期间 Behavior 要往属性里写值，
+  `readonly property real x` 配 `Behavior on x` 编译期报
+  `Invalid property assignment: "x" is a read-only property`。坑在报错位置：
+  第一现场是被 import 的模块内部（`qrc:/qt/qml/OctoGrab/UI/Button.qml:49`），
+  而消费方测试只给一句 `Type Button unavailable` + 自己文件的行号，整个模块的类型
+  一起消失。看到 "Type X unavailable" 先去翻被 import 模块自己的编译错误，别在消费方找。
 - `MultiEffect` 没有 `shadowOnly`，而且**阴影很容易整圈画不出来**（本机 Windows + D3D11 实测）：
   `anchors.fill` 钉死尺寸时 `autoPaddingEnabled`（默认开）想按 `blurMax` 自己撑 item，两者打架，
   阴影被裁没；关掉 autoPadding 手工给 `paddingRect` 会出一圈硬边；`anchors.centerIn` 交给

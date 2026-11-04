@@ -27,6 +27,9 @@ Basic.CheckBox {
 
     readonly property bool on: checkState !== Qt.Unchecked
 
+    // 勾形开出来给契约测试：淡入是契约，机器要能盯着它（与 ControlSurface 开 overlay / ring 同一个做法）。
+    readonly property alias checkGlyph: checkGlyphText
+
     indicator: ControlSurface {
         implicitWidth: Theme.indicatorSize
         implicitHeight: Theme.indicatorSize
@@ -55,13 +58,20 @@ Basic.CheckBox {
         }
 
         // 勾走图标字体的字形，不走 icon.source（ui.md：icon.name 在 Windows 上静默空白）。
+        // 淡入淡出而不是 visible 开关：方块本来就在淡，勾硬切就是同一个组件两条时间轴。
         Text {
+            id: checkGlyphText
+
             anchors.centerIn: parent
             text: Theme.iconCheck
             font.family: Theme.fontFamilyIcon
             font.pixelSize: Theme.fontSizeMeta
             color: control.enabled ? Theme.fgOnEmphasis : Theme.fgDisabled
-            visible: control.checkState === Qt.Checked
+            opacity: control.checkState === Qt.Checked ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+            }
         }
 
         Rectangle {
@@ -70,7 +80,11 @@ Basic.CheckBox {
             height: Theme.indicatorDashThickness
             radius: Theme.radiusFull
             color: control.enabled ? Theme.fgOnEmphasis : Theme.fgDisabled
-            visible: control.checkState === Qt.PartiallyChecked
+            opacity: control.checkState === Qt.PartiallyChecked ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+            }
         }
     }
 
