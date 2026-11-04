@@ -692,9 +692,11 @@ void AppSession::startDouyinCookieLogin()
         return;
     }
     // 那个终端窗口不归本程序管，什么时候登录完只有人知道，所以这里只说"已经拉起来了"，
-    // 不装作能等到结果。
+    // 不装作能等到结果。终端里只有 ASCII 步骤（cmd 解析不了 .bat 里的 UTF-8 中文），
+    // 中文的分步说明放在这句通知里，尤其是"登录完要回终端按回车"——不按就不写 cookie。
     emit cookieLoginStarted();
-    setSettingsNotice(QStringLiteral("登录终端已经打开。按它的提示扫码，完成后回这里点「重新检测」。"));
+    setSettingsNotice(QStringLiteral("登录终端已经打开：在浏览器里扫码登录，然后回到那个终端按一次回车"
+                                     "（不按回车 cookie 不会写入）。等它打印 Saved 再关窗，回这里点「重新检测」。"));
 }
 
 void AppSession::setYtdlpOverride(const QString &path)

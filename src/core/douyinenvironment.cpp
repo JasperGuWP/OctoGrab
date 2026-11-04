@@ -12,6 +12,8 @@
 #include <QProcessEnvironment>
 #include <QStandardPaths>
 
+#include <string>
+
 #ifdef Q_OS_WIN
 #include <windows.h>
 #endif
@@ -442,17 +444,29 @@ QStringList douyinSetupCommands(const DouyinEnvironment &environment)
 QString cookieLoginBatchScript(const QString &douyinDirectory, const QString &pythonExecutable)
 {
     // 上游按相对路径找它自己的 config/cookies.json 与模块，所以第一件事是切到仓库根。
-    // chcp 65001 让终端按 UTF-8 显示：不然简体中文 Windows 上这几行 echo 是乱码。
+    //
+    // 全文保持 ASCII：cmd.exe 按 OEM 代码页解析 .bat，UTF-8 中文行即使先 chcp 65001 也会被
+    // 它按错行边界、把半句中文当命令执行（实测）。中文的分步说明改由设置页那句通知给
+    // （appsession.startDouyinCookieLogin），终端里只留 ASCII 的硬步骤。
+    //
+    // 上游的 cookie_fetcher 开浏览器后阻塞在 input()：登录完必须回这个终端按一次回车才写
+    // cookie，所以把 Enter 写进步骤，并在上游退出后按退出码给一句结论，别让用户猜。
     return QStringLiteral("@echo off\r\n"
-                          "chcp 65001 >nul\r\n"
                           "title OctoGrab - douyin-downloader cookie\r\n"
                           "cd /d \"%1\"\r\n"
-                          "echo OctoGrab: 正在拉起 douyin-downloader 的 cookie 登录。\r\n"
-                          "echo 按上游的提示扫码，跑完这个窗口会停住。\r\n"
+                          "echo OctoGrab: launching douyin-downloader cookie login.\r\n"
+                          "echo   1) Log in / scan in the browser window that opens.\r\n"
+                          "echo   2) Once the homepage shows you are logged in, come back HERE and press Enter.\r\n"
+                          "echo   3) Wait for the Saved ... cookies line, then close this window.\r\n"
+                          "echo Without that Enter the cookie is NOT written; closing early loses the login.\r\n"
                           "echo.\r\n"
                           "\"%2\" -m tools.cookie_fetcher --config config.yml\r\n"
                           "echo.\r\n"
-                          "echo 登录结束后回到 OctoGrab 点「重新检测」。\r\n"
+                          "if errorlevel 1 (\r\n"
+                          "    echo [OctoGrab] cookie NOT saved: read the error above; keep the browser on the logged-in page, then press Enter here.\r\n"
+                          ") else (\r\n"
+                          "    echo [OctoGrab] cookie written to config/cookies.json. Back in OctoGrab, click re-check.\r\n"
+                          ")\r\n"
                           "pause\r\n")
         .arg(QDir::toNativeSeparators(QDir(douyinDirectory).absolutePath()),
              QDir::toNativeSeparators(QFileInfo(pythonExecutable).absoluteFilePath()));
@@ -486,16 +500,43 @@ QString startCookieLogin(const QString &douyinDirectory, const QString &pythonEx
     script.write(cookieLoginBatchScript(douyinDirectory, pythonExecutable).toUtf8());
     script.close();
 
-    auto *process = new QProcess;
 #ifdef Q_OS_WIN
-    // QProcess::startDetached 会带 CREATE_NO_WINDOW（GUI 程序启子进程的默认做法），
-    // 那样终端就不出现——而登录是扫码交互，看不见终端就没法登录。
-    // 所以要显式换一个新控制台，并且让 cmd 在脚本跑完后自己退出（pause 已经把窗口留住）。
-    process->setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments *arguments) {
-        arguments->flags &= ~CREATE_NO_WINDOW;
-        arguments->flags |= CREATE_NEW_CONSOLE;
-    });
-#endif
+    // QProcess 会把子进程的标准句柄换成它自己的管道（STARTF_USESTDHANDLES）。即使再加
+    // CREATE_NEW_CONSOLE，新控制台也收不到一行输出、键盘也送不进上游阻塞着的 input()：
+    // 终端一片空白、回车永远等不到，cookie 就永远不写——正是"登录完没推送"的报障症状。
+    // 所以这里不走 QProcess：直接 CreateProcess 且不设 STARTF_USESTDHANDLES，让 cmd 与
+    // python 的标准句柄就是新控制台本身——看得见提示、按得动回车。
+    const QString systemRoot =
+        qEnvironmentVariable("SystemRoot", QStringLiteral("C:\\Windows"));
+    const QString cmdPath =
+        QDir(systemRoot).filePath(QStringLiteral("System32\\cmd.exe"));
+    STARTUPINFOW startupInfo{};
+    startupInfo.cb = sizeof(startupInfo);
+    PROCESS_INFORMATION processInfo{};
+    std::wstring commandLine =
+        QStringLiteral("\"%1\" /c \"%2\"")
+            .arg(QDir::toNativeSeparators(cmdPath), QDir::toNativeSeparators(scriptPath))
+            .toStdWString();
+    if (!CreateProcessW(nullptr,
+                        commandLine.data(),
+                        nullptr,
+                        nullptr,
+                        FALSE,
+                        CREATE_NEW_CONSOLE,
+                        nullptr,
+                        nullptr,
+                        &startupInfo,
+                        &processInfo)) {
+        qWarning() << "登录终端起不来:" << GetLastError();
+        return QStringLiteral("登录终端起不来。手动在 %1 里跑一次 cookie 登录。")
+            .arg(QDir::toNativeSeparators(douyinDirectory));
+    }
+    // 窗口关掉之前这个进程一直活着，但我们不等它：登录是人的节奏，句柄交还系统即可。
+    CloseHandle(processInfo.hThread);
+    CloseHandle(processInfo.hProcess);
+    return {};
+#else
+    auto *process = new QProcess;
     process->setProgram(QStringLiteral("cmd.exe"));
     process->setArguments({QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
 
@@ -518,6 +559,7 @@ QString startCookieLogin(const QString &douyinDirectory, const QString &pythonEx
             .arg(QDir::toNativeSeparators(douyinDirectory));
     }
     return {};
+#endif
 }
 
 DouyinEnvironmentProbe::DouyinEnvironmentProbe(QObject *parent)

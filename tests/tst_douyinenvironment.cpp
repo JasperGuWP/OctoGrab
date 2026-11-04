@@ -321,6 +321,11 @@ void TstDouyinEnvironment::cookieLoginScriptRunsFetcherFromUpstreamRoot()
     QVERIFY(script.contains(QStringLiteral(".venv\\Scripts\\python.exe")));
     // 终端要停在结果上：登录是扫码交互，窗口一闪而过等于没给出反馈。
     QVERIFY(script.contains(QStringLiteral("pause")));
+    // 上游开浏览器后阻塞在 input()：不回终端按回车就不写 cookie。这一步必须写进终端提示
+    // （用户报障过"登录完没推送"）。批处理保持 ASCII（cmd 解析不了 .bat 里的 UTF-8 中文），
+    // 所以这里认 ASCII 的 Enter 步骤与退出码结论。
+    QVERIFY(script.contains(QStringLiteral("press Enter")));
+    QVERIFY(script.contains(QStringLiteral("errorlevel")));
 }
 
 void TstDouyinEnvironment::preferredPythonChoosesTheVenvInsideTheDirectory()
