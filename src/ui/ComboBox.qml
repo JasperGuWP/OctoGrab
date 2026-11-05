@@ -19,7 +19,6 @@ Basic.ComboBox {
     rightPadding: Theme.space2 + (mirrored ? 0 : Theme.indicatorSize + Theme.space1)
     verticalPadding: Theme.space1
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true
@@ -112,7 +111,6 @@ Basic.ComboBox {
                 anchors.verticalCenter: parent.verticalCenter
                 text: entry.detail
                 visible: text.length > 0
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true

@@ -52,7 +52,6 @@ Item {
         width: Theme.metadataColumnWidth
         horizontalAlignment: Text.AlignRight
         color: Theme.fgMuted
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeMeta
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
@@ -179,7 +178,6 @@ Item {
             text: row.speedText
             visible: row.downloading
             color: Theme.fgMuted
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
             // 速度是数字列，等宽字形才不会每跳一次数字就晃一下。
@@ -211,7 +209,6 @@ Item {
             // 一起冲淡，而契约要求那个徽章是看得见的标记。
             // 不划线、不加边框：12px 中文划掉会糊成一条线。
             color: row.inLibrary ? Theme.fgMuted : Theme.fgDefault
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true
@@ -254,7 +251,6 @@ Item {
                         anchors.centerIn: parent
                         text: qsTr("已处理")
                         color: Theme.fgOnEmphasis
-                        font.family: Theme.fontFamilyUi
                         font.pixelSize: Theme.fontSizeMeta
                         font.weight: Theme.fontWeightRegular
                         font.contextFontMerging: true
@@ -293,7 +289,6 @@ Item {
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.author
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -313,7 +308,6 @@ Item {
             visible: row.failed && row.failureReason.length > 0
             text: row.failureReason
             color: Theme.dangerFg
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true

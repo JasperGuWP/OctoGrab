@@ -10,7 +10,6 @@ Basic.TextField {
     leftPadding: Theme.space2
     rightPadding: Theme.space2
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true

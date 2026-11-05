@@ -63,7 +63,6 @@ T.AbstractButton {
                     // 「视频号」这个前缀是芯片自己带的：工具条上光写"已停止"看不出停的是什么。
                     text: qsTr("视频号 %1").arg(chip.stateLabel)
                     color: chip.toneFg
-                    font.family: Theme.fontFamilyUi
                     font.pixelSize: Theme.fontSizeMeta
                     font.weight: Theme.fontWeightSemibold
                     font.contextFontMerging: true

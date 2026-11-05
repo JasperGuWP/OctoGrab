@@ -60,7 +60,6 @@ Item {
             // 0 也照实说：那时「下载所选」是灰的，一句「已选 0 条」就是它灰着的原因。
             text: qsTr("已选 %1 条").arg(bar.selectedCount)
             color: Theme.fgMuted
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true

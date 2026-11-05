@@ -102,7 +102,6 @@ Item {
             anchors.centerIn: parent
             text: thumbnail.durationText
             color: Theme.fgOnEmphasis
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             // 时长是数字列，取等宽字形才不左右晃。

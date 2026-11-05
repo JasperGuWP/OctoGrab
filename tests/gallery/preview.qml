@@ -35,7 +35,6 @@ TestCase {
 
     component StripLabel: Text {
         color: Theme.fgMuted
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeMeta
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
@@ -56,7 +55,6 @@ TestCase {
         Text {
             text: "OctoGrab 视觉地基样张（" + (Theme.dark ? "深色" : "浅色") + "）"
             color: Theme.fgDefault
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeSection
             font.weight: Theme.fontWeightSemibold
             font.contextFontMerging: true
@@ -157,7 +155,6 @@ TestCase {
                                 Text {
                                     text: "第 " + index + " 行 · 1080p · 245 MB"
                                     color: Theme.fgDefault
-                                    font.family: Theme.fontFamilyUi
                                     font.pixelSize: Theme.fontSizeBody
                                     font.contextFontMerging: true
                                     lineHeightMode: Text.FixedHeight
@@ -764,7 +761,6 @@ TestCase {
                       + "微信视频号详情页上才会出现注入的下载按钮。"
                       + "首次启动还要装一张根证书，Windows 会弹一次管理员确认。"
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -777,7 +773,6 @@ TestCase {
                 Layout.fillWidth: true
                 text: "在微信里要先播放、再暂停，按钮才出现。停止代理时系统代理会还原成启动前的样子。"
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -815,7 +810,6 @@ TestCase {
                 Layout.fillWidth: true
                 text: "「测试标题 117」的媒体文件与元数据会一起从库目录删掉，不进回收站。"
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true

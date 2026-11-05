@@ -132,6 +132,8 @@ target_link_libraries(tst_wechatadapter PRIVATE
 
 qt_add_executable(tst_visualfoundation
     tst_visualfoundation.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/fontsetup.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/fontsetup.h
 )
 target_link_libraries(tst_visualfoundation PRIVATE
     Qt6::QuickTest
@@ -139,12 +141,24 @@ target_link_libraries(tst_visualfoundation PRIVATE
     octograb_ui
 )
 
-# 断言页 tst_visualfoundation.qml 从源码目录找（quick_test_main 的 sourceDir），不依赖当前工作目录。
+# 断言页与样张页都从源码目录找（QUICK_TEST_SOURCE_DIR 是编译期宏），不依赖当前工作目录。
 target_compile_definitions(tst_visualfoundation PRIVATE
-    OCTOGRAB_QML_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist)
+# 中文回退的锁：QML 问不出字形实际落在哪个族（fontInfo.family 只报主族），
+# 只有 C++ 把文本排一遍、看 glyph run 的 rawFont 才说实话。
+qt_add_executable(tst_uifont
+    tst_uifont.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/fontsetup.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/fontsetup.h
+)
+target_link_libraries(tst_uifont PRIVATE
+    Qt6::Test
+    Qt6::Gui
+)
+
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

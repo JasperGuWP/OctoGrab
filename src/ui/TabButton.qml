@@ -16,7 +16,6 @@ Basic.TabButton {
     horizontalPadding: Theme.space3
     verticalPadding: Theme.space1
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     // 选中靠颜色差（accent.fg vs fg.muted）加 600，不靠更粗：中文不用 700。
     font.weight: control.checked ? Theme.fontWeightSemibold : Theme.fontWeightRegular

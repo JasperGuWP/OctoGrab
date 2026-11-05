@@ -20,7 +20,6 @@ Basic.CheckBox {
     rightPadding: Theme.space2 + (mirrored ? Theme.indicatorSize + Theme.space2 : 0)
     verticalPadding: Theme.space1
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true

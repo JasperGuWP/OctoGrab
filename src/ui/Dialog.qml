@@ -58,7 +58,6 @@ Basic.Dialog {
         color: Theme.overlayBackdrop
     }
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true
@@ -78,7 +77,6 @@ Basic.Dialog {
             width: parent.width - Theme.space4 * 2
             text: control.title
             color: Theme.fgDefault
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeSection
             font.weight: Theme.fontWeightSemibold
             font.contextFontMerging: true

@@ -55,7 +55,6 @@ Item {
                 // 界面上不翻译成「通用后端」，用户要能拿它去和上游对上。
                 text: badge.backendName
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -109,7 +108,6 @@ Item {
             anchors.centerIn: parent
             text: badge.watermarkFree ? qsTr("无水印") : qsTr("带水印")
             color: badge.watermarkFree ? Theme.doneFg : Theme.attentionFg
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true

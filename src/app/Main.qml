@@ -78,7 +78,6 @@ Window {
     // 基础层的内部件由票 10 建，别的票不往上添。
     component MetaLabel: Text {
         color: Theme.fgMuted
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeMeta
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
@@ -153,7 +152,6 @@ Window {
                 text: app.notice
                 visible: app.notice.length > 0
                 color: app.noticeTone === "accent" ? Theme.accentFg : Theme.dangerFg
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -238,10 +236,19 @@ Window {
 
                     MetaLabel {
                         Layout.fillWidth: true
-                        text: app.ytdlpReady ? app.ytdlpPath
-                                             : qsTr("未找到。到设置页下载一份，或指定 yt-dlp.exe 的位置。")
-                        color: app.ytdlpReady ? Theme.fgMuted : Theme.severeFg
-                        font.family: app.ytdlpReady ? Theme.fontFamilyMono : Theme.fontFamilyUi
+                        visible: app.ytdlpReady
+                        text: app.ytdlpPath
+                        font.family: Theme.fontFamilyMono
+                        elide: Text.ElideMiddle
+                    }
+
+                    // 缺 yt-dlp 的提示是中文整句，走继承的 UI 族；路径走等宽族。QML 的 font 给不了
+                    // 多族列表，一个 Text 没法在两种族之间切还不丢中文族，所以拆成两个。
+                    MetaLabel {
+                        Layout.fillWidth: true
+                        visible: !app.ytdlpReady
+                        text: qsTr("未找到。到设置页下载一份，或指定 yt-dlp.exe 的位置。")
+                        color: Theme.severeFg
                         elide: Text.ElideMiddle
                     }
 
@@ -517,7 +524,6 @@ Window {
                 Layout.fillWidth: true
                 text: app.provisioningOfferText
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -585,7 +591,6 @@ Window {
                 text: qsTr("「%1」的媒体文件与元数据会一起从库目录删掉，不进回收站。")
                           .arg(confirmRemove.targetTitle)
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true

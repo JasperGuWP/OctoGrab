@@ -25,7 +25,6 @@ Basic.MenuItem {
     verticalPadding: Theme.space1
     spacing: Theme.space2
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true

@@ -43,7 +43,6 @@ Item {
 
     component SectionTitle: Text {
         color: Theme.fgDefault
-        font.family: Theme.fontFamilyUi
         // ui.md 字号五档：20 给设置页区块标题。
         font.pixelSize: Theme.fontSizePageTitle
         font.weight: Theme.fontWeightSemibold
@@ -54,7 +53,6 @@ Item {
 
     component FieldLabel: Text {
         color: Theme.fgDefault
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeBody
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
@@ -66,7 +64,6 @@ Item {
     component HintText: Text {
         Layout.fillWidth: true
         color: Theme.fgMuted
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeMeta
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
@@ -108,7 +105,6 @@ Item {
                            + "微信视频号详情页上才会出现注入的下载按钮。"
                            + "首次启动还要装一张根证书，Windows 会弹一次管理员确认。")
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeBody
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -121,7 +117,6 @@ Item {
                 Layout.fillWidth: true
                 text: qsTr("在微信里要先播放、再暂停，按钮才出现。停止代理时系统代理会还原成启动前的样子。")
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -201,7 +196,6 @@ Item {
                 visible: text.length > 0
                 color: page.session.settingsNoticeTone === "severe" ? Theme.severeFg
                                                                      : Theme.accentFg
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.contextFontMerging: true
                 lineHeightMode: Text.FixedHeight
@@ -442,7 +436,6 @@ Item {
                             visible: !modelData.editable
                             text: qsTr("只有一个后端接这个平台")
                             color: Theme.fgMuted
-                            font.family: Theme.fontFamilyUi
                             font.pixelSize: Theme.fontSizeMeta
                             font.contextFontMerging: true
                             verticalAlignment: Text.AlignVCenter

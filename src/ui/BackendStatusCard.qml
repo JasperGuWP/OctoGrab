@@ -98,7 +98,6 @@ Card {
             Text {
                 text: card.backendName
                 color: Theme.fgDefault
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeSection
                 font.weight: Theme.fontWeightSemibold
                 font.contextFontMerging: true
@@ -111,7 +110,6 @@ Card {
                 text: card.kindLabel
                 visible: text.length > 0
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
                 font.contextFontMerging: true
@@ -158,7 +156,6 @@ Card {
                           ? card.stateLabel + " " + card.percent + "%"
                           : card.stateLabel
                     color: card.toneFg
-                    font.family: Theme.fontFamilyUi
                     font.pixelSize: Theme.fontSizeMeta
                     font.weight: Theme.fontWeightSemibold
                     font.contextFontMerging: true
@@ -210,7 +207,6 @@ Card {
             color: card.stateTone === "danger" ? Theme.dangerFg
                    : card.stateTone === "severe" || card.detailWarning ? Theme.severeFg
                    : Theme.fgMuted
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true
@@ -246,7 +242,6 @@ Card {
             Text {
                 text: qsTr("代理")
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 verticalAlignment: Text.AlignVCenter
                 lineHeightMode: Text.FixedHeight
@@ -256,7 +251,6 @@ Card {
             Text {
                 text: card.proxyLabel
                 color: card.proxyFg
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightSemibold
                 font.contextFontMerging: true
@@ -296,7 +290,6 @@ Card {
             text: card.tierHint
             visible: text.length > 0
             color: Theme.fgMuted
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true
@@ -317,7 +310,6 @@ Card {
             Text {
                 text: qsTr("登录态")
                 color: Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 verticalAlignment: Text.AlignVCenter
                 lineHeightMode: Text.FixedHeight
@@ -331,7 +323,6 @@ Card {
                 color: card.loginKey === "ok" ? Theme.successFg
                        : card.loginKey === "missing" || card.loginKey === "broken" ? Theme.severeFg
                        : Theme.fgMuted
-                font.family: Theme.fontFamilyUi
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightSemibold
                 font.contextFontMerging: true
@@ -377,7 +368,6 @@ Card {
                     Layout.preferredWidth: Theme.space6 * 3
                     text: modelData.item
                     color: Theme.fgDefault
-                    font.family: Theme.fontFamilyUi
                     font.pixelSize: Theme.fontSizeMeta
                     font.weight: Theme.fontWeightSemibold
                     font.contextFontMerging: true
@@ -386,12 +376,26 @@ Card {
                     lineHeight: Theme.lineHeightMeta
                 }
 
+                // 检测通过时 detail 是中文整句（继承 UI 族），没通过时是命令输出（等宽族）。
+                // QML 的 font 给不了多族列表，切族会丢中文族，所以拆成两个 Text。
                 Text {
                     Layout.fillWidth: true
                     text: modelData.detail
-                    visible: text.length > 0
+                    visible: text.length > 0 && checkState === "ok"
                     color: Theme.fgMuted
-                    font.family: checkState === "ok" ? Theme.fontFamilyUi : Theme.fontFamilyMono
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.contextFontMerging: true
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                    elide: Text.ElideRight
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: modelData.detail
+                    visible: text.length > 0 && checkState !== "ok"
+                    color: Theme.fgMuted
+                    font.family: Theme.fontFamilyMono
                     font.pixelSize: Theme.fontSizeMeta
                     font.contextFontMerging: true
                     verticalAlignment: Text.AlignVCenter
@@ -419,7 +423,6 @@ Card {
                     Layout.fillWidth: true
                     text: qsTr("照着敲，缺什么补什么")
                     color: Theme.fgMuted
-                    font.family: Theme.fontFamilyUi
                     font.pixelSize: Theme.fontSizeMeta
                     verticalAlignment: Text.AlignVCenter
                     lineHeightMode: Text.FixedHeight

@@ -13,22 +13,23 @@ QtObject {
 
     // ---- 字体族 ----
 
-    // UI 字体不探测也不回退：契约定的就是这个族，机器上没有就去装（Qt 会掉到 Tahoma，
-    // 那是环境问题，代码不替它兜）。tests/tst_visualfoundation.qml 里有一条断言盯着这件事。
+    // 族名在这里只作启动体检与契约对照：真正的选族在 C++ 侧（src/app/fontsetup.cpp）——
+    // 应用默认字体带 [本族, Microsoft YaHei UI] 两个族，QML 一律不写 font.family、靠继承拿。
+    // QML 的 font 值类型只有单值 family，逗号列表实测不生效；而 Qt 对 Han 的系统回退是 SimSun
+    // （实测），不在 C++ 侧显式给第二族，界面上的中文就掉宋体。机器上没有本族就去装
+    // （Qt 会掉到 Tahoma，那是环境问题，代码不替它兜）。
+    // tests/tst_visualfoundation.qml 与 tst_uifont 各有一条断言盯着这件事。
     //
     // 写 Segoe UI Variable 而不是契约原文的 Segoe UI Variable Text：后者是可变字体的实例名，
     // Qt 6.8 匹配不到（实测掉 Tahoma），总族名能匹配，实体 Regular / Semibold / Bold 三档都在。
     readonly property string fontFamilyUi: "Segoe UI Variable"
 
-    // QML 的 font 值类型只有单值 family，没有 families，逗号列表实测也不生效
-    // （"甲, 乙" 直接掉到 Tahoma），所以中英混排只能靠 contextFontMerging 加系统回退
-    // （中文系统上落到 Microsoft YaHei UI），界面上不设第二个族。
-
     // 图标字体同样不回退：Win10 只有 Segoe MDL2 Assets，没有 Segoe Fluent Icons，
     // 那是环境缺字体，装上即可（两者共用同一批码点，装上哪个都能出字形）。
     readonly property string fontFamilyIcon: "Segoe Fluent Icons"
 
-    // 路径与命令用等宽族；中文路径靠 contextFontMerging 回退。
+    // 路径与命令用等宽族。设了单族就丢了应用默认字体的多族列表，所以等宽行里的中文
+    // 仍走 Qt 的 Han 回退（SimSun）——已知且接受，见 docs/design/ui.md「字体」。
     readonly property string fontFamilyMono: "Cascadia Mono"
 
     // 启动体检用，不参与选族。隐藏的 Text 不挂到场景也能解析出 fontInfo.family——

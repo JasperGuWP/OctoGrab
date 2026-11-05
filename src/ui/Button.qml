@@ -63,7 +63,6 @@ Basic.Button {
     horizontalPadding: Theme.space3
     verticalPadding: Theme.space1
 
-    font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true

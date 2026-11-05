@@ -61,11 +61,12 @@ TestCase {
     TextMetrics { id: onesTabularMetrics; font: onesTabular.font; text: onesTabular.text }
     TextMetrics { id: zerosTabularMetrics; font: zerosTabular.font; text: zerosTabular.text }
 
+    // 界面上的中文文本就是这个样子：不写 font.family，靠应用默认字体的多族列表继承
+    // （src/app/fontsetup.cpp）。主族若不是 UI 族，说明 runner 没把基线设上，中文会掉 SimSun。
     Text {
         id: labelBody
         visible: false
         text: "条目标题"
-        font.family: Theme.fontFamilyUi
         font.pixelSize: Theme.fontSizeBody
         font.contextFontMerging: true
         lineHeightMode: Text.FixedHeight
@@ -336,6 +337,10 @@ TestCase {
             compare(c.font.family, Theme.fontFamilyUi)
             compare(c.font.weight, Theme.fontWeightRegular)
         }
+
+        // 继承应用默认字体的文本，主族必须是 UI 族：多族列表在 C++ 侧给（src/app/fontsetup.cpp），
+        // 没设上时中文系统上这里会是 Microsoft YaHei UI，界面上的中文于是掉 SimSun。
+        compare(labelBody.fontInfo.family, Theme.fontFamilyUi, "应用默认字体没带上多族列表")
 
         // 两个字体族都必须真在这台机器上：Theme 启动时会报错退出，这里再给一条清楚的断言。
         compare(uiFontProbe.fontInfo.family, Theme.fontFamilyUi, "系统里没有 UI 字体族")

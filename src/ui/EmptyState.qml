@@ -23,7 +23,6 @@ Item {
             width: column.width
             text: emptyState.title
             color: Theme.fgDefault
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeDisplay
             font.weight: Theme.fontWeightSemibold
             font.contextFontMerging: true
@@ -38,7 +37,6 @@ Item {
             text: emptyState.hint
             visible: text.length > 0
             color: Theme.fgMuted
-            font.family: Theme.fontFamilyUi
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true

@@ -25,13 +25,21 @@ description: Qt 6.8 QML 视觉层已实测确认的陷阱与验证手法——�
 ## 字体
 
 - **QML 的 font 值类型只有单值 `family`，没有 `families`。** 逗号列表不生效：
-  `font.family: "甲, 乙"` 实测解析成 Tahoma。中英混排只能靠 `font.contextFontMerging: true`
-  加系统回退（中文系统上落到 Microsoft YaHei UI），界面上设不了第二个族。
+  `font.family: "甲, 乙"` 实测解析成 Tahoma。中英混排的多族列表只能在 C++ 侧给
+  （`QFont::setFamilies`）：本仓库在 `src/app/fontsetup.cpp` 把应用默认字体设成
+  `[Segoe UI Variable, Microsoft YaHei UI]`，QML 一律不写 `font.family`、靠继承拿。
+- **Qt 对 Han 的系统回退是 `SimSun`，不是雅黑。** `contextFontMerging` 只改回退的合并粒度，
+  `setStyleHint(SansSerif / System / ...)` 也改不了落点（均实测）。QML 里显式设了单族 UI 族，
+  中文就掉宋体——首版界面整片宋体就是这么来的。
+- **验回退落点要排文本看字形，`fontInfo.family` 只报主族。** 手法：C++ 里 `QTextLayout`
+  排一遍字符串，逐 `glyphRuns()` 取 `rawFont().familyName()`（见 `tests/tst_uifont.cpp`）；
+  拉丁与中文落在不同 run 上，一眼看出混排各用了哪个族。
 - **可变字体的实例名匹配不到。** `Segoe UI Variable Text` / `Display` / `Small` 在 Qt 6.8 全部
   解析失败（掉 Tahoma），只有总族名 `Segoe UI Variable` 能匹配，且实体档齐全
   （Light / 350 / Regular / SemiBold / Bold / Black，`font.weight: 600` 拿到真 SemiBold）。
   同理 `Microsoft YaHei UI Light`、`Segoe UI Semibold` 也匹配不到。
-- **族名匹配不到时 Qt 静默替换，画面上看不出来**，只有 `fontInfo.family` 说实话。
+- **族名匹配不到时 Qt 静默替换，画面上看不出来**，只有 `fontInfo.family` 说实话——但它只报
+  主族，混排时中文实际落在哪个族它看不见（见上面 glyph run 那条）。
   探测手法：一个隐藏 `Text`（不挂到场景也行，放进 `QtObject` 单例的属性里都能解析），
   比 `probe.fontInfo.family === 请求的族名`。Theme.qml 用这招在启动时体检，缺字体就
   `console.error` + `Qt.quit()`——本程序不做字体回退。

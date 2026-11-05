@@ -87,14 +87,16 @@
 | 用途 | 字体族 |
 |---|---|
 | UI 与拉丁数字 | `Segoe UI Variable` |
-| 中文 | 不设族，靠回退（中文系统落到 `Microsoft YaHei UI`） |
+| 中文 | `Microsoft YaHei UI`（应用默认字体的第二族，在 C++ 侧给） |
 | 路径与命令 | `Cascadia Mono` |
 | 图标 | `Segoe Fluent Icons` |
 
 全部 Windows 自带，不打包字体。
 
 - **UI 族原写 `Segoe UI Variable Text`，那是可变字体的实例名，Qt 6.8 匹配不到**（静默掉 Tahoma）；总族名 `Segoe UI Variable` 能匹配，实体档齐全（Light / 350 / Regular / SemiBold / Bold / Black，600 拿到真 SemiBold）。
-- **QML 的 font 只有单值 `family`**：没有 `families`，逗号回退列表实测无效（整串当一个族名，匹配不到就掉 Tahoma）。所以中文不设第二个族，靠 `contextFontMerging` 加系统回退。
+- **QML 的 font 只有单值 `family`**：没有 `families`，逗号回退列表实测无效（整串当一个族名，匹配不到就掉 Tahoma）。多族列表只能在 C++ 侧给：`src/app/fontsetup.cpp` 把应用默认字体设成 `[Segoe UI Variable, Microsoft YaHei UI]`，QML 一律**不写** `font.family`、靠继承拿。
+- **不这么做中文就掉宋体**：Qt 对 Han 的系统回退是 `SimSun`，`contextFontMerging` 与 `styleHint` 都改不了它（均实测）。首版按"中文靠系统回退"实现，界面上的中文于是全是宋体，2026-11-05 由 glyph run 实测（把文本排一遍看每个 run 的 rawFont）抓出。断言两条：`tst_uifont`（C++ 排文本，锁拉丁在 UI 族、Han 在雅黑）、`tst_visualfoundation.qml`（继承默认字体的文本主族必须是 UI 族）。
+- **等宽行里的中文仍是宋体，已知且接受**：设了单族 `Cascadia Mono` 就丢了多族列表，中文走 Han 回退。QML 给不了"等宽 + 中文族"的组合，要修得把每个等宽文本拆成两个 Text。同理，"有时等宽、有时 UI 族"的文本（Main.qml 的 yt-dlp 行、BackendStatusCard 的 detail）已经拆成两个 Text 各设各的可见性。
 - **族缺失直接报错退出，不做回退**：Qt 匹配不到族名时静默换族，整界面掉 Tahoma、图标变豆腐块，而画面上看不出原因。Theme 启动时用隐藏 Text 的 `fontInfo.family` 体检，缺哪个族就报哪个族。Win10 没有 Segoe Fluent Icons，要跑就装。
 - **字号五档**：12 / 14 / 16 / 20 / 24 px。12 给元数据行与徽章，14 给条目标题与正文，16 给分组标题，20 给设置页区块标题，24 只给空态与关于页标题。**不设 13 档**——多一档就会让每票重猜"这行 12 还是 13"。
 - **字重两档**：400 与 600。中文文本不用 700：Windows 中文字族实体字重比拉丁少，缺字重时 Qt 做合成粗体，12–14px 中文会糊。**强调优先靠颜色差（`fg.default` vs `fg.muted`）和 600，不靠更粗。** 实测 `Microsoft YaHei UI` 实体档只有 290 / 400 / 700：请求 600 匹配到实体 Bold（不是合成，不糊），请求 500 才触发合成——所以不取 400 与 600 之间的档。
