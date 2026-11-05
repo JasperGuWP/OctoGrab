@@ -83,9 +83,10 @@ QtObject {
     readonly property string iconFolder: "\ue838"
     readonly property string iconDelete: "\ue74d"
     // 票 07 起用：设置入口（工具条右端）与环境检测的缺项标记。
-    // 码点取自 ui.md 图标一节的候选表，不是新挑的。
-    readonly property string iconSettings: "\ue777"
-    readonly property string iconWarning: "\ue9ce"
+    // 码点经两族图标字体栅格化比对验过字形（2026-11-05）：初版 E777 / E9CE 画出来是逆时针
+    // 环形箭头与圆圈问号，齿轮是 E713、警告三角是 E7BA。钉死断言在 tst_visualfoundation.qml。
+    readonly property string iconSettings: "\ue713"
+    readonly property string iconWarning: "\ue7ba"
 
     // ---- 字号五档 / 字重两档 / 行高 ----
 

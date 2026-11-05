@@ -245,6 +245,8 @@ TestCase {
         }
 
         // 行尾动作：静置 / 危险 / 禁用 / 键盘聚焦（聚焦那枚在抓图前 forceActiveFocus）。
+        // 末两枚是工具条设置入口与状态卡缺项标记的字形：码点画错字形既不报错也不空白
+        // （E777 顶着设置入口活到 2026-11 才被人眼抓到），单独摆进人审图才抓得到。
         Row {
             spacing: Theme.space2
             height: Theme.hitAreaIcon
@@ -254,6 +256,8 @@ TestCase {
             IconButton { glyph: Theme.iconDelete; text: "删除"; danger: true }
             IconButton { glyph: Theme.iconDelete; text: "删除"; danger: true; enabled: false }
             IconButton { id: ibFocusDemo; glyph: Theme.iconFolder; text: "打开所在位置" }
+            IconButton { glyph: Theme.iconSettings; text: "设置" }
+            IconButton { glyph: Theme.iconWarning; text: "环境缺项" }
         }
 
         Rectangle {
