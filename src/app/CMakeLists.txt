@@ -1,4 +1,7 @@
-qt_add_executable(octograb
+# WIN32：窗口子系统，不然每次启动（含 VS 调试、便携包双击）Windows 都会附带一个
+# 控制台窗口。入口由 Qt 在 finalize 时自动补 Qt6::EntryPoint，qDebug 输出改走
+# OutputDebugString，VS 的「输出」窗口照常能看到。
+qt_add_executable(octograb WIN32
     main.cpp
 )
 
