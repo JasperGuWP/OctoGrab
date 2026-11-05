@@ -495,4 +495,17 @@ TestCase {
         verify(comboBox.popup.enter !== null, "下拉必须有进场 Transition")
         verify(comboBox.popup.exit !== null, "下拉退场也要有")
     }
+
+    // 图标码点钉死在 ui.md 的图标表上。机器查不了字形对错——E777 在两个图标字体里都是个
+    // 逆时针环形箭头，设置入口顶着它活到 2026-11 才被人眼抓到——所以这里只钉「验过的码点」，
+    // 谁改码点谁先改 ui.md 的表；字形对不对仍归样张人审（gallery/preview.qml）。
+    function test_icon_codepoints_match_contract() {
+        compare(Theme.iconChevronDown, "\ue70d")
+        compare(Theme.iconCheck, "\ue73e")
+        compare(Theme.iconPlay, "\ue768")
+        compare(Theme.iconDelete, "\ue74d")
+        compare(Theme.iconFolder, "\ue838")
+        compare(Theme.iconSettings, "\ue713", "设置是齿轮 E713；E777 是逆时针环形箭头")
+        compare(Theme.iconWarning, "\ue7ba", "警告是三角 E7BA；E9CE 是圆圈问号")
+    }
 }
