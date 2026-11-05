@@ -79,7 +79,9 @@ QString composeSummary(const DouyinEnvironment &environment)
              || environment.missing.playwright || environment.missing.chromium)
         parts << QStringLiteral("有缺失项，照着下面的命令补");
 
-    return parts.join(QStringLiteral("，")) + QLatin1Char('。');
+    // 句号不能写 QLatin1Char('。')：QLatin1Char 只收单字节 Latin-1，多字节字符字面量
+    // 截出来是一个垃圾字节，设置页上显示成方框。
+    return parts.join(QStringLiteral("，")) + QStringLiteral("。");
 }
 
 } // namespace

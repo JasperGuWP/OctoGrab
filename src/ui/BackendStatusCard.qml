@@ -67,6 +67,13 @@ Card {
             : stateTone === "accent" ? Theme.accentMuted
             : Theme.neutralMuted
     readonly property bool downloading: stateKey === "downloading"
+
+    // 检测项标签列的列宽由这组检测里最宽的标签撑出：固定列宽时比列宽的标签不换行，
+    // 直接溢出去盖住右边的取值列（"浏览器（Playwright）"就比三档 space6 宽）。
+    // 宽度由每行标签的隐形分身（见下）报上来：TextMetrics 量全角括号这类首族里没有的字
+    // 会比实际排版窄几个像素，它撑出的列宽反而会把最长的标签省掉。
+    // 窗口窄时封顶到卡宽的一半，超出的标签省成省略号。
+    property real widestCheckLabel: 0
     // 代理那一行的字色。与上面那组 toneFg 分开算：供给可用（success）而代理启动失败（danger）
     // 是同时为真的两件事，共用一个颜色就会少说一件。
     readonly property color proxyFg: proxyTone === "success" ? Theme.successFg
@@ -364,8 +371,20 @@ Card {
                     verticalAlignment: Text.AlignVCenter
                 }
 
+                // 标签的隐形分身：字体属性与标签逐条相同，但不受列宽约束也不省略，
+                // 它的 implicitWidth 就是标签真正排出来的宽度。
                 Text {
-                    Layout.preferredWidth: Theme.space6 * 3
+                    visible: false
+                    text: modelData.item
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.weight: Theme.fontWeightSemibold
+                    font.contextFontMerging: true
+                    onImplicitWidthChanged:
+                        card.widestCheckLabel = Math.max(card.widestCheckLabel, implicitWidth)
+                }
+
+                Text {
+                    Layout.preferredWidth: Math.min(card.widestCheckLabel, card.width * 0.5)
                     text: modelData.item
                     color: Theme.fgDefault
                     font.pixelSize: Theme.fontSizeMeta
@@ -374,6 +393,7 @@ Card {
                     verticalAlignment: Text.AlignVCenter
                     lineHeightMode: Text.FixedHeight
                     lineHeight: Theme.lineHeightMeta
+                    elide: Text.ElideRight
                 }
 
                 // 检测通过时 detail 是中文整句（继承 UI 族），没通过时是命令输出（等宽族）。

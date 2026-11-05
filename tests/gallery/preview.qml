@@ -512,7 +512,7 @@ TestCase {
                   "detail": "D:\\tools\\douyin-downloader\\.venv\\Scripts\\python.exe" },
                 { "key": "dependencies", "item": "依赖", "state": "missing",
                   "detail": "缺 gmssl、imageio-ffmpeg" },
-                { "key": "browser", "item": "浏览器兜底", "state": "missing",
+                { "key": "browser", "item": "浏览器（Playwright）", "state": "missing",
                   "detail": "playwright 的 chromium 还没下载" },
                 { "key": "login", "item": "登录态", "state": "missing",
                   "detail": "没登录过。点下面的「登录 / 刷新 cookie」" }

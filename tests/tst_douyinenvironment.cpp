@@ -193,6 +193,9 @@ void TstDouyinEnvironment::completeDirectoryReportsUsableEnvironment()
     QVERIFY(environment.canStartCookieLogin);
     QVERIFY(environment.requiredPackages.contains(QStringLiteral("pyyaml")));
     QVERIFY(environment.probePending);
+    // 总述要以真句号收尾：句尾曾用 QLatin1Char('。')，多字节字符字面量截出的垃圾字节
+    // 在设置页上显示成一个方框，而手动赋 summary 的测试看不见它。
+    QVERIFY(environment.summary.endsWith(QStringLiteral("。")));
 
     for (const QString &item : {QStringLiteral("run.py"), QStringLiteral("Python 解释器")}) {
         const EnvironmentCheck *check = findCheck(environment, item);

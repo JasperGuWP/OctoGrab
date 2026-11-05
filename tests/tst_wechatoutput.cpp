@@ -345,8 +345,9 @@ void TstWeChatOutput::translatedReasonsStayShortAndDoNotQuoteTheBackend()
 
     for (const QString &reason : reasons) {
         QVERIFY(!reason.isEmpty());
-        // 句号（中文与英文）加起来不超过两个：两句封顶。
-        const int sentences = reason.count(QLatin1Char('。')) + reason.count(QLatin1Char('.'));
+        // 句号（中文与英文）加起来不超过两个：两句封顶。中文句号不能写 QLatin1Char('。')：
+        // 它只收单字节 Latin-1，多字节字符字面量截出来的字节一个也数不到。
+        const int sentences = reason.count(QStringLiteral("。")) + reason.count(QLatin1Char('.'));
         QVERIFY2(sentences <= 2, qPrintable(reason));
         QVERIFY(!reason.contains(QStringLiteral("bind:")));
         QVERIFY(!reason.contains(QStringLiteral("access denied")));
