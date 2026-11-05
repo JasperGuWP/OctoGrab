@@ -49,6 +49,11 @@ Rectangle {
         anchors.fill: parent
         cornerRadius: surface.cornerRadius
         opacity: surface.focused ? 1 : 0
+
+        // 与同底的悬停层同一条时间轴：环硬切而悬停渐变，Tab 导航时就是同一个组件两条时间轴。
+        Behavior on opacity {
+            NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+        }
     }
 
     // hover / active 两态只体现在这两个子项上，而 hovered 在真控件上是只读的（只能靠真鼠标），

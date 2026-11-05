@@ -127,9 +127,20 @@ Basic.ComboBox {
 
         background: Rectangle {
             radius: Theme.radiusSm
-            color: entry.highlighted ? Theme.rowHover
-                    : entry.selected ? Theme.accentMuted
-                    : Theme.transparent
+            // 选中是持久底色，留在底上；高亮走叠加层淡入。高亮的位置不补间
+            // （ListView 的 highlightMoveDuration 保持 0），只补它在这一行上的显形。
+            color: entry.selected ? Theme.accentMuted : Theme.transparent
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Theme.radiusSm
+                color: Theme.rowHover
+                opacity: entry.highlighted ? 1 : 0
+
+                Behavior on opacity {
+                    NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+                }
+            }
         }
     }
 
@@ -150,6 +161,27 @@ Basic.ComboBox {
         topMargin: Theme.space2
         bottomMargin: Theme.space2
         padding: Theme.space1
+
+        // 与 Menu 同一条规则：进出走 base 的 opacity，不做 scale——下拉一展开就是瞄准目标。
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 0
+                to: 1
+                duration: Theme.durationBase
+                easing.bezierCurve: Theme.easingBezier
+            }
+        }
+
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"
+                from: 1
+                to: 0
+                duration: Theme.durationBase
+                easing.bezierCurve: Theme.easingBezier
+            }
+        }
 
         contentItem: ListView {
             clip: true

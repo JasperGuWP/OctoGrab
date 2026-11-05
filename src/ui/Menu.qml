@@ -20,6 +20,29 @@ Basic.Menu {
     overlap: 1
     padding: Theme.space1
 
+    // 进出走 base 的 opacity 淡入淡出，不做 scale：弹出层一出现就是瞄准目标，
+    // 把命中几何放进补间里等于让用户瞄一个正在动的靶。对话框敢缩是因为它大
+    // （400px 缩 2% 是 8px 位移，看得见），且没人会在进场那 240ms 里瞄它的按钮。
+    enter: Transition {
+        NumberAnimation {
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.durationBase
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
+
+    exit: Transition {
+        NumberAnimation {
+            property: "opacity"
+            from: 1
+            to: 0
+            duration: Theme.durationBase
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
+
     font.family: Theme.fontFamilyUi
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular

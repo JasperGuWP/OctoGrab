@@ -117,10 +117,25 @@
 
 **分层不出阴影，两个主题都是。** 本节约定原为"阴影三档仅浅色、渲染走 `QtQuick.Effects` 的 `MultiEffect`"；票 10 实测 MultiEffect 的阴影在本机（Windows + D3D11）三种文档配置下都画不出来：`anchors.fill` 钉死尺寸时阴影被裁没（`autoPaddingEnabled` 要按 `blurMax` 自己撑 item，和 anchors 打架），手工 `paddingRect` 出一圈硬边，`anchors.centerIn` 交给 autoPadding 则整圈不画。按本票验收项给的退路降级：**层级一律靠 1px `border.default` 与 `canvas` 亮度差**（Primer 深色 floating 阴影本来也只是 1px 的 `#3d444d` 描边）。要恢复真阴影，先修通 MultiEffect 或换渲染路径，再回改这一节。坏的是阴影不是 MultiEffect 本身：票 02 的缩略图圆角走 `maskEnabled` + `maskSource`，同机实测画得出来。
 
-**动效**：`duration.fast`=120ms（悬停、按压）、`base`=180ms（展开、tab 切换）、`slow`=240ms（对话框进出）；缓动统一 `cubic-bezier(0.2, 0, 0, 1)`。两条硬规则：
+**动效**：`duration.fast`=120ms（悬停、按压、焦点环、勾形、菜单高亮）、`base`=180ms（展开、tab 切换、按压回弹）、`slow`=240ms（对话框与设置页进出）；缓动统一 `cubic-bezier(0.2, 0, 0, 1)`。缩放两档，**数值按像素位移定、不按百分比定**：`press.scale`=0.96（按压）、`dialog.enterScale`=0.98（对话框进场起点）。四条硬规则：
 
 - 只对 `opacity` 与 `transform` 做动画，**不对 `width` / `height` / `anchors` 做**——对布局属性做补间会触发重排，百条规模的列表上直接掉帧。
+- **不给 `color` 做补间**：底色画 rest 色，上面叠一层目标色动它的 `opacity`。叠加层是本仓既有的唯一做法（`ControlSurface`），菜单项与下拉项曾绕开它直接换 `color`，是全仓唯一两处不一致。
 - **进度数值不做补间**，后端推多快就显多快。做动画会让速度读数永远滞后于真实进度，而票 02 的验收项是进度反馈可信。
+- **高亮的位置不补间，只补它的显形**：ComboBox 下拉的 `highlightMoveDuration` 保持 0（补间会让"点哪一项"和"高亮哪一项"对不上），但被悬停那一行自己的叠加层淡入淡出。
+
+**哪些控件动什么**（2026-11-04 动效探针实测回写，探针在 `prototype/motion-press-feedback` 分支）：
+
+- **按压只缩 `contentItem` 与 `background` 两个子项到 `press.scale`，Control 自身几何不动**，只给 Button 与 IconButton。探针实测整控件 `scale` 会让命中区跟着变换收缩（0.98 档左右各让 0.52px、上下各 0.32px；0.97 档 0.78 / 0.48px），最外圈那不到半像素的点击会被吞；只缩子项时 Control 的 `scale` 恒为 1，命中区与悬停区零变化。**取值按像素位移定**：感知阈值是像素不是百分比，400px 宽的对话框缩 2% 是 8px 位移、看得见，32px 高的按钮缩 2% 只有 0.64px、看不见——首版按钮取 0.98 就是这么变成"感觉没有动画"的，改 0.96（52×32 → 约 49.9×30.7，1.3px 位移）才过阈值。同一理由，探针第一版按住 `down` 430ms 定格局部是错的量法：真人一次点击只按约 90ms，补间能不能在 90ms 内走到头才是"看得见"的判据，`cubic-bezier(0.2, 0, 0, 1)` 前载，90ms 时已走完约九成，所以 `fast`=120 的按下时长够用、不必加第四档。按下走 `fast`、回弹走 `base` 的不对称时序。TextField / CheckBox / ComboBox / TabButton / 条目行一律不缩：文本框点一下不该缩，16px 勾选方块与 tab 指示条各有各的动效，叠上去就打架。
+- **焦点环与勾选形淡入 `fast`**，与同一块底上的悬停层同一条时间轴。原实现里环是硬切、勾走 `visible` 直切：Tab 导航时环"啪"地出现，而鼠标路径是渐变的，同一个组件两条时间轴。淡入一律动 `opacity`，**不加 `visible: opacity > 0` 门闩**——那条绑定实测不跟着 `opacity` 重算，会把整层（连焦点环）留在 `visible=false`，`ControlSurface` 的注释记着这个坑。
+- **菜单项与下拉项的高亮走叠加层淡入 `fast`**。选中态（`accent.muted`）是持久底色不是瞬时态，留在底上、不进叠加层。
+- **对话框进出走 `slow`**：遮罩与面板 `opacity` 0→1，面板再叠一条 `scale` 从 `dialog.enterScale` 到 1，退场反向。探针静帧里 0.96 的进场起点会让 12px 次要文字明显软化、0.98 几乎看不出，所以取 0.98。这一条同时激活 `slow` 档——它此前只有 Theme 里的定义与一条断言，零个控件用。
+- **菜单与下拉的弹层进出走 `base`，只做 `opacity`，不做 `scale`**。弹出层一出现就是瞄准目标，把命中几何放进补间里等于让用户瞄一个正在动的靶；对话框敢缩是因为它大（400px 缩 2% 是 8px 位移）且没人会在进场那 240ms 里瞄它的按钮。弹层的 opacity 淡入足以读出动效——整块面板的显隐比 1px 的缩放显眼得多。
+- **设置页进出是推入/推出，走 `slow`**：整页不透明，从右边缘平移进出（`transform: Translate`，不动 `x` 以外的几何），主区反向让 `space.6` 做视差。两页都不透明，所以不做交叉淡入——大幅面交叉淡入的中段是两页文字叠在一起的重影。设置页因此必须自己 owning 整幅 `canvas.default` 底：它过去靠主区 `visible: false` 藏着，透明缝隙没人看得见；主区留在底下当视差层之后，每一道缝隙都会把主区漏上来（真窗口抓到过）。换页期间主区 `enabled: false`：推着的那一页才是靶。仍然不用 Loader / StackView（屏幕骨架 6 的理由：设置页里有在飞的下载进度与环境探针，重建会打断）。
+
+**不做**：悬停的位移与缩放（鼠标扫过一排按钮会连串抖）；列表增删的进出 Transition（百条规模再加布局重排）；除不确定态进度脉冲外的任何无限循环动效（那是加载语义，不是装饰）；第四档时长与第二条缓动曲线。
+
+**补间引擎是 `NumberAnimation`，不换 `Animator`。** `Animator` 直接在 scene graph 上跑、官方文档原话"UI 线程被堵住时也照动"，听起来对本程序有利（要拉 yt-dlp / ffmpeg 子进程）；但同一页写着动画期间 QML 属性不更新、结束才写回，而本文件对应的契约测试是靠当场读 `overlay.opacity` / `ring.opacity` 断言的，换引擎等于把契约测试的时序模型整个推翻，换来的收益是零——子进程走 QProcess 是异步的，GUI 线程没有已知阻塞点，也没观察到掉帧。真有一天下载路径堵住 GUI 线程，只把掉帧那一处换成 `OpacityAnimator` / `ScaleAnimator`，不预先换。
 
 ## 条目行的密度
 

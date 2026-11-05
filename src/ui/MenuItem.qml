@@ -57,11 +57,27 @@ Basic.MenuItem {
     }
 
     background: Rectangle {
+        id: menuSurface
+
         radius: Theme.radiusSm
-        // 按下 > 高亮 > 选中 > 静置，与 ComboBox 的下拉项同一套取值。
-        color: control.down ? Theme.buttonInvisibleBgActive
-                : control.highlighted ? Theme.buttonInvisibleBgHover
-                : control.checked ? Theme.accentMuted
-                : Theme.transparent
+        // 选中是持久底色，留在底上；瞬时的按下/高亮走叠加层淡入，不直接换 color
+        // （ui.md「动效」：叠加层是本仓既有的唯一做法，菜单项曾绕开它）。
+        color: control.checked ? Theme.accentMuted : Theme.transparent
+
+        Rectangle {
+            id: menuOverlay
+
+            anchors.fill: parent
+            radius: Theme.radiusSm
+            // 按下 > 高亮，与 ComboBox 的下拉项同一套取值。
+            color: control.down ? Theme.buttonInvisibleBgActive : Theme.buttonInvisibleBgHover
+            opacity: control.down || control.highlighted ? 1 : 0
+
+            Behavior on opacity {
+                NumberAnimation { duration: Theme.durationFast; easing.bezierCurve: Theme.easingBezier }
+            }
+        }
+
+        readonly property alias overlay: menuOverlay
     }
 }

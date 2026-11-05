@@ -171,3 +171,6 @@ set_tests_properties(gallery_preview PROPERTIES
 )
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shots")
+
+# PROTOTYPE — 抛弃型动效探针，验证完连目录一起删，不合进 main。
+add_subdirectory(prototype-motion)

@@ -40,6 +40,20 @@ Basic.Button {
             : role === Button.Ghost ? Theme.borderTransparent
             : Theme.buttonDefaultBorder
 
+    // 按压手感：只缩 contentItem 与 background 两个子项，Control 自身几何不动——
+    // 动效探针实测整控件 scale 会让命中区跟着变换收缩（0.98 档左右各让 0.52px、
+    // 上下各 0.32px），最外圈那不到半像素的点击会被吞；只缩子项则 scale 恒 1，
+    // 命中区与悬停区零变化。按下 fast、回弹 base 的不对称时序。见 ui.md「动效」。
+    // 不能是 readonly：Behavior 在补间期间要往这个属性里写值。
+    property real pressAmount: down ? Theme.pressScale : 1
+
+    Behavior on pressAmount {
+        NumberAnimation {
+            duration: down ? Theme.durationFast : Theme.durationBase
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
+
     // Basic 的公式再加上 24px 命中区下限：空文字的图标按钮靠 padding 也能撑到 24×32。
     implicitWidth: Math.max(Theme.hitAreaIcon, implicitBackgroundWidth + leftInset + rightInset,
                             implicitContentWidth + leftPadding + rightPadding)
@@ -63,6 +77,8 @@ Basic.Button {
         lineHeightMode: Text.FixedHeight
         lineHeight: Theme.lineHeightBody
         elide: Text.ElideRight
+        scale: control.pressAmount
+        transformOrigin: Item.Center
     }
 
     background: ControlSurface {
@@ -78,5 +94,7 @@ Basic.Button {
         pressed: control.down
         interactive: control.enabled
         focused: control.visualFocus
+        scale: control.pressAmount
+        transformOrigin: Item.Center
     }
 }

@@ -15,6 +15,44 @@ Basic.Dialog {
     padding: Theme.space4
     modal: true
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+    transformOrigin: Item.Center
+
+    // 进出走 slow：opacity 加 scale 两条，退场反向。scale 从 dialog.enterScale 起——
+    // 动效探针的静帧里 0.96 的进场起点会让 12px 次要文字明显软化，0.98 几乎看不出。
+    // 这一条同时激活 slow 档：它此前只有 Theme 里的定义与一条断言，零个控件用。
+    enter: Transition {
+        NumberAnimation {
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: Theme.durationSlow
+            easing.bezierCurve: Theme.easingBezier
+        }
+        NumberAnimation {
+            property: "scale"
+            from: Theme.dialogEnterScale
+            to: 1
+            duration: Theme.durationSlow
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
+
+    exit: Transition {
+        NumberAnimation {
+            property: "opacity"
+            from: 1
+            to: 0
+            duration: Theme.durationSlow
+            easing.bezierCurve: Theme.easingBezier
+        }
+        NumberAnimation {
+            property: "scale"
+            from: 1
+            to: Theme.dialogEnterScale
+            duration: Theme.durationSlow
+            easing.bezierCurve: Theme.easingBezier
+        }
+    }
 
     T.Overlay.modal: Rectangle {
         color: Theme.overlayBackdrop
