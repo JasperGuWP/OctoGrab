@@ -51,6 +51,7 @@ Item {
     component MetricColumn: Text {
         width: Theme.metadataColumnWidth
         horizontalAlignment: Text.AlignRight
+        anchors.verticalCenter: parent.verticalCenter
         color: Theme.fgMuted
         font.pixelSize: Theme.fontSizeMeta
         font.weight: Theme.fontWeightRegular
@@ -139,6 +140,7 @@ Item {
             glyph: Theme.iconPlay
             text: qsTr("播放")
             visible: row.inLibrary
+            anchors.verticalCenter: parent.verticalCenter
             onClicked: row.playClicked()
         }
 
@@ -146,6 +148,7 @@ Item {
             glyph: Theme.iconFolder
             text: qsTr("打开所在位置")
             visible: row.inLibrary
+            anchors.verticalCenter: parent.verticalCenter
             onClicked: row.openFolderClicked()
         }
 
@@ -154,6 +157,7 @@ Item {
             text: qsTr("删除")
             danger: true
             visible: row.inLibrary
+            anchors.verticalCenter: parent.verticalCenter
             onClicked: row.removeClicked()
         }
 
@@ -188,12 +192,73 @@ Item {
         }
     }
 
+    // 右端徽章簇（已处理徽章 + 数值列 + 出处徽章）：与行尾动作同一带、按行高垂直居中、
+    // 钉在最右（ui.md 屏幕骨架 5 与条目行的密度：超宽屏靠固定列位扫读，徽章不跟在文字后面漂）。
+    // 原挂元数据行与作者对齐，票 02 落地后真窗口复审改成按行高居中：徽章簇与行尾动作
+    // 原先各在一个高度、都不在行的中线上，是行内最扎眼的错位。
+    // Row 会跳过不可见的子项，所以已处理徽章隐去时不会在数值列右边留一个空洞。
+    Row {
+        id: rightCluster
+
+        anchors.right: actionArea.left
+        anchors.rightMargin: Theme.space3
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Theme.space2
+
+        // 已处理徽章：12px 字、neutral.emphasis 底（ui.md 状态色表给这个 token 定的
+        // 用处就是它）。它说的是「这一条已经在库里」，与出处徽章说的「由谁下的」是两件事。
+        Rectangle {
+            id: processedChip
+
+            width: processedLabel.implicitWidth + Theme.space2 * 2
+            height: Theme.lineHeightMeta
+            radius: Theme.radiusSm
+            color: Theme.neutralEmphasis
+            visible: row.inLibrary
+            anchors.verticalCenter: parent.verticalCenter
+
+            Text {
+                id: processedLabel
+
+                anchors.centerIn: parent
+                text: qsTr("已处理")
+                color: Theme.fgOnEmphasis
+                font.pixelSize: Theme.fontSizeMeta
+                font.weight: Theme.fontWeightRegular
+                font.contextFontMerging: true
+                lineHeightMode: Text.FixedHeight
+                lineHeight: Theme.lineHeightMeta
+            }
+        }
+
+        MetricColumn {
+            text: row.sizeText
+        }
+
+        MetricColumn {
+            text: row.resolutionText
+        }
+
+        ProvenanceBadge {
+            id: provenanceBadge
+
+            backendName: row.backendName
+            watermarkFree: row.watermarkFree
+            choices: row.backendChoices
+            choiceIndex: row.backendChoiceIndex
+            anchors.verticalCenter: parent.verticalCenter
+            onChoiceSelected: function (index) {
+                row.backendChoiceSelected(index)
+            }
+        }
+    }
+
     Column {
         id: textColumn
 
         anchors.left: thumbnail.right
         anchors.leftMargin: Theme.space3
-        anchors.right: actionArea.left
+        anchors.right: rightCluster.left
         anchors.rightMargin: Theme.space3
         anchors.verticalCenter: parent.verticalCenter
         spacing: 0
@@ -217,85 +282,20 @@ Item {
             elide: Text.ElideRight
         }
 
-        // 元数据行：作者左对齐吃剩余宽度，右端一簇（已处理徽章 + 数值列 + 出处徽章）钉在最右
-        // （ui.md 屏幕骨架 5 与条目行的密度：超宽屏靠固定列位扫读，徽章不跟在文字后面漂）。
-        // 列自带边界，所以这一行不用「·」分隔；缺的字段整格留空，不写「未知」。
-        Item {
-            id: metadataRow
+        // 作者左对齐吃文字列的剩余宽度；缺的字段整格留空，不写「未知」。
+        // 与数值列之间不写「·」分隔：数值列自带固定列位当边界。
+        Text {
+            id: authorLabel
 
             width: textColumn.width
-            height: Theme.lineHeightMeta
-
-            // Row 会跳过不可见的子项，所以已处理徽章隐去时不会在数值列右边留一个空洞。
-            Row {
-                id: rightCluster
-
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.space2
-
-                // 已处理徽章：12px 字、neutral.emphasis 底（ui.md 状态色表给这个 token 定的
-                // 用处就是它）。它说的是「这一条已经在库里」，与出处徽章说的「由谁下的」是两件事。
-                Rectangle {
-                    id: processedChip
-
-                    width: processedLabel.implicitWidth + Theme.space2 * 2
-                    height: Theme.lineHeightMeta
-                    radius: Theme.radiusSm
-                    color: Theme.neutralEmphasis
-                    visible: row.inLibrary
-
-                    Text {
-                        id: processedLabel
-
-                        anchors.centerIn: parent
-                        text: qsTr("已处理")
-                        color: Theme.fgOnEmphasis
-                        font.pixelSize: Theme.fontSizeMeta
-                        font.weight: Theme.fontWeightRegular
-                        font.contextFontMerging: true
-                        lineHeightMode: Text.FixedHeight
-                        lineHeight: Theme.lineHeightMeta
-                    }
-                }
-
-                MetricColumn {
-                    text: row.sizeText
-                }
-
-                MetricColumn {
-                    text: row.resolutionText
-                }
-
-                ProvenanceBadge {
-                    id: provenanceBadge
-
-                    backendName: row.backendName
-                    watermarkFree: row.watermarkFree
-                    choices: row.backendChoices
-                    choiceIndex: row.backendChoiceIndex
-                    onChoiceSelected: function (index) {
-                        row.backendChoiceSelected(index)
-                    }
-                }
-            }
-
-            Text {
-                id: authorLabel
-
-                anchors.left: parent.left
-                anchors.right: rightCluster.left
-                anchors.rightMargin: Theme.space2
-                anchors.verticalCenter: parent.verticalCenter
-                text: row.author
-                color: Theme.fgMuted
-                font.pixelSize: Theme.fontSizeMeta
-                font.weight: Theme.fontWeightRegular
-                font.contextFontMerging: true
-                lineHeightMode: Text.FixedHeight
-                lineHeight: Theme.lineHeightMeta
-                elide: Text.ElideRight
-            }
+            text: row.author
+            color: Theme.fgMuted
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            elide: Text.ElideRight
         }
 
         // 失败原因占第三行：12px 字 / 16px 行高，三行合计 52px，仍在 64px 的行高里，
