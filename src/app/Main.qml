@@ -208,8 +208,9 @@ Window {
                     onChosen: function (index) { app.setQualityTier(index) }
                 }
 
-                // 右端两个只读值。yt-dlp 的编辑入口在票 07 的设置页，本票只显示找到了什么；
-                // 找不到就把这一格换成内联提示，不给第二个入口。
+                // 保存位置是只读值；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，
+                // 摆在这里只是多一条没人读的路径。留下的是缺 yt-dlp 的内联提示：
+                // 找不到时解析按钮直接禁用，没有这一行就没人解释为什么。
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.space2
@@ -228,22 +229,6 @@ Window {
                         elide: Text.ElideMiddle
                     }
 
-                    MetaLabel {
-                        text: "yt-dlp"
-                        Layout.leftMargin: Theme.space3
-                        Layout.alignment: Qt.AlignRight
-                    }
-
-                    MetaLabel {
-                        Layout.fillWidth: true
-                        visible: app.ytdlpReady
-                        text: app.ytdlpPath
-                        font.family: Theme.fontFamilyMono
-                        elide: Text.ElideMiddle
-                    }
-
-                    // 缺 yt-dlp 的提示是中文整句，走继承的 UI 族；路径走等宽族。QML 的 font 给不了
-                    // 多族列表，一个 Text 没法在两种族之间切还不丢中文族，所以拆成两个。
                     MetaLabel {
                         Layout.fillWidth: true
                         visible: !app.ytdlpReady
