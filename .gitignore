@@ -51,6 +51,9 @@ venv/
 # 技能装 .agents/skills/，不要装到工具私有目录
 .qoder/skills/
 
+# 本机工作目录：研究报告、调研中间产物、临时导出。各机器自备，不入库
+.local/
+
 # 操作系统
 Thumbs.db
 Desktop.ini

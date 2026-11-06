@@ -10,7 +10,7 @@ REM Kept ASCII-only on purpose: cmd.exe parses this file in the OEM code page.
 set "QTDIR=C:\Qt\6.8.3\msvc2022_64"
 if not "%OCTOGRAB_QTDIR%"=="" set "QTDIR=%OCTOGRAB_QTDIR%"
 
-set "VSPATH=C:\Program Files\Microsoft Visual Studio\18\Community"
+set "VSPATH=C:\Program Files\Microsoft Visual Studio\2022\Community"
 if not "%OCTOGRAB_VSPATH%"=="" set "VSPATH=%OCTOGRAB_VSPATH%"
 
 set "VSDEVCMD=%VSPATH%\Common7\Tools\VsDevCmd.bat"

@@ -4,7 +4,7 @@
 
 ## 现状
 
-工程骨架已就位（票 01）：Qt 6.8 LTS + MSVC（VS 2026 工具集）+ CMake/Ninja + C++20，CTest 接入 Qt Test，应用服务层主接缝与适配器注入点已可测。本文件刻意精简，随决策落地逐节填充。
+v0.1 的票 01–08、10 已完成，12 置 `wontfix`；只剩票 09（Windows 打包）在 `ready-for-human` —— 打包基础设施与发布包自足性已验，剩实机人工验收：干净机器双击、真微信客户端起代理、五个闭环。其中「抖音批量」是 2026-10-31 已定的缺口，还没有票承接，那一环验不过是预期内的。技术栈：Qt 6.8 LTS + MSVC（VS 2022 工具集）+ CMake/Ninja + C++20，CTest 接入 Qt Test，应用服务层主接缝与适配器注入点可测。本文件刻意精简，随决策落地逐节填充。
 
 不要在此添加目录树或代码风格段落。领域词汇见 `CONTEXT.md`，已敲定的决策见 `docs/adr/`，工程约定见 `docs/agents/`，界面契约（颜色/字体/密度/组件归属）见 `docs/design/ui.md`。
 
@@ -18,14 +18,14 @@
 - 单个测试（看逐条断言输出）：`scripts\devenv.bat ctest --test-dir build/msvc-ninja -R tst_applicationservice -V`
 - 运行 GUI：`build\msvc-ninja\octograb.exe`（同样要在 devenv 环境里，Qt DLL 才在 PATH 上）
 - 打包发布：`scripts\devenv.bat scripts\package.bat` → `out\OctoGrab-win64\`（单目录，含 Qt 运行时与 app-local MSVC 运行库，解压即运行）与同名 zip。发布包本身不依赖 devenv / Qt / Python。
-- VS 2026 里 F5 调 GUI：直接打开本文件夹，配置选 `msvc-ninja`、启动项选 octograb。前提是机器级
+- VS 2022 里 F5 调 GUI：直接打开本文件夹，配置选 `msvc-ninja`、启动项选 octograb。前提是机器级
   环境已备：系统变量 `CMAKE_PREFIX_PATH` 与系统 PATH 里的 Qt bin（不走 devenv 的入口靠它们）。
   若调试目标列表空白或报 `LNK1104 kernel32.lib`：是 VsDevCmd 崩了、LIB 没注入进去，先查系统
   PATH 里的裸引号（NVIDIA PhysX 遗留项干过这事；`devenv.bat` 里的 `set PATH=%PATH:"=%` 只兜
   命令行的底，兜不到 VS 内部）。VS 断点只覆盖 C++，QML 靠日志与测试。
 - 交互式 shell：`scripts\devenv.bat` 不带参数
 
-没有包管理器。唯一依赖是 Qt 6.8.3 的 `msvc2022_64`（Qt Online Installer 安装），靠 `CMAKE_PREFIX_PATH` 定位。`devenv.bat` 默认 `C:\Qt\6.8.3\msvc2022_64` 与 Visual Studio 2026 Community，可用 `OCTOGRAB_QTDIR` / `OCTOGRAB_VSPATH` 覆盖。
+没有包管理器。唯一依赖是 Qt 6.8.3 的 `msvc2022_64`（Qt Online Installer 安装），靠 `CMAKE_PREFIX_PATH` 定位。`devenv.bat` 默认 `C:\Qt\6.8.3\msvc2022_64` 与 Visual Studio 2022 Community，可用 `OCTOGRAB_QTDIR` / `OCTOGRAB_VSPATH` 覆盖。
 
 lint、格式化、静态分析均未配置。
 
