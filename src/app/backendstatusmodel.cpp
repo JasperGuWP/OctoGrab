@@ -135,15 +135,24 @@ BackendCard makeYtDlpCard(const QList<BackendSupply> &supplies,
 
     if (managedInUse) {
         const StateText state = stateForSupply(*supply);
-        card.stateKey = state.key;
-        card.stateLabel = state.label;
-        card.stateTone = state.tone;
+        // 更新失败不等于后端死了：managedInUse 意味着磁盘上那份正在被用，
+        // 芯片说"可用"、失败句转警告——与非托管分支同一个原则（票 11）。
+        const bool failedButUsable = supply->state == SupplyState::Failed;
+        if (failedButUsable) {
+            card.stateKey = kStateReady.key;
+            card.stateLabel = kStateReady.label;
+            card.stateTone = kStateReady.tone;
+            card.detailIsWarning = true;
+        } else {
+            card.stateKey = state.key;
+            card.stateLabel = state.label;
+            card.stateTone = state.tone;
+        }
         card.percent = supply->percent;
         card.detailText = supply->detail;
         card.busy = isBusyState(state.key);
-        card.canInstall = supply->state == SupplyState::NotInstalled
-                          || supply->state == SupplyState::Failed;
-        card.canUpdate = supply->state == SupplyState::UpdateAvailable;
+        card.canInstall = supply->state == SupplyState::NotInstalled;
+        card.canUpdate = supply->state == SupplyState::UpdateAvailable || failedButUsable;
         // 托管副本的版本以安装清单为准：升级比较用的就是它，探针问 --version 问出来的
         // 是磁盘上那个文件的自述。两者在清单丢失时会对不上，那时显示清单值并标"有待办"，
         // 好过显示探针值却声称"有新版本 x"——那会读成"新版本就是我现在这个版本"。
@@ -310,15 +319,26 @@ BackendCard makeWeChatCard(const QList<BackendSupply> &supplies, const WeChatPro
     }
 
     const StateText state = stateForSupply(*supply);
-    card.stateKey = state.key;
-    card.stateLabel = state.label;
-    card.stateTone = state.tone;
+    // 更新失败不等于后端死了：旧副本还在磁盘上干活（起停那一行都还亮着），
+    // 芯片说"可用"、失败句转警告——yt-dlp 卡非托管分支早已写明这个原则（票 11）。
+    const bool failedButUsable =
+        supply->state == SupplyState::Failed && !supply->executablePath.isEmpty();
+    if (failedButUsable) {
+        card.stateKey = kStateReady.key;
+        card.stateLabel = kStateReady.label;
+        card.stateTone = kStateReady.tone;
+        card.detailIsWarning = true;
+    } else {
+        card.stateKey = state.key;
+        card.stateLabel = state.label;
+        card.stateTone = state.tone;
+    }
     card.percent = supply->percent;
     card.versionText = supply->installedVersion;
     card.pathText = supply->executablePath;
     card.canInstall = supply->state == SupplyState::NotInstalled
-                      || supply->state == SupplyState::Failed;
-    card.canUpdate = supply->state == SupplyState::UpdateAvailable;
+                      || (supply->state == SupplyState::Failed && !failedButUsable);
+    card.canUpdate = supply->state == SupplyState::UpdateAvailable || failedButUsable;
     card.canRecheck = true;
 
     // 可执行文件不在就别摆起停那一行：那时该做的是「下载」，摆一颗点了必失败的

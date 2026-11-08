@@ -14,10 +14,15 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QTimer>
 
 namespace octograb {
 
 namespace {
+
+// 一次传输失败之后最多再试几次。对着真网里的间歇窗口取值：实测同一条资产 URL
+// 在几分钟里 504 / 极慢 / 干净三种应答交替，两次重试够跨过大多数坏的那一抽（票 11）。
+constexpr int kMaxTransferRetries = 2;
 
 // 托管的三个供给与它们的上游发行源。douyin-downloader 不在这张表里：它由用户自备
 // （ADR-0003），环境检测在 douyinenvironment.h。这张表的顺序就是状态卡的顺序。
@@ -165,6 +170,15 @@ bool numericSegments(const QString &version, QList<qint64> &segments)
 
 } // namespace
 
+bool isTransientTransferError(const QString &transferError)
+{
+    // 词汇的生产者是 NetworkTransfer：非 2xx 报 "HTTP <status>"，其余是传输层错误串。
+    if (!transferError.startsWith(QLatin1StringView{"HTTP "}))
+        return true;
+    const int status = transferError.mid(5).toInt();
+    return status >= 500 || status == 429 || status == 408;
+}
+
 std::optional<ReleaseAsset> pickReleaseAsset(const QByteArray &releaseJson, BackendId backend)
 {
     QJsonParseError error{};
@@ -280,8 +294,10 @@ QString managedBackendDirectory(const QString &backendRoot, BackendId backend)
 
 BackendProvisioner::BackendProvisioner(QString backendRoot,
                                        HttpTransfer *transfer,
-                                       QObject *parent)
-    : QObject(parent), m_backendRoot(std::move(backendRoot)), m_transfer(transfer)
+                                       QObject *parent,
+                                       int retryBackoffMs)
+    : QObject(parent), m_backendRoot(std::move(backendRoot)), m_transfer(transfer),
+      m_retryBackoffMs(retryBackoffMs)
 {
     for (const ManagedBackend &backend : managedBackends()) {
         BackendSupply supply;
@@ -298,6 +314,16 @@ BackendProvisioner::BackendProvisioner(QString backendRoot,
             return;
         const BackendId backend = m_supplies.at(index).backend;
         if (!error.isEmpty()) {
+            Job &job = m_jobs[index];
+            // 间歇故障再试一次：退避随次数拉长（1x、3x），job 保持在飞，
+            // 卡上停在检查中/下载中，重试那一下不会像是没点上。
+            if (job.attempts < kMaxTransferRetries && isTransientTransferError(error)) {
+                ++job.attempts;
+                qWarning() << "供给请求失败，重试:" << url.toString() << error;
+                const int delay = m_retryBackoffMs * job.attempts;
+                QTimer::singleShot(delay, this, [this, url] { m_transfer->get(url); });
+                return;
+            }
             qWarning() << "供给请求失败:" << url.toString() << error;
             fail(backend,
                  QStringLiteral("没能从上游取到 %1。检查网络之后再试一次。")
@@ -487,6 +513,8 @@ void BackendProvisioner::startAssetDownload(BackendId backend, const ReleaseAsse
     Job &job = m_jobs[index];
     job.asset = asset;
     job.assetUrl = asset.downloadUrl;
+    // 下载是新的一个阶段：查发行版那一步用掉的重试预算不该算在这一阶段头上。
+    job.attempts = 0;
 
     BackendSupply &supply = m_supplies[index];
     supply.state = SupplyState::Downloading;

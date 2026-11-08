@@ -37,17 +37,21 @@ void NetworkTransfer::get(const QUrl &url)
         m_inFlight.remove(url);
         reply->deleteLater();
 
-        if (reply->error() != QNetworkReply::NoError) {
-            emit finished(url, QByteArray(), reply->errorString());
-            return;
-        }
         const int status =
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        // 3xx 已经被重定向策略跟掉了；4xx/5xx 时 body 是上游的错误页，不是资产。
-        if (status != 0 && (status < 200 || status >= 300)) {
+        // 错误词汇：拿得到状态码就报 "HTTP <status>"（isTransientTransferError 认它），
+        // 拿不到（连接被拒绝、远端关连接这类传输层错误）才用 QNetworkReply 的错误串。
+        // 注意 4xx/5xx 时 reply->error() 也非零，不能先走 errorString 把状态码吞掉。
+        if (reply->error() != QNetworkReply::NoError) {
             emit finished(url,
                           QByteArray(),
-                          QStringLiteral("上游返回了 HTTP %1").arg(status));
+                          status != 0 ? QStringLiteral("HTTP %1").arg(status)
+                                      : reply->errorString());
+            return;
+        }
+        // 3xx 已经被重定向策略跟掉了；走到这里 status 非 2xx 属罕见（如 304），body 不是资产。
+        if (status != 0 && (status < 200 || status >= 300)) {
+            emit finished(url, QByteArray(), QStringLiteral("HTTP %1").arg(status));
             return;
         }
         emit finished(url, reply->readAll(), QString());

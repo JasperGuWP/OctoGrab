@@ -80,6 +80,12 @@ bool collectNestedExecutable(const QString &directory, const QString &executable
 
 // ---- 下载接缝 ----
 
+// 传输的错误词汇：NetworkTransfer 把非 2xx 报成 "HTTP <status>"，其余是 QNetworkReply
+// 的传输层错误串（连接被拒绝、远端关闭连接……）。哪些失败值得重试由这个函数定：
+// 5xx、408、429 与一切传输层错误是间歇的，值得再试；其余 4xx 是上游的明确拒绝
+// （发行版撤了、限流之外的拒绝），重试只让用户白等几秒。
+bool isTransientTransferError(const QString &transferError);
+
 // 真实实现走 QNetworkAccessManager（networktransfer.h），测试里换成按脚本给字节的假件。
 class HttpTransfer : public QObject
 {
@@ -135,7 +141,10 @@ class BackendProvisioner : public QObject
 {
     Q_OBJECT
 public:
-    BackendProvisioner(QString backendRoot, HttpTransfer *transfer, QObject *parent = nullptr);
+    // retryBackoffMs 是瞬时传输失败后重试的间隔；默认值对着真网里的间歇窗口取值，
+    // 测试注小值，免得退避把套件拖慢。
+    BackendProvisioner(QString backendRoot, HttpTransfer *transfer, QObject *parent = nullptr,
+                       int retryBackoffMs = 2000);
 
     const QString &backendRoot() const;
 
@@ -165,6 +174,8 @@ private:
         // 查发行版信息与装（下载资产）是两条路：前者查完只更新 latestVersion，
         // 查不到也不算坏；后者查不到就是失败，得给用户一句话。
         bool isInstall = false;
+        // 本阶段已重试几次（查发行版与下载资产各有一份预算：进入下载时清零）。
+        int attempts = 0;
         QUrl releaseUrl;
         QUrl assetUrl;
         ReleaseAsset asset;
@@ -189,6 +200,7 @@ private:
 
     QString m_backendRoot;
     HttpTransfer *m_transfer;
+    int m_retryBackoffMs;
     QList<BackendSupply> m_supplies;
     QList<Job> m_jobs;
 };

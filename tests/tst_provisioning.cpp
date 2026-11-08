@@ -44,16 +44,26 @@ public:
 
     void scriptError(const QString &urlContains, QString error)
     {
-        m_responses.append(Response{urlContains, QByteArray(), std::move(error), 0});
+        m_responses.append(Response{urlContains, QByteArray(), std::move(error), 0, false});
+    }
+
+    // 只应答一次的错误：命中即从脚本里摘掉，下一次同 URL 的请求落到后面的登记项。
+    // 重试链要靠它编「第一次坏、第二次好」的剧本。
+    void scriptErrorOnce(const QString &urlContains, QString error)
+    {
+        m_responses.append(Response{urlContains, QByteArray(), std::move(error), 0, true});
     }
 
     void get(const QUrl &url) override
     {
         m_requestedUrls.append(url);
         const QString text = url.toString();
-        for (const Response &response : m_responses) {
+        for (int index = 0; index < m_responses.size(); ++index) {
+            const Response response = m_responses.at(index);
             if (!text.contains(response.urlContains))
                 continue;
+            if (response.once)
+                m_responses.removeAt(index);
             if (response.error.isEmpty()) {
                 // 分几步报进度：状态卡上的百分比是从这里来的，只报一次 100% 就验不到算得对不对。
                 const auto total = static_cast<qint64>(response.payload.size());
@@ -78,6 +88,7 @@ private:
         QByteArray payload;
         QString error;
         int progressSteps = 0;
+        bool once = false;
     };
 
     QList<Response> m_responses;
@@ -108,6 +119,15 @@ void seedInstalled(const QString &root, BackendId backend, const QString &versio
                                                  QUrl{QStringLiteral("https://example.test/x")}}));
 }
 
+int countUrlsContaining(const FakeTransfer &transfer, const QString &needle)
+{
+    int count = 0;
+    for (const QUrl &url : transfer.requestedUrls())
+        if (url.toString().contains(needle))
+            ++count;
+    return count;
+}
+
 } // namespace
 
 class TstProvisioning : public QObject
@@ -133,6 +153,10 @@ private slots:
     void installWritesExecutableAndManifest();
     void installOfArchivedBackendExtractsExecutable();
     void failedTransferLeavesReadableReason();
+    void transientTransferFailureIsRetriedAndCanStillSucceed();
+    void retriesGiveUpAfterTwoExtraAttempts();
+    void permanentHttpErrorIsNotRetried();
+    void transferErrorVocabularySplitsTransientFromPermanent();
     void checkForUpdatesFlagsOnlyNewerRelease();
     void installMissingSkipsBackendsThatAlreadyHaveACopy();
     void downloadProgressReachesSupplyAsPercent();
@@ -425,9 +449,11 @@ void TstProvisioning::failedTransferLeavesReadableReason()
     FakeTransfer transfer;
     transfer.scriptError(QStringLiteral("releases/latest"), QStringLiteral("连接被拒绝"));
 
-    BackendProvisioner provisioner(temporary.path(), &transfer);
+    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
     provisioner.install(BackendId::YtDlp);
 
+    // 传输失败现在会先重试：失败态要等退避跑完才落地。
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
     const BackendSupply supply = provisioner.supply(BackendId::YtDlp);
     QCOMPARE(supply.state, SupplyState::Failed);
     QVERIFY(!supply.detail.isEmpty());
@@ -435,6 +461,80 @@ void TstProvisioning::failedTransferLeavesReadableReason()
     // 失败不许留半个文件：下次 install 要能从干净状态重来。
     QVERIFY(!QFileInfo::exists(managedBackendDirectory(temporary.path(), BackendId::YtDlp)
                                + QStringLiteral("/yt-dlp.exe")));
+}
+
+// 上游单次间歇故障不该打死整次更新：GitHub 边缘的 504 重试一次，
+// 第二次拿到字节就照常装成（票 11：实机同一天里 504 / 极慢 / 干净三种应答交替出现）。
+void TstProvisioning::transientTransferFailureIsRetriedAndCanStillSucceed()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    // 重试挂在退避定时器上，install() 返回时第一次失败刚落地：等事件循环把重试跑完。
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).installedVersion,
+             QStringLiteral("2026.10.26"));
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 2);
+}
+
+// 重试是有界的：一直 504 就在第三次之后认输，失败文案照旧给用户一句话。
+void TstProvisioning::retriesGiveUpAfterTwoExtraAttempts()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 3);
+    QVERIFY(!provisioner.supply(BackendId::YtDlp).detail.isEmpty());
+}
+
+// 上游明确拒绝（404：发行版撤了）重试只是让用户白等：一次就认输。
+void TstProvisioning::permanentHttpErrorIsNotRetried()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 404"));
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 1);
+}
+
+// 重试策略认的错误词汇：NetworkTransfer 把非 2xx 报成 "HTTP <status>"，
+// 其余是传输层错误串。哪些值得重试由这个函数定，钉死在这里。
+void TstProvisioning::transferErrorVocabularySplitsTransientFromPermanent()
+{
+    QVERIFY(isTransientTransferError(QStringLiteral("HTTP 504")));
+    QVERIFY(isTransientTransferError(QStringLiteral("HTTP 502")));
+    QVERIFY(isTransientTransferError(QStringLiteral("HTTP 429")));
+    QVERIFY(isTransientTransferError(QStringLiteral("HTTP 408")));
+    QVERIFY(!isTransientTransferError(QStringLiteral("HTTP 404")));
+    QVERIFY(!isTransientTransferError(QStringLiteral("HTTP 403")));
+    // 传输层错误（连接被拒绝、远端关连接……）天性间歇，一律值得再试。
+    QVERIFY(isTransientTransferError(QStringLiteral("Connection refused")));
 }
 
 void TstProvisioning::checkForUpdatesFlagsOnlyNewerRelease()

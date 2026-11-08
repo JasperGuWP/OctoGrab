@@ -76,6 +76,7 @@ private slots:
     void missingManagedCopyOffersInstall();
     void updateAvailableNamesTheVersionItWouldMoveTo();
     void failedSupplyPutsTheReasonOnTheCard();
+    void failedUpdateOnAUsableCopySaysAvailableWithAWarning();
     void douyinCardCarriesChecksCommandsAndLoginEntry();
     void douyinCardWithoutDirectorySaysUnconfiguredAndListsNothing();
     void douyinCardWithMissingItemsIsNotReportedAsReady();
@@ -253,6 +254,63 @@ void TstBackendStatus::failedSupplyPutsTheReasonOnTheCard()
     QCOMPARE(usable->stateKey, QStringLiteral("ready"));
     QVERIFY(usable->detailIsWarning);
     QCOMPARE(usable->detailText, supplyList.first().detail);
+}
+
+// 更新失败不等于后端死了：磁盘上那份旧副本还在干活（微信卡上「启动代理」都还亮着），
+// 芯片说"不可用"是谎话。yt-dlp 卡非托管分支早就写明原则：芯片说"可用"是真的，
+// 那句失败原因转警告色也是真的——托管分支与微信卡照齐（票 11）。
+void TstBackendStatus::failedUpdateOnAUsableCopySaysAvailableWithAWarning()
+{
+    const QString detail = QStringLiteral("没能从上游取到 wx_channels_download。"
+                                          "检查网络之后再试一次。");
+    BackendSupply wx = makeSupply(BackendId::WxChannelsDownload, SupplyState::Failed,
+                                  QStringLiteral("v260907"), QStringLiteral("v261106"),
+                                  QStringLiteral("C:/managed/wx_video_download.exe"));
+    wx.detail = detail;
+
+    const QList<BackendCard> cards = buildBackendCards({wx}, DouyinEnvironment{}, QString(),
+                                                       QString(), false);
+    const BackendCard *card = cardFor(cards, BackendId::WxChannelsDownload);
+    QVERIFY(card);
+    QCOMPARE(card->stateKey, QStringLiteral("ready"));
+    QCOMPARE(card->stateTone, QStringLiteral("success"));
+    QVERIFY(card->detailIsWarning);
+    QCOMPARE(card->detailText, detail);
+    // 旧副本还能用：起停那一行照摆，主按钮是再试一次更新，不是重头「下载」。
+    QCOMPARE(card->proxyKey, QStringLiteral("stopped"));
+    QVERIFY(card->canStartProxy);
+    QVERIFY(card->canUpdate);
+    QVERIFY(!card->canInstall);
+    QCOMPARE(card->versionText, QStringLiteral("v260907"));
+
+    // 同一个失败、但托管副本不在磁盘上：那时"不可用"是真的，「下载」是该做的动作。
+    BackendSupply gone = makeSupply(BackendId::WxChannelsDownload, SupplyState::Failed,
+                                    QString(), QStringLiteral("v261106"));
+    gone.detail = detail;
+    const QList<BackendCard> withoutCopy = buildBackendCards({gone}, DouyinEnvironment{},
+                                                             QString(), QString(), false);
+    const BackendCard *missing = cardFor(withoutCopy, BackendId::WxChannelsDownload);
+    QVERIFY(missing);
+    QCOMPARE(missing->stateKey, QStringLiteral("failed"));
+    QCOMPARE(missing->stateTone, QStringLiteral("danger"));
+    QVERIFY(!missing->detailIsWarning);
+    QVERIFY(missing->canInstall);
+    QVERIFY(!missing->canUpdate);
+
+    // yt-dlp 托管副本在用时同理：更新失败不该把正在干活的那份说成不可用。
+    const QString managed = QStringLiteral("C:/managed/yt-dlp.exe");
+    BackendSupply ytdlp = makeSupply(BackendId::YtDlp, SupplyState::Failed,
+                                     QStringLiteral("2026.10.21"), QStringLiteral("2026.10.26"),
+                                     managed);
+    ytdlp.detail = QStringLiteral("没能从上游取到 yt-dlp。检查网络之后再试一次。");
+    const QList<BackendCard> ytdlpCards = buildBackendCards({ytdlp}, DouyinEnvironment{}, managed,
+                                                            QStringLiteral("2026.10.21"), true);
+    const BackendCard *ytdlpCard = cardFor(ytdlpCards, BackendId::YtDlp);
+    QVERIFY(ytdlpCard);
+    QCOMPARE(ytdlpCard->stateKey, QStringLiteral("ready"));
+    QVERIFY(ytdlpCard->detailIsWarning);
+    QVERIFY(ytdlpCard->canUpdate);
+    QVERIFY(!ytdlpCard->canInstall);
 }
 
 void TstBackendStatus::douyinCardCarriesChecksCommandsAndLoginEntry()
