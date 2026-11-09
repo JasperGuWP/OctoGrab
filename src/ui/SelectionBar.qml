@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// 批量勾选后的全选与操作条（ui.md 组件归属表：票 05）。
+// 批量勾选后的全选、反选与操作条（ui.md 组件归属表：票 05 建，14 扩展反选，15 扩展计数）。
 //
 // 它出现的位置在分类 tabs 与列表之间：这一条说的是「下面这批里你勾了哪些」，
 // 所以跟着列表走，不挂在工具条上——工具条那三个（类型 / 档位 / 保存位置）是全局参数，
@@ -21,6 +21,7 @@ Item {
     property int batchCount: 0
 
     signal selectAllToggled(bool selected)
+    signal invertClicked()
     signal downloadClicked()
 
     implicitHeight: Theme.controlHeight + Theme.space2 * 2
@@ -56,6 +57,14 @@ Item {
             checkState: bar.allSelected ? Qt.Checked
                                          : bar.someSelected ? Qt.PartiallyChecked : Qt.Unchecked
             onClicked: bar.selectAllToggled(!bar.allSelected)
+        }
+
+        // 反选（票 14，ui.md 批量节）：作用域与全选同一个——当前可见的可勾行。
+        // 整条操作条已经由「有可勾的可见行」门控，所以这颗按钮不需要自己的禁用条件。
+        Button {
+            role: Button.Ghost
+            text: qsTr("反选")
+            onClicked: bar.invertClicked()
         }
 
         Text {

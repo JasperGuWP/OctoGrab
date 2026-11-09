@@ -164,6 +164,10 @@ private slots:
     void togglingOneRowDoesNotTouchTheOthers();
     void selectAllActsOnVisibleRowsOnly();
     void selectAllReportsItsTriState();
+    // 票 14：反选，作用域与全选同一个——当前可见的可勾行。
+    void invertFlipsOnlyVisibleSelectableRows();
+    void invertTwiceRestoresAndSparesHiddenSelections();
+    void invertAnnouncesItselfLikeSelectAllDoes();
     void selectionSurvivesAFilterChange();
     void selectedRequestsCarryThePerRowBackendOverride();
     void markingQueuedClearsTheSelection();
@@ -1471,6 +1475,108 @@ void TstEntryList::selectableRowCountFollowsSelectabilityFlipsOnProgressAndFailu
     model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("a"), QStringLiteral("失败了。")});
     QCOMPARE(model.selectableRowCount(), 2);
     QCOMPARE(changed.count(), 2);
+}
+
+// ---- 票 14：反选 ----
+
+// 反选只翻**可见的可勾行**：库行、排队中、下载中本就不可勾，反选不许悄悄给它们勾上。
+void TstEntryList::invertFlipsOnlyVisibleSelectableRows()
+{
+    EntryListModel model;
+    const auto done = entry(QStringLiteral("lib1"), QStringLiteral("库里的"));
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙")),
+                entry(QStringLiteral("c"), QStringLiteral("丙")),
+                RoutedEntry{done, {}, true}},
+               {ingested(done)});
+    QCOMPARE(model.rowCount(), 4);
+
+    // 甲排队、乙下载中：都退出可勾态（排队顺手清了勾选，下载中是从排队提成的）。
+    model.markQueued(0);
+    model.markQueued(1);
+    model.applyProgress(halfWay(QStringLiteral("b")));
+    // 丙是新行默认勾着，手动取消，制造一个「翻回来」的对象。
+    model.setSelected(2, false);
+    QCOMPARE(model.selectedCount(), 0);
+
+    model.invertVisibleSelection();
+
+    // 只有丙翻了面；在飞的与库行一条都没被勾上。
+    QCOMPARE(model.selectedCount(), 1);
+    QVERIFY(!selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
+    QVERIFY(selectedAt(model, 2));
+    QVERIFY(!selectedAt(model, 3));
+    QVERIFY(model.allVisibleSelected());
+}
+
+// 反选两次回到原状（幂等），且跨过滤保留的勾选不被反选清掉：
+// 在「视频」tab 反选只翻视频那部分，切回「全部」后音频的勾选与反选前一致。
+void TstEntryList::invertTwiceRestoresAndSparesHiddenSelections()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("v1"), QStringLiteral("视频甲")),
+                entry(QStringLiteral("v2"), QStringLiteral("视频乙")),
+                audio(QStringLiteral("a1"), QStringLiteral("音频丙"))},
+               {});
+    // 新行默认全勾；手动取消视频乙，制造混合态。
+    model.setSelected(1, false);
+    QCOMPARE(model.selectedCount(), 2);
+
+    model.setCategory(EntryListModel::Category::Video);
+    QCOMPARE(model.rowCount(), 2);
+
+    model.invertVisibleSelection();
+    // 视频那部分翻了面：甲取消、乙勾上；音频丙没被碰到，勾选数不变。
+    QVERIFY(!selectedAt(model, 0));
+    QVERIFY(selectedAt(model, 1));
+    QCOMPARE(model.selectedCount(), 2);
+    // 过滤态下的三态照实报：可见的可勾行勾了一半。
+    QCOMPARE(model.allVisibleSelected(), false);
+    QVERIFY(model.someVisibleSelected());
+
+    model.invertVisibleSelection();
+    // 反选两次回到原状。
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
+
+    model.setCategory(EntryListModel::Category::All);
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
+    // 音频那部分与反选前一致。
+    QVERIFY(selectedAt(model, 2));
+    QCOMPARE(model.selectedCount(), 2);
+}
+
+// 反选照 setAllVisibleSelected 的形状发通知：一发 selectionChanged 加整段 dataChanged。
+// 一行可勾的都没有时什么都不发——没有变动就没有通知。
+void TstEntryList::invertAnnouncesItselfLikeSelectAllDoes()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙"))},
+               {});
+
+    const QSignalSpy selection{&model, &EntryListModel::selectionChanged};
+    const QSignalSpy data{&model, &QAbstractItemModel::dataChanged};
+
+    model.invertVisibleSelection();
+    QCOMPARE(model.selectedCount(), 0);
+    QCOMPARE(selection.count(), 1);
+    QCOMPARE(data.count(), 1);
+    // 整段 dataChanged 盖住全部可见行（与全选同一发法）。
+    QCOMPARE(data.first().at(0).value<QModelIndex>().row(), 0);
+    QCOMPARE(data.first().at(1).value<QModelIndex>().row(), 1);
+
+    // 整个列表都是库条目：没有可翻的行，一发都不发。
+    EntryListModel libraryOnly;
+    libraryOnly.sync({}, {ingested(entry(QStringLiteral("z1"), QStringLiteral("丙")))});
+    const QSignalSpy quietSelection{&libraryOnly, &EntryListModel::selectionChanged};
+    const QSignalSpy quietData{&libraryOnly, &QAbstractItemModel::dataChanged};
+    libraryOnly.invertVisibleSelection();
+    QCOMPARE(quietSelection.count(), 0);
+    QCOMPARE(quietData.count(), 0);
+    QCOMPARE(libraryOnly.selectedCount(), 0);
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

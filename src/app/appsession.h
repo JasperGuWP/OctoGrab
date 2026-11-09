@@ -164,6 +164,8 @@ public:
     // 档位与类型取的还是工具条上那两个下拉——批量不是另一套参数，是同一个选择用在一批上。
     Q_INVOKABLE void toggleSelected(int row, bool selected);
     Q_INVOKABLE void setAllSelected(bool selected);
+    // 反选（票 14）：作用域与全选同一个——当前可见的可勾行。
+    Q_INVOKABLE void invertSelection();
     Q_INVOKABLE bool downloadSelected();
 
     // 新批次第一行的可见行号，没有可勾的行时是 -1（票 15）。界面拿它当滚动目标：

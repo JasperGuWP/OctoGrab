@@ -337,6 +337,7 @@ Window {
             onSelectAllToggled: function (selected) {
                 app.setAllSelected(selected)
             }
+            onInvertClicked: app.invertSelection()
             // 「下载所选」取的是会话持有的那一份档位选择——批量不是另一套参数。
             onDownloadClicked: app.downloadSelected()
         }

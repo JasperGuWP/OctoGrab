@@ -119,6 +119,9 @@ public:
     // 用户看到的是哪一批，那一颗勾选框管的就是哪一批。
     void setSelected(int row, bool selected);
     void setAllVisibleSelected(bool selected);
+    // 反选（票 14）：作用域与全选同一个——当前可见的可勾行。库条目、排队与下载中的行
+    // 本就不可勾，反选不会给它们勾上；被分类或搜索藏起来的勾选原样留着（跨过滤保留）。
+    void invertVisibleSelection();
     // 勾选的那些条目，各自带上用户为它换选过的后端（覆盖）。服务层的 downloadBatch 就吃这个。
     QList<DownloadRequest> selectedRequests() const;
     // 服务层真收下的那一批已经上路：对应的行转排队态并退出勾选。

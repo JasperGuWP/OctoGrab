@@ -537,6 +537,11 @@ void AppSession::setAllSelected(bool selected)
     m_model.setAllVisibleSelected(selected);
 }
 
+void AppSession::invertSelection()
+{
+    m_model.invertVisibleSelection();
+}
+
 bool AppSession::downloadSelected()
 {
     const QList<DownloadRequest> requests = m_model.selectedRequests();

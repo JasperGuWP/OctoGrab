@@ -482,6 +482,25 @@ void EntryListModel::setAllVisibleSelected(bool selected)
     emit selectionChanged();
 }
 
+// 反选（票 14）照 setAllVisibleSelected 的形状：只碰可见的可勾行，一次反选是一次模型变动。
+// 可见行里一行可勾的都没有时什么都不发——没有变动就没有通知。
+void EntryListModel::invertVisibleSelection()
+{
+    bool anythingChanged = false;
+    for (const int source : m_visible) {
+        Row &target = m_rows[source];
+        if (!isSelectable(target))
+            continue;
+        target.selected = !target.selected;
+        anythingChanged = true;
+    }
+    if (!anythingChanged)
+        return;
+
+    emit dataChanged(index(0), index(static_cast<int>(m_visible.size()) - 1));
+    emit selectionChanged();
+}
+
 QList<DownloadRequest> EntryListModel::selectedRequests() const
 {
     QList<DownloadRequest> requests;
