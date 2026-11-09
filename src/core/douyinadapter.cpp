@@ -1,11 +1,14 @@
 #include <core/douyinadapter.h>
 
-#include <QDateTime>
+#include <algorithm>
+
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 
@@ -37,26 +40,36 @@ bool isProductFile(const QString &filePath)
 }
 
 // 上游按它自己的 filename_template 与目录层级落文件，我们不替它决定名字，
-// 所以认产物的办法是「跑完之后这个目录里有哪些视频」。多于一个时取最新的：
-// 目录每次跑之前都清空过，剩下的都是这一次的，最新的那个就是它最后写完的。
-QString findProductFile(const QString &runDirectory)
+// 所以认产物的办法是「跑完之后这个目录里有哪些视频」。
+//
+// 取**全部**而不是取最新（票 17，ADR-0010）：作者主页链接一次 run 落下的正是一批，
+// 取最新等于把其余 N-1 个白下了。目录每次跑之前都清空过，剩下的都是这一次的。
+// 排序是为了入库顺序确定——默认模板以日期开头，所以按路径排也就是按发布日期排，
+// 而库是「最近入库在前」，倒着排完用户看到的正好是新的在上。
+QStringList findProductFiles(const QString &runDirectory)
 {
-    QString newest;
-    QDateTime newestModified;
+    QStringList products;
 
     QDirIterator iterator(runDirectory, QDir::Files, QDirIterator::Subdirectories);
     while (iterator.hasNext()) {
         const QString path = iterator.next();
-        if (!isProductFile(path))
-            continue;
-
-        const QFileInfo info(path);
-        if (newest.isEmpty() || info.lastModified() > newestModified) {
-            newest = path;
-            newestModified = info.lastModified();
-        }
+        if (isProductFile(path))
+            products.append(path);
     }
-    return newest;
+    std::ranges::sort(products);
+    return products;
+}
+
+// 上游按 config 的 json: true 在每个产物旁边落一份同主名的 `_data.json`，
+// 内容是抖音的作品详情原样——那是唯一能读到真标题 / 作者 / 日期的地方。
+// 读不到（上游换了模板、或那份 json 写失败了）就回一个空对象，元数据退回文件名。
+QJsonObject readProductData(const QFileInfo &productInfo)
+{
+    QFile file(productInfo.dir().filePath(productInfo.completeBaseName()
+                                         + QStringLiteral("_data.json")));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
 }
 
 // 内容 ID 是后端解析出来的，不是我们自己造的，所以拿它拼路径之前先把字母数字以外的东西全去掉：
@@ -110,6 +123,14 @@ bool DouyinAdapter::accepts(const QUrl &url) const
 
 bool DouyinAdapter::canResolve() const
 {
+    return true;
+}
+
+bool DouyinAdapter::fallsBackToGeneric() const
+{
+    // 抖音不跑自动回退（票 17，ADR-0010）：两个后端对它实测必败，回退只是白等一轮，
+    // 而穷尽之后的最终话术会是 yt-dlp 那句误导句。手动覆盖与路由表仍可选 yt-dlp——
+    // 那是「覆盖」，是逃生门，也是平台门禁松动时的恢复口。
     return false;
 }
 
@@ -136,12 +157,13 @@ TierSupport DouyinAdapter::supportsQuality(QualityTier quality) const
 
 void DouyinAdapter::resolve(const QUrl &url)
 {
-    // canResolve() 答 false，服务层不会走到这里。真被调用了也要收尾：
-    // 什么都不发的话界面会永远停在「正在解析…」。
-    emit resolveFailed(ResolveFailure{
-        url,
-        QStringLiteral("douyin-downloader 只能下载、不能只解析。改用通用后端解析这条链接。"),
-    });
+    // 直投（票 17，ADR-0010）：上游的 CLI 一跑就是下载、没有「只取元数据」那一步，
+    // 而 yt-dlp 对抖音恒被门禁与登录态挡住——两步里的第一步没有任何后端能承担。
+    // 所以这里的「解析」不发任何请求，只合成一条 URL-only 载体行就收尾。
+    //
+    // 同步发是安全的：服务层在调用之前就把「有一次解析在飞」立起来了，
+    // 而且它明写着两个通知必须排在 adapter->resolve() 之前，正是为了这条路。
+    emit resolved(url, {douyin::urlOnlyEntry(url)});
 }
 
 void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
@@ -205,8 +227,21 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                         .trimmed();
                 process->deleteLater();
 
-                const QString stagedFilePath = findProductFile(runDirectory);
-                if (stagedFilePath.isEmpty()) {
+                const QStringList productFiles = findProductFiles(runDirectory);
+                if (productFiles.isEmpty()) {
+                    // 零产物分两路（票 17）。上游认这条链接已在它自己的下载历史里时，那次 run
+                    // 本来就没有新东西可下——那不是失败，占位行照样收尾，界面说一句 info 级的话。
+                    // 一律当失败会把上游的正常 skip 涂成坏；一律当成功则会把真失败而锚点没匹配上
+                    // 的那次也涂成好。
+                    if (douyin::runWasSkipped(backendOutput)) {
+                        emit downloadCompleted(DownloadOutcome{entry.platform,
+                                                              entry.contentId,
+                                                              {},
+                                                              provenanceFor(entry.platform),
+                                                              douyin::emptyRunNotice()});
+                        return;
+                    }
+
                     qWarning() << "douyin-downloader 没产出文件:" << entry.sourceUrl.toString()
                                << backendOutput;
                     emit downloadFailed(DownloadFailure{entry.platform,
@@ -215,12 +250,29 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                     return;
                 }
 
-                emit downloadCompleted(DownloadOutcome{
-                    entry.platform,
-                    entry.contentId,
-                    stagedFilePath,
-                    provenanceFor(entry.platform),
-                });
+                // 一条产物一条库行：元数据从产物旁边那份同主名的 _data.json 读，读不到退文件名。
+                // 请求里那条载体行只贡献平台与来源链接——它的标题是链接本身，拿它入库会把
+                // 一整批的标题都写成同一个链接。
+                QList<DownloadArtifact> artifacts;
+                artifacts.reserve(productFiles.size());
+                for (const QString &path : productFiles) {
+                    const QFileInfo info(path);
+                    const douyin::ProductMeta meta =
+                        douyin::productMeta(readProductData(info), info.completeBaseName());
+
+                    MediaEntry product = entry;
+                    product.contentId = meta.contentId;
+                    product.title = meta.title;
+                    product.author = meta.author;
+                    product.uploadDate = meta.uploadDate;
+                    artifacts.append(DownloadArtifact{std::move(product), path});
+                }
+
+                emit downloadCompleted(DownloadOutcome{entry.platform,
+                                                      entry.contentId,
+                                                      std::move(artifacts),
+                                                      provenanceFor(entry.platform),
+                                                      QString()});
             });
 
     // 进程起不来时 finished 不会发（只有 errorOccurred），同样要收尾。

@@ -34,6 +34,9 @@ Card {
     // 这个后端为什么没有档位可选（票 06）。空串时整行不出现：另外两个后端的档位就在
     // 工具条上，摆一行"这里没有档位"是在暗示那儿有个其实不存在的开关。
     property string tierHint
+    // 这个后端接到的链接会怎么走（票 17）。空串时整行不出现：只有抖音那张卡有话说，
+    // 另外两个后端的解析下载没有需要预告的分岔。
+    property string routeHint
     property var checks: []
     property var setupCommands: []
     // -1 是不知道总大小；那时进度条整条不画，只剩状态文字。
@@ -295,6 +298,23 @@ Card {
         Text {
             Layout.fillWidth: true
             text: card.tierHint
+            visible: text.length > 0
+            color: Theme.fgMuted
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            wrapMode: Text.Wrap
+        }
+
+        // ---- 直投预告（douyin-downloader）----
+        //
+        // 这一行说的是"这个后端接到的链接会怎么走"（票 17，ADR-0010）。浏览器窗口是应用外的
+        // 可见事件：作者主页链接跑到一半弹出一个窗口，没预告过就会被当成出事了。
+        Text {
+            Layout.fillWidth: true
+            text: card.routeHint
             visible: text.length > 0
             color: Theme.fgMuted
             font.pixelSize: Theme.fontSizeMeta

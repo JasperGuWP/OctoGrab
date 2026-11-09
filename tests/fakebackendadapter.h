@@ -38,11 +38,24 @@ public:
     // 由测试用 completeNextDownload() 挑时机走完。批量的队列与并发上限只能这么看见——
     // 同步应答的假适配器会让整批在一次调用里跑完，队列根本不成形。
     void holdDownload(bool hold);
+    // 到目前为止真被叫到几次 resolve()。「某个后端压根没被问到」这件事只能这么看见——
+    // 直投的断言靠它（票 17：抖音链接不发任何解析请求，yt-dlp 不在解析候选里）。
+    int resolveCalls() const;
+
     // 到目前为止真被叫到几次 download()（挂住的也算：那正是「起了几个子进程」的对应物）。
     int startedDownloads() const;
     // 让最早挂住的那一条走完：产物落临时区、发进度、发完成。没有挂住的就什么都不做。
     void completeNextDownload();
     bool hasHeldDownloads() const;
+
+    // 一次下载报**一批**产物（票 17 直投的形状）：每条产物带它自己的元数据，
+    // 内容 ID 与请求里那条载体行都对不上。不脚本就是默认那一个——产物即请求条目本身，
+    // 与真 yt-dlp 同形，于是「载体行该不该消失」这条规则的两边都测得到。
+    void scriptProducts(QList<MediaEntry> products);
+
+    // 一次跑完一个产物都没有、而后端认为这不是失败（票 17：上游认这条链接已在它自己的
+    // 下载历史里）。那时完成事件带的是空产物列表加这一句 info 级文案，不是失败事件。
+    void scriptEmptyRun(QString notice);
 
     // 脚本化失败：这一个适配器在被叫到时报失败而不是成功。回退与出处的断言全靠它——
     // 真风控不来就不来，测试不能等它。两个动作各自独立，好覆盖「解析失败但下载能成」这种组合。
@@ -72,9 +85,12 @@ private:
     QString m_acceptedHost;
     QString m_stagingDirectory;
     QList<MediaEntry> m_scriptedResolution;
+    QList<MediaEntry> m_scriptedProducts;
+    QString m_emptyRunNotice;
     bool m_holdResolution = false;
     bool m_holdDownload = false;
     QList<MediaEntry> m_heldDownloads;
+    int m_resolveCalls = 0;
     int m_startedDownloads = 0;
     QString m_resolveFailureReason;
     QString m_downloadFailureReason;

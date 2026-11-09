@@ -1,6 +1,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -65,16 +67,24 @@ private slots:
     void theRemainingTiersAreSupported();
 
     void loginExpiryPointsAtTheFix();
-    void riskControlOffersTheGenericBackendAsTheWayOut();
+    void blockedLinkPointsAtTheAuthorPageLink();
+    void skipAnchorsAreRecognisedAndEverythingElseIsNot();
     void outputWithoutAKnownAnchorGetsAGenericReason();
 
     void onlyDouyinLinksAreAccepted();
-    void itCannotResolveButAlwaysEndsWithAFailureEvent();
+    // 直投（票 17）：解析不发任何请求，只合成一条 URL-only 载体行。
+    void resolveSynthesisesAUrlOnlyRowWithoutAskingAnyone();
+    void urlOnlyContentIdIsStablePerLinkAndShortEnoughForAPath();
+    void productMetaReadsTheUpstreamJsonAndFallsBackToTheFileName();
+    void itDoesNotFallBackToTheGenericBackend();
     void itAlwaysReportsWatermarkFree();
     void missingDirectoryFailsWithoutStartingAProcess();
 
-    // 下面三条真起进程，跑的是假上游。
+    // 下面这几条真起进程，跑的是假上游。
     void productIsFoundRecursivelyAndIgnoredFilesAreNotTaken();
+    void anAuthorPageRunYieldsEveryProductWithItsOwnMetadata();
+    void productsWithoutUpstreamJsonStillIngestFromTheirFileNames();
+    void aRunTheUpstreamSkippedCompletesWithNoProductsAndANotice();
     void originalTierReachesTheUpstreamConfig();
     void blockedLinkFailsEvenThoughTheExitCodeIsZero();
 
@@ -120,10 +130,15 @@ void TstDouyinAdapter::configTurnsOffTheAttachmentsAndDoesNotInventACookie()
     const QString yaml =
         douyin::configYaml(kDouyinUrl.toString(), QStringLiteral("C:/staging"), defaultQuality());
 
-    // 认产物靠「目录里出现了哪个视频」，上游多落一个 .json 就多一个认错人的机会。
+    // 认产物靠「目录里出现了哪个视频」，上游多落一个附件就多一个认错人的机会。
     QVERIFY(yaml.contains(QStringLiteral("video: true")));
-    for (const char *key : {"music", "cover", "avatar", "json"})
+    for (const char *key : {"music", "cover", "avatar"})
         QVERIFY2(yaml.contains(QStringLiteral("%1: false").arg(QLatin1StringView{key})), key);
+
+    // json 反而是开的（票 17）：那份 `_data.json` 是唯一能读到真标题 / 作者 / 日期的地方，
+    // 作者主页链接一次落下一整批，靠文件名认元数据会把整批的标题都写成同一串。
+    // 它不是附件——认产物只认视频扩展名，多落的 json 不会被当成产物。
+    QVERIFY(yaml.contains(QStringLiteral("json: true")));
 
     // cookie 一律不写：上游自己会去它目录下的 config/cookies.json 找，登录态是票 07 的事。
     // 这里替它编一个值等于把「没登录」这个真原因藏起来。
@@ -201,16 +216,44 @@ void TstDouyinAdapter::loginExpiryPointsAtTheFix()
     QVERIFY(reason.contains(QStringLiteral("cookie")));
 }
 
-void TstDouyinAdapter::riskControlOffersTheGenericBackendAsTheWayOut()
+// 单条视频链接的 aweme/detail 自 2026-09-14 起被 ArgusSecurityPlugin 门禁，签名组件 page_bridge
+// 只存在于上游桌面版、CLI 恒为 None，被门禁后落回 aiohttp 恒 403（2026-10-29 实测：换 cookie、
+// 把 cookie 转成 Netscape 喂 yt-dlp 都一样）。所以话术里那两条旧出路都不成立（票 17，ADR-0010）：
+// 「稍后再试」没有期限，「改用 yt-dlp」是同一条同样 403。唯一实测能成的形状是作者主页链接。
+void TstDouyinAdapter::blockedLinkPointsAtTheAuthorPageLink()
 {
     for (const QString &output : {QStringLiteral("抖音未返回作品详情（可能触发了风控验证）"),
                                   QStringLiteral("blocked by ArgusSecurityPlugin")}) {
         const QString reason = douyin::failureReason(output);
         const QByteArray why = reason.toUtf8();
-        // 风控这条路刷 cookie 与重试都无效（上游 README 自述），所以出路只能是换通用后端。
-        QVERIFY2(reason.contains(QStringLiteral("风控")), why.constData());
-        QVERIFY2(reason.contains(QStringLiteral("yt-dlp")), why.constData());
+        QVERIFY2(reason.contains(QStringLiteral("拦截")), why.constData());
+        QVERIFY2(reason.contains(QStringLiteral("作者主页链接")), why.constData());
+        // 旧话术的两条出路都实测无效，不许再出现在这一句里。
+        QVERIFY2(!reason.contains(QStringLiteral("稍后再试")), why.constData());
+        QVERIFY2(!reason.contains(QStringLiteral("yt-dlp")), why.constData());
+        // ui.md 文案格式：两句封顶，不贴后端原文。
+        QCOMPARE(reason.count(u'。'), qsizetype{2});
     }
+}
+
+// 零产物分两路（票 17）。上游认这条链接已在它自己的下载历史里时那不是失败——那次 run 本来
+// 就没有新东西可下。特征串是上游 core/item_reasons.py 里那两句 SKIP_*。
+void TstDouyinAdapter::skipAnchorsAreRecognisedAndEverythingElseIsNot()
+{
+    QVERIFY(douyin::runWasSkipped(QStringLiteral("跳过 / 失败原因\n下载目录里已有该作品")));
+    QVERIFY(douyin::runWasSkipped(
+        QStringLiteral("下载历史里已有该作品（已关闭文件缺失时重新下载）")));
+
+    // 没命中锚点就是真失败，不能被涂成「这次没有新作品」：那种涂法会把一个坏掉的后端
+    // 说成一切正常。风控那句与一句无关的 traceback 都不算 skip。
+    QVERIFY(!douyin::runWasSkipped(QStringLiteral("抖音未返回作品详情（可能触发了风控验证）")));
+    QVERIFY(!douyin::runWasSkipped(QStringLiteral("Traceback: KeyError: 'aweme_id'")));
+    QVERIFY(!douyin::runWasSkipped(QString()));
+
+    // 那一句是 info 级、不穿 danger 色，所以它说的是「没有新东西」而不是「出错了」。
+    const QString notice = douyin::emptyRunNotice();
+    QVERIFY(notice.contains(QStringLiteral("没有新作品入库")));
+    QVERIFY(!notice.contains(QStringLiteral("失败")));
 }
 
 void TstDouyinAdapter::outputWithoutAKnownAnchorGetsAGenericReason()
@@ -239,20 +282,120 @@ void TstDouyinAdapter::onlyDouyinLinksAreAccepted()
     QCOMPARE(adapter.accepts(QUrl{QStringLiteral("https://notdouyin.com/video/1")}), false);
 }
 
-// canResolve() 答 false：上游 CLI 一跑就是下载，让它解析等于偷偷替用户下了一次。
-// 但真被调用了也必须收尾——什么都不发的话界面会永远停在「正在解析…」。
-void TstDouyinAdapter::itCannotResolveButAlwaysEndsWithAFailureEvent()
+// 直投（票 17，ADR-0010）：上游的 CLI 一跑就是下载、没有「只取元数据」那一步，
+// 所以「解析」在这个后端上不发任何请求，只合成一条 URL-only 载体行。
+void TstDouyinAdapter::resolveSynthesisesAUrlOnlyRowWithoutAskingAnyone()
 {
     DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, QDir::tempPath()};
-    QCOMPARE(adapter.canResolve(), false);
+    QCOMPARE(adapter.canResolve(), true);
 
     const QSignalSpy resolved{&adapter, &BackendAdapter::resolved};
     const QSignalSpy failed{&adapter, &BackendAdapter::resolveFailed};
     adapter.resolve(kDouyinUrl);
 
-    QCOMPARE(resolved.size(), 0);
-    QCOMPARE(failed.size(), 1);
-    QCOMPARE(failed.first().at(0).value<ResolveFailure>().requestUrl, kDouyinUrl);
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(resolved.size(), 1);
+    QCOMPARE(resolved.first().at(0).toUrl(), kDouyinUrl);
+
+    const auto entries = resolved.first().at(1).value<QList<MediaEntry>>();
+    QCOMPARE(entries.size(), 1);
+
+    const MediaEntry &row = entries.first();
+    QCOMPARE(row.platform, kDouyinPlatform);
+    QCOMPARE(row.sourceUrl, kDouyinUrl);
+    // 标题暂顶链接本身：此刻没有任何后端报过标题，而一行没有标题的行在列表里认不出来。
+    QCOMPARE(row.title, kDouyinUrl.toString());
+    // 内容 ID 要有值（进度与失败事件靠它找回那一行，run 目录也按它命名），
+    // 但它不是平台的内容 ID——那是 run 结束从 _data.json 里读的事。
+    QVERIFY(!row.contentId.isEmpty());
+    QVERIFY(row.contentId != kDouyinContentId);
+
+    // 元数据一律不填：后端没报就是没有，界面按「缺字段整段省略」处理，
+    // 填零值会在界面上显示成一个看得见的谎。
+    QVERIFY(!row.thumbnailUrl.isValid());
+    QVERIFY(row.author.isEmpty());
+    QVERIFY(!row.durationSeconds.has_value());
+    QVERIFY(!row.sizeBytes.has_value());
+    QVERIFY(!row.resolutionHeight.has_value());
+    QVERIFY(!row.uploadDate.has_value());
+    // 没有合集信息，所以票 16 的 isSingleVideoResolve() 认它是「单条」，开关开着就自动入队。
+    QVERIFY(!row.collection.has_value());
+}
+
+// 内容 ID 是链接的哈希：同一条链接两次解析要认得回同一行、同一个 run 目录，
+// 不同链接不能撞。用哈希而不是链接本身，是因为内容 ID 会进 run 目录名，
+// 一条带查询串的分享链接直接当目录名会把 Windows 那 260 字符的路径预算吃掉一半。
+void TstDouyinAdapter::urlOnlyContentIdIsStablePerLinkAndShortEnoughForAPath()
+{
+    const QUrl authorUrl{QStringLiteral("https://www.douyin.com/user/MS4wLjABAAAA")};
+    const QUrl shortUrl{QStringLiteral("https://v.douyin.com/abcd/")};
+
+    QCOMPARE(douyin::urlOnlyEntry(kDouyinUrl).contentId,
+             douyin::urlOnlyEntry(kDouyinUrl).contentId);
+    QVERIFY(douyin::urlOnlyEntry(kDouyinUrl).contentId
+            != douyin::urlOnlyEntry(authorUrl).contentId);
+    QVERIFY(douyin::urlOnlyEntry(authorUrl).contentId
+            != douyin::urlOnlyEntry(shortUrl).contentId);
+
+    // 短链与它指向的长链是两条不同的链接，认成同一条要等上游去展开——我们不猜。
+    QVERIFY(douyin::urlOnlyEntry(shortUrl).contentId.size() <= 32);
+}
+
+// 产物元数据的两层退路（票 17）：JSON 优先，缺的字段退回文件名，文件名也认不出就整段主名顶标题。
+// 形状照 wechat 侧 parseStagedFileName——入库一条元数据少的，好过整条不入库。
+void TstDouyinAdapter::productMetaReadsTheUpstreamJsonAndFallsBackToTheFileName()
+{
+    QJsonObject author;
+    author.insert(QStringLiteral("nickname"), QStringLiteral("真作者"));
+    QJsonObject data;
+    data.insert(QStringLiteral("aweme_id"), QStringLiteral("7412345678901234567"));
+    data.insert(QStringLiteral("desc"), QStringLiteral("真标题"));
+    // 上游的 create_time 是秒级时间戳（2026-11-09 读 core/downloader_base.py 核实）。
+    // 刻意取一个与文件名里那个日期不同天的值（1790899200 = 2026-10-02）：
+    // JSON 是真元数据、文件名只是退路，两层都给得出日期时以 JSON 为准。
+    data.insert(QStringLiteral("create_time"), 1790899200);
+    data.insert(QStringLiteral("author"), author);
+
+    const douyin::ProductMeta fromJson =
+        douyin::productMeta(data, QStringLiteral("2026-10-01_文件名标题_7400000000000000001"));
+    QCOMPARE(fromJson.contentId, QStringLiteral("7412345678901234567"));
+    QCOMPARE(fromJson.title, QStringLiteral("真标题"));
+    QCOMPARE(fromJson.author, QStringLiteral("真作者"));
+    QCOMPARE(fromJson.uploadDate, QDate::fromString(QStringLiteral("2026-10-02"), Qt::ISODate));
+
+    // JSON 读不到（上游换了模板、或那份 json 写失败了）就退回文件名：
+    // 默认模板是 {date}_{title}_{id}，所以两头是日期与内容 ID、中间整段是标题。
+    const douyin::ProductMeta fromName = douyin::productMeta(
+        {}, QStringLiteral("2026-10-02_第二条_带下划线的作品_7400000000000000002"));
+    QCOMPARE(fromName.contentId, QStringLiteral("7400000000000000002"));
+    // 标题自己带下划线也不能被切掉一截：只从两头取，中间整段并回去。
+    QCOMPARE(fromName.title, QStringLiteral("第二条_带下划线的作品"));
+    QCOMPARE(fromName.uploadDate, QDate::fromString(QStringLiteral("2026-10-02"), Qt::ISODate));
+    // 模板里没有作者，所以文件名这一层给不出作者——那是 JSON 才有的字段。
+    QVERIFY(fromName.author.isEmpty());
+
+    // 段数不够（用户自己改了 filename_template）就整段主名顶标题、也顶内容 ID：
+    // 内容 ID 空了 sidecar 读不回来，MediaLibrary 会把整条丢掉，宁可粗不可空。
+    const douyin::ProductMeta fromWholeStem =
+        douyin::productMeta({}, QStringLiteral("随便一个主名"));
+    QCOMPARE(fromWholeStem.title, QStringLiteral("随便一个主名"));
+    QCOMPARE(fromWholeStem.contentId, QStringLiteral("随便一个主名"));
+    QVERIFY(!fromWholeStem.uploadDate.has_value());
+
+    // create_time 是 0 时当成「没给」，不是 1970-01-01：那种日期会在界面上显示成一个看得见的谎。
+    QJsonObject zeroTime;
+    zeroTime.insert(QStringLiteral("create_time"), 0);
+    const douyin::ProductMeta noDate =
+        douyin::productMeta(zeroTime, QStringLiteral("2026-10-03_标题_7400000000000000003"));
+    QCOMPARE(noDate.uploadDate, QDate::fromString(QStringLiteral("2026-10-03"), Qt::ISODate));
+}
+
+// 抖音不跑自动回退（票 17，ADR-0010）：两个后端对它实测必败，回退只是白等一轮，
+// 而穷尽之后的最终话术会是 yt-dlp 那句误导句。手动覆盖与路由表不受影响——那是「覆盖」。
+void TstDouyinAdapter::itDoesNotFallBackToTheGenericBackend()
+{
+    const DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, QDir::tempPath()};
+    QCOMPARE(adapter.fallsBackToGeneric(), false);
 }
 
 void TstDouyinAdapter::itAlwaysReportsWatermarkFree()
@@ -304,13 +447,104 @@ void TstDouyinAdapter::productIsFoundRecursivelyAndIgnoredFilesAreNotTaken()
     QCOMPARE(outcome.contentId, kDouyinContentId);
     QCOMPARE(backendName(outcome.provenance.backend), QStringLiteral("douyin-downloader"));
     QCOMPARE(outcome.provenance.watermarkFree, true);
+    QCOMPARE(outcome.artifacts.size(), 1);
 
-    // 假上游把产物落在 path/作者/video/ 底下，旁边还有一个同主名的 .jpg：
-    // 认出这个 .mp4 说明扫描是递归的，也说明附件没被当成产物。
-    const QFileInfo product(outcome.stagedFilePath);
+    // 假上游把产物落在 path/作者/video/ 底下，旁边还有一个同主名的 .jpg 与一份 _data.json：
+    // 认出这个 .mp4 说明扫描是递归的，也说明附件与元数据文件没被当成产物。
+    const QFileInfo product(outcome.artifacts.first().stagedFilePath);
     QVERIFY(product.exists());
     QCOMPARE(product.suffix(), QStringLiteral("mp4"));
     QCOMPARE(product.dir().dirName(), QStringLiteral("video"));
+}
+
+// 一次 run 落下整批（票 17，ADR-0010）：作者主页链接正是批量形状，认产物从票 04 的
+// 「多于一个取最新」改成「取全部」，一条产物一条库行——取最新等于把其余的白下了。
+// 每条的元数据来自它自己旁边那份 _data.json，不是请求里那条载体行。
+void TstDouyinAdapter::anAuthorPageRunYieldsEveryProductWithItsOwnMetadata()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, staging.path()};
+
+    // 载体行：直投的 resolve() 合成出来的那一条，标题是链接本身、没有元数据。
+    const QUrl authorUrl{QStringLiteral("https://www.douyin.com/user/MS4wLjABAAAA")};
+    const MediaEntry carrier = douyin::urlOnlyEntry(authorUrl);
+
+    const QSignalSpy completed{&adapter, &BackendAdapter::downloadCompleted};
+    adapter.download(carrier, TierSelection{});
+    QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 30000);
+
+    const DownloadOutcome outcome = completed.first().at(0).value<DownloadOutcome>();
+    // 完成事件的钥匙仍然是载体行那一把：服务层靠它找回在飞的那次尝试。
+    QCOMPARE(outcome.platform, carrier.platform);
+    QCOMPARE(outcome.contentId, carrier.contentId);
+    QVERIFY(outcome.emptyRunNotice.isEmpty());
+
+    QCOMPARE(outcome.artifacts.size(), 3);
+    // 假上游按日期递增落三个产物，适配器按路径排过序，所以入库顺序是确定的。
+    QCOMPARE(outcome.artifacts.at(0).entry.contentId, QStringLiteral("7400000000000000001"));
+    QCOMPARE(outcome.artifacts.at(1).entry.contentId, QStringLiteral("7400000000000000002"));
+    QCOMPARE(outcome.artifacts.at(2).entry.contentId, QStringLiteral("7400000000000000003"));
+    QCOMPARE(outcome.artifacts.at(0).entry.title, QStringLiteral("第一条作品"));
+    QCOMPARE(outcome.artifacts.at(1).entry.title, QStringLiteral("第二条_带下划线的作品"));
+    // 日期也来自各自的 JSON，不是载体行（载体行没有日期）：三条各是 10-01 / 10-02 / 10-03。
+    QCOMPARE(*outcome.artifacts.at(0).entry.uploadDate,
+             QDate::fromString(QStringLiteral("2026-10-01"), Qt::ISODate));
+    QCOMPARE(*outcome.artifacts.at(2).entry.uploadDate,
+             QDate::fromString(QStringLiteral("2026-10-03"), Qt::ISODate));
+    for (const DownloadArtifact &artifact : outcome.artifacts) {
+        // 标题不能是载体行那个链接：拿它入库会把一整批的标题都写成同一串。
+        QVERIFY(artifact.entry.title != carrier.title);
+        QCOMPARE(artifact.entry.author, QStringLiteral("抖音作者"));
+        QCOMPARE(artifact.entry.platform, kDouyinPlatform);
+        // 平台与来源链接沿用这次请求的：产物自己不知道它是从哪条链接下到的。
+        QCOMPARE(artifact.entry.sourceUrl, authorUrl);
+        QVERIFY(artifact.entry.uploadDate.has_value());
+        QVERIFY(QFileInfo::exists(artifact.stagedFilePath));
+    }
+}
+
+// _data.json 读不到时元数据退回文件名（票 17 的两级退路），产物照样入库：
+// 入库一条元数据少的，好过整条不入库。
+void TstDouyinAdapter::productsWithoutUpstreamJsonStillIngestFromTheirFileNames()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, staging.path()};
+
+    const QUrl url{QStringLiteral("https://www.douyin.com/user/nometa")};
+    const QSignalSpy completed{&adapter, &BackendAdapter::downloadCompleted};
+    adapter.download(douyin::urlOnlyEntry(url), TierSelection{});
+    QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 30000);
+
+    const DownloadOutcome outcome = completed.first().at(0).value<DownloadOutcome>();
+    QCOMPARE(outcome.artifacts.size(), 3);
+    const MediaEntry &first = outcome.artifacts.first().entry;
+    QCOMPARE(first.contentId, QStringLiteral("7400000000000000001"));
+    QCOMPARE(first.title, QStringLiteral("第一条作品"));
+    // 文件名模板里没有作者，所以这一层给不出作者——留空，界面上整段省略。
+    QVERIFY(first.author.isEmpty());
+}
+
+// 零产物 + skip 锚点：上游认这条链接已在它自己的下载历史里，那次 run 本来就没有新东西可下。
+// 走完成事件（占位行于是收尾消失）而不是失败事件，并带上适配器翻译好的那句 info 级文案。
+void TstDouyinAdapter::aRunTheUpstreamSkippedCompletesWithNoProductsAndANotice()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    DouyinAdapter adapter{fakeUpstreamDirectory(), m_python, staging.path()};
+
+    const QUrl url{QStringLiteral("https://www.douyin.com/user/skipped")};
+    const QSignalSpy completed{&adapter, &BackendAdapter::downloadCompleted};
+    const QSignalSpy failed{&adapter, &BackendAdapter::downloadFailed};
+    adapter.download(douyin::urlOnlyEntry(url), TierSelection{});
+
+    QTRY_COMPARE_WITH_TIMEOUT(completed.size(), 1, 30000);
+    QCOMPARE(failed.size(), 0);
+
+    const DownloadOutcome outcome = completed.first().at(0).value<DownloadOutcome>();
+    QCOMPARE(outcome.artifacts.size(), 0);
+    QCOMPARE(outcome.emptyRunNotice, douyin::emptyRunNotice());
 }
 
 // 票 06 的验收项「douyin 的『原始』档翻译为其 original 语义」，走完整条链断言：
@@ -353,10 +587,11 @@ void TstDouyinAdapter::blockedLinkFailsEvenThoughTheExitCodeIsZero()
 
     const DownloadFailure reported = failed.first().at(0).value<DownloadFailure>();
     QCOMPARE(reported.contentId, QStringLiteral("blocked741"));
-    // 走的是风控那一条翻译，不是兜底的那一句。上游打的是中文，所以这一条也顺带盯住了
+    // 走的是平台拦截那一条翻译，不是兜底的那一句。上游打的是中文，所以这一条也顺带盯住了
     // 「按 UTF-8 读它的 stdout」这件事——编码错了特征串就匹配不上，会掉进兜底话里。
     const QByteArray why = reported.reason.toUtf8();
-    QVERIFY2(reported.reason.contains(QStringLiteral("风控")), why.constData());
+    QVERIFY2(reported.reason.contains(QStringLiteral("拦截")), why.constData());
+    QVERIFY2(reported.reason.contains(QStringLiteral("作者主页链接")), why.constData());
 }
 
 QTEST_GUILESS_MAIN(TstDouyinAdapter)

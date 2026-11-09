@@ -193,14 +193,17 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
     return entry;
 }
 
-// 要登录态那一句按平台分岔：抖音在本应用里有登录入口（设置页的 douyin-downloader 状态卡），
-// 别的平台没有。**不承诺登录完这条解析就能过**——上游那份登录态目前只喂给它自己的下载，
-// yt-dlp 拿到的是另一份。给一条走不通的指引比不给更糟，所以这里把边界如实写出来。
+// 要登录态那一句按平台分岔：抖音的门禁与登录态都在抖音那侧，yt-dlp 拿不到、也补不上，
+// 所以指引不是「去登录」而是「换回那个后端」。
+//
+// 直投之后这一条分支仍然可达（票 17，ADR-0010）：抖音链接默认不再经过 yt-dlp，
+// 但用户可以把行上「出处」那一格覆盖成 yt-dlp、或在设置页把路由默认表改过去——
+// 那是逃生门，也是平台门禁松动时的恢复口。走到这里就说明那条门当时没走通。
 QString loginRequiredReason(const QString &platform)
 {
     if (platform == platforms::kDouyin)
-        return QStringLiteral("抖音这条要登录态，yt-dlp 手上没有。"
-                              "设置页的 douyin-downloader 卡上能登录，那份登录态暂时只供它自己下载用。");
+        return QStringLiteral("yt-dlp 过不了抖音（门禁与登录态都在抖音那侧）。"
+                              "把行上出处换回 douyin-downloader 再试。");
     return QStringLiteral("这条内容要平台登录态，yt-dlp 手上没有。"
                           "换一条不登录也能打开的链接。");
 }

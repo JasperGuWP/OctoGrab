@@ -23,12 +23,39 @@ struct DownloadProgress {
     std::optional<int> secondsRemaining;
 };
 
+// 一个产物：临时区里的一个文件，加上它自己的元数据。
+//
+// 单条链接的后端一次只报一个，元数据就是这次下载请求的那个条目。直投的抖音后端一次 run
+// 落下整批（作者主页链接正是一批），每条的元数据由上游落下的逐作品 JSON 给——请求里那条
+// 只是个没有元数据的载体行（票 17，ADR-0010），拿它入库会把整批的标题都写成同一个链接。
+struct DownloadArtifact {
+    MediaEntry entry;
+    QString stagedFilePath;
+};
+
 // 下载完成事件：产物仍在临时区，出处已由适配器确定。
 struct DownloadOutcome {
     QString platform;
     QString contentId;
-    QString stagedFilePath;
+    // 这次 run 的全部产物。空 = 一个都没有，那时 emptyRunNotice 得给出说法。
+    QList<DownloadArtifact> artifacts;
     Provenance provenance;
+    // 一个产物都没有、而后端认为这不是失败时，它自己要说的那一句（票 17：上游认这条链接
+    // 已在它自己的下载历史里）。它是 info 级而不是失败——不需要用户修复任何东西，
+    // 所以不走 downloadFailed 那条路（那条会在行上留一个 danger 色的失败态与「重试」）。
+    QString emptyRunNotice;
+
+    // 产物里有没有一条就是这次请求的条目本身（平台 + 内容 ID 相同）。常规后端恒真——
+    // 产物即请求条目；直投的一次 run 落下整批、各有各的内容 ID，恒假。
+    // 服务层据此认出占位行（票 17）：键对不上的那一行不会被任何库行吸收（票 05 的吸收靠同键）。
+    bool artifactsIncludeTheRequest() const
+    {
+        for (const DownloadArtifact &artifact : artifacts) {
+            if (artifact.entry.platform == platform && artifact.entry.contentId == contentId)
+                return true;
+        }
+        return false;
+    }
 };
 
 // 解析失败。requestUrl 让调用方能丢弃已经过期（被更新的一次请求取代）的失败。
@@ -62,9 +89,20 @@ public:
     // 适配器按平台声明自己处理哪些 URL，主程序据此把链接分派给某个适配器。
     virtual bool accepts(const QUrl &url) const = 0;
 
-    // 能不能只解析不下载。douyin-downloader 的 CLI 一跑就是下载，上游没有「只取元数据」
-    // 那一步，所以它的适配器答 false：解析让给通用后端，下载才轮到它。默认 true。
+    // 能不能承担「解析」这个动作。默认能：真去问后端要元数据。
+    //
+    // douyin-downloader 也答能，但它兑现的方式不一样（票 17，ADR-0010）：上游的 CLI 一跑就是
+    // 下载、没有「只取元数据」那一步，而 yt-dlp 对抖音恒被门禁与登录态挡住，所以它的
+    // resolve() 不发任何请求，只合成一条没有元数据的 URL-only 载体行交给下载。
+    // 于是「解析」在这个后端上是直投入口，不是元数据解析——语义按平台分岔是 ADR-0010 记下的代价。
     virtual bool canResolve() const { return true; }
+
+    // 失败之后要不要自动回退到通用后端（CONTEXT.md「回退」）。默认要。
+    //
+    // douyin-downloader 答不要（票 17，ADR-0010）：两个后端对抖音实测必败，回退只是白等一轮，
+    // 而穷尽之后的最终话术会是通用后端那句误导句。手动覆盖与路由表不受影响——那是「覆盖」，
+    // 由人发起，不是「回退」。
+    virtual bool fallsBackToGeneric() const { return true; }
 
     // 这个后端在这个平台上下到的东西，出处会是什么。下载完成事件里报的就是它，界面在还没
     // 下载时也照它显示那一格——同一个适配器算两次，预告与既成事实不会跑偏。

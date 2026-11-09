@@ -92,15 +92,50 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 if (!attempt)
                     return;
 
-                // 入库的候选用这次尝试自己记着的条目，而不是去已解析列表里找：
-                // 用户中途粘了新链接会把解析结果整个换掉，那时产物仍然要入库——
-                // 它是这一次尝试下出来的，元数据也是它自己带来的。
-                if (m_library.ingest(attempt->entry, outcome.stagedFilePath, outcome.provenance)) {
-                    // 入库改变了去重键的命中情况：同一次解析里剩下的同内容条目
-                    //（一个合集里出现两遍的那种）现在也是已处理的了。
-                    recomputeProcessed();
-                    emit libraryChanged();
+                // 入库的候选用产物自己带来的条目，而不是去已解析列表里找：
+                // 用户中途粘了新链接会把解析结果整个换掉，那时产物仍然要入库；
+                // 而直投的一次 run 落下整批，每条的元数据只有产物自己知道（票 17）。
+                bool ingested = false;
+                for (const DownloadArtifact &artifact : outcome.artifacts) {
+                    if (m_library.ingest(artifact.entry,
+                                         artifact.stagedFilePath,
+                                         outcome.provenance))
+                        ingested = true;
+                    else
+                        qWarning() << "产物没能入库:" << artifact.stagedFilePath;
                 }
+
+                // 直投的载体行在 run 结束时消失（票 17，ADR-0010）：产物各有各的内容 ID，
+                // 没有一个是载体行自己的，所以它不会被任何库行吸收（票 05 的吸收靠去重键相同），
+                // 留着就是一条永远停在「待下载」的僵尸行。常规后端的产物就是那一条本身，
+                // 键对得上，行照旧留着并被库行吸收——那条规则一个字都不改。
+                //
+                // 产物一个都没入库时不收：那次 run 对用户来说等于没发生，行留着才能就地重试；
+                // 只有一条 qWarning 而把行收掉，用户看到的是它凭空消失。
+                const bool carrierRow = !outcome.artifactsIncludeTheRequest();
+                const bool dropped = carrierRow
+                                     && (ingested || outcome.artifacts.isEmpty())
+                                     && dropResolvedEntry(outcome.platform, outcome.contentId);
+
+                // 排在 resolvedEntriesChanged 之前：界面那一层要先把这一行标记成「已收尾」，
+                // 再按新的条目列表重排——它的模型会留住「还在飞」的行，顺序反了那一行就成了
+                // 永远停在「排队中…」的僵尸行。
+                if (dropped)
+                    emit resolvedEntryRetired(outcome.platform, outcome.contentId);
+
+                // 一次收尾只发一次通知：ingest 与载体行消失是同一个用户看得见的事实
+                //（「这一批进库了，那一行没了」），分两发会让列表重排两遍。
+                if (ingested)
+                    markProcessed();
+                if (ingested || dropped)
+                    emit resolvedEntriesChanged();
+                if (ingested)
+                    emit libraryChanged();
+
+                // 一个产物都没有、后端却说这不是失败：那句话由适配器翻译好，
+                // 界面上是 info 级（票 17，ui.md 状态与反馈 9）——它不需要用户修复任何东西。
+                if (outcome.artifacts.isEmpty() && !outcome.emptyRunNotice.isEmpty())
+                    emit downloadProducedNothing(outcome.emptyRunNotice);
 
                 // 腾出来的名额给队列里的下一条。入库成不成都要接着跑：
                 // 一条产物取不到就把整批卡死，用户看到的是「剩下的一直在排队」。
@@ -267,8 +302,9 @@ void ApplicationService::backendsChanged()
 
 bool ApplicationService::resolveUrl(const QUrl &url)
 {
-    // 解析走路由顺序里第一个「能只解析不下载」的适配器：douyin-downloader 的 CLI 一跑就是
-    // 下载，让它解析等于偷偷替用户下了一次，所以它的适配器答 canResolve() == false。
+    // 解析走路由顺序里第一个「能承担解析」的适配器。抖音的默认路由指向 douyin-downloader，
+    // 而它的 resolve() 不发任何请求、只合成一条 URL-only 载体行（票 17 的直投），
+    // 于是 yt-dlp 压根不在解析候选里；把路由默认表改成 yt-dlp 才回到「真去问元数据」那条路。
     BackendAdapter *adapter = nullptr;
     for (BackendAdapter *candidate : adaptersInRouteOrder(url, platformForUrl(url))) {
         if (candidate->canResolve()) {
@@ -361,11 +397,29 @@ void ApplicationService::recomputeProcessed()
     if (m_resolvedEntries.isEmpty())
         return;
 
+    markProcessed();
+    emit resolvedEntriesChanged();
+}
+
+void ApplicationService::markProcessed()
+{
     for (RoutedEntry &routed : m_resolvedEntries) {
         routed.processed =
             m_library.contains(routed.entry.platform, routed.entry.contentId);
     }
-    emit resolvedEntriesChanged();
+}
+
+bool ApplicationService::dropResolvedEntry(const QString &platform, const QString &contentId)
+{
+    const auto entry =
+        std::ranges::find_if(m_resolvedEntries, [&](const RoutedEntry &routed) {
+            return routed.entry.platform == platform && routed.entry.contentId == contentId;
+        });
+    if (entry == m_resolvedEntries.cend())
+        return false;
+
+    m_resolvedEntries.erase(entry);
+    return true;
 }
 
 QList<BackendAdapter *> ApplicationService::adaptersInRouteOrder(const QUrl &url,
@@ -399,6 +453,10 @@ BackendAdapter *ApplicationService::genericFallback(BackendAdapter *failed, cons
 {
     // 回退只有一个方向：专用 → 通用。反过来不叫回退，通用后端失败时没别的可退。
     if (failed->id() == kGenericBackend)
+        return nullptr;
+    // 那个后端自己说不要回退就不要（票 17：抖音两个后端实测必败，回退只是白等一轮，
+    // 而穷尽之后的最终话术会是通用后端那句误导句）。这是后端的知识，不是服务层的一张平台表。
+    if (!failed->fallsBackToGeneric())
         return nullptr;
 
     BackendAdapter *generic = adapterWithId(kGenericBackend);

@@ -17,6 +17,8 @@
 
 #include <core/applicationservice.h>
 #include <core/backendid.h>
+#include <core/douyinadapter.h>
+#include <core/douyinoutput.h>
 #include <core/medialibrary.h>
 #include <core/platform.h>
 #include <core/routedentry.h>
@@ -197,6 +199,49 @@ public:
     FakeBackendAdapter generic;
 };
 
+// 直投那一纵切的夹具（票 17，ADR-0010）。专用后端用**真** DouyinAdapter：它的 resolve()
+// 是纯合成，不起进程也不需要目录，所以「抖音链接不发任何解析请求」这件事能在主接缝上真断言，
+// 而不是靠一个假适配器演出来。目录留空是合法状态，download() 于是同步报一句可读的失败——
+// 正好用来断言「抖音不跑自动回退」。
+//
+// 通用后端用假适配器，为的是能数出它被问到几次：0 次才叫「不在解析候选里」。
+class DirectInjectSeam
+{
+public:
+    DirectInjectSeam()
+        : library(libraryDir.path()),
+          service(library),
+          douyin(QString(), QString(), douyinStaging.path()),
+          generic(BackendId::YtDlp, kDouyinHost, genericStaging.path())
+    {
+        service.addAdapter(&douyin);
+        service.addAdapter(&generic);
+        generic.scriptProvenance(Provenance{BackendId::YtDlp, false});
+        // 一旦被问到就给出元数据行：断言「没被问到」靠的是它没出现在结果里。
+        generic.scriptResolution({douyinCandidate(QStringLiteral("通用后端解析的版本"))});
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir douyinStaging;
+    QTemporaryDir genericStaging;
+    MediaLibrary library;
+    ApplicationService service;
+    DouyinAdapter douyin;
+    FakeBackendAdapter generic;
+};
+
+// 一次 run 落下的一个产物：内容 ID 与标题都是它自己的，与请求里那条载体行对不上。
+MediaEntry douyinProduct(const QString &contentId, const QString &title)
+{
+    return MediaEntry{
+        .platform = kDouyinPlatform,
+        .contentId = contentId,
+        .title = title,
+        .author = QStringLiteral("抖音作者"),
+        .sourceUrl = kDouyinUrl,
+    };
+}
+
 // 微信代理那一纵切的夹具（票 08 的验收项：以临时目录模拟临时区验证入库路径）。
 // 用的是真适配器与真服务层，只是不起代理进程——起代理要动系统代理与根证书，
 // 那是人工验收的事；入库这条路只需要临时区里出现一个写完的文件。
@@ -327,6 +372,16 @@ private slots:
     void platformNotInTheRouteTableGoesToTheGenericBackend();
     void downloadFailureOnSpecializedBackendFallsBackToGeneric();
     void resolveFailureFallsBackWithoutChangingTheDownloadRoute();
+
+    // 票 17 的直投：抖音链接跳过解析、不跑自动回退、一次 run 的产物逐条入库。
+    void douyinLinkIsDirectInjectedWithoutAnyResolveRequest();
+    void douyinRouteTableOverrideBringsTheMetadataResolveBack();
+    void douyinFailureDoesNotFallBackToTheGenericBackend();
+    void douyinOverriddenToGenericStillReachesTheGenericBackend();
+    void everyProductBecomesALibraryRowAndTheCarrierRowDisappears();
+    void aRunWhoseProductsCannotIngestKeepsTheCarrierRow();
+    void anEmptyRunTheBackendDoesNotCallAFailureSaysSoInstead();
+
     void failureAfterFallbackIsReportedWithTheLastReason();
     void routeDefaultChangeAppliesToTheNextPaste();
     void routeDefaultForAnUnknownPlatformIsRejected();
@@ -891,12 +946,16 @@ void TstApplicationService::platformNotInTheRouteTableGoesToTheGenericBackend()
 
 // 验收项 2 与 3 的「回退」一半：专用后端下载失败时自动改用通用后端，条目照常入库，
 // 出处如实改成 yt-dlp 且标注带水印。
+//
+// 这里的专用后端是假适配器，演的是一个**愿意**回退的专用后端：真的 douyin-downloader 自票 17
+// 起答 fallsBackToGeneric() == false（那半边见 douyinFailureDoesNotFallBackToTheGenericBackend），
+// 而回退机制本身对将来接进来的其他专用后端仍然成立。
 void TstApplicationService::downloadFailureOnSpecializedBackendFallsBackToGeneric()
 {
     DouyinSeam seam;
     seam.specialized.scriptResolution({douyinCandidate()});
     seam.specialized.scriptDownloadFailure(
-        QStringLiteral("抖音的风控挡住了这次下载。稍后再试，或改用 yt-dlp（产物会带水印）。"));
+        QStringLiteral("这个后端没能下完这条内容。检查它的目录与依赖是否装齐。"));
 
     QVERIFY(seam.service.resolveUrl(kDouyinUrl));
 
@@ -921,13 +980,14 @@ void TstApplicationService::downloadFailureOnSpecializedBackendFallsBackToGeneri
     QCOMPARE(QDir(seam.genericStaging.path()).entryList(QDir::Files).size(), 0);
 }
 
-// 真实的 douyin-downloader 就是这种适配器：CLI 一跑就是下载，没有「只取元数据」那一步，
-// 所以解析让给通用后端。但下载的路由不受解析回退的影响——专用后端仍然是首选。
+// 解析回退（专用后端解析失败 → 换通用后端再解析一次）不改下载的路由：路由表说的仍然是
+// 专用后端。这一条用假适配器演一个「会解析失败」的专用后端——真的 douyin-downloader
+// 自票 17 起解析不发任何请求、也就不会失败（那半边见 DirectInjectSeam 那几条）。
 void TstApplicationService::resolveFailureFallsBackWithoutChangingTheDownloadRoute()
 {
     DouyinSeam seam;
     seam.specialized.scriptResolveFailure(
-        QStringLiteral("douyin-downloader 只能下载、不能只解析。改用通用后端解析这条链接。"));
+        QStringLiteral("这个后端解析不了这条链接。改用通用后端解析。"));
     seam.specialized.scriptResolution({douyinCandidate()});
     seam.generic.scriptResolution({douyinCandidate()});
 
@@ -942,6 +1002,190 @@ void TstApplicationService::resolveFailureFallsBackWithoutChangingTheDownloadRou
     QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
     QCOMPARE(backendName(seam.service.library().entries().first().provenance->backend),
              kDouyinBackendName);
+}
+
+// 票 17 的主接缝断言：抖音链接不发任何解析请求，yt-dlp 压根不在解析候选里。
+// 解析按钮在这类链接上是直投入口，产出的是一条 URL-only 载体行，不是元数据行。
+void TstApplicationService::douyinLinkIsDirectInjectedWithoutAnyResolveRequest()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.libraryDir.isValid() && seam.douyinStaging.isValid()
+            && seam.genericStaging.isValid());
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    // 「不发任何解析请求」的证据：那个假通用后端一次都没被问到，
+    // 而它一旦被问到就会给出一条标题不同的元数据行。
+    QCOMPARE(seam.generic.resolveCalls(), 0);
+
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    const RoutedEntry routed = seam.service.resolvedEntries().first();
+    // 标题暂顶链接本身，元数据一律没有——界面按「缺字段整段省略」处理。
+    QCOMPARE(routed.entry.title, kDouyinUrl.toString());
+    QCOMPARE(routed.entry.platform, kDouyinPlatform);
+    QCOMPARE(routed.entry.sourceUrl, kDouyinUrl);
+    QVERIFY(!routed.entry.thumbnailUrl.isValid());
+    QVERIFY(routed.entry.author.isEmpty());
+    QVERIFY(!routed.entry.durationSeconds.has_value());
+    QVERIFY(!routed.entry.sizeBytes.has_value());
+    QVERIFY(!routed.entry.resolutionHeight.has_value());
+    QVERIFY(!routed.entry.uploadDate.has_value());
+    QVERIFY(!routed.entry.collection.has_value());
+    // 载体行的内容 ID 是链接的哈希，永远不会命中库里的去重键，所以它一律可勾。
+    QCOMPARE(routed.processed, false);
+
+    // 出处那一格照旧预告两个候选（票 04 同形状）：第一个是路由表选定的专用后端、无水印，
+    // 第二个是能覆盖成的 yt-dlp——逃生门与门禁松动的恢复口都靠它还在。
+    QCOMPARE(routed.routes.size(), qsizetype{2});
+    QCOMPARE(backendName(routed.routes.at(0).backend), kDouyinBackendName);
+    QCOMPARE(routed.routes.at(0).watermarkFree, true);
+    QCOMPARE(backendName(routed.routes.at(1).backend), kGenericBackendName);
+
+    // 恰好一条且没有合集，所以票 16 的判据认它是「单条」：开关开着就自动入队直投。
+    QVERIFY(isSingleVideoResolve(seam.service.resolvedEntries()));
+}
+
+// 路由表是门禁松动时的恢复口（ADR-0010）：把抖音改回 yt-dlp，解析就回到「真去问元数据」
+// 那条路。直投是路由默认表的结果，不是服务层里写死的一张平台表。
+void TstApplicationService::douyinRouteTableOverrideBringsTheMetadataResolveBack()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp));
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.generic.resolveCalls(), 1);
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    // 拿到的是通用后端报的元数据行，不是 URL-only 载体行。
+    QCOMPARE(seam.service.resolvedEntries().first().entry.title,
+             QStringLiteral("通用后端解析的版本"));
+}
+
+// 抖音不跑自动回退（票 17，ADR-0010）：失败就报 douyin-downloader 自己的翻译。
+// 两个后端对它实测必败，回退只是白等一轮，而穷尽之后的最终话术会是 yt-dlp 那句误导句。
+void TstApplicationService::douyinFailureDoesNotFallBackToTheGenericBackend()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::downloadFailed};
+    // 目录没配 → 适配器不起进程就报失败。真程序里这就是「用户还没自备上游」那一次。
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+
+    QCOMPARE(failed.size(), 1);
+    // 回退没跑：通用后端一次都没被叫到下载。
+    QCOMPARE(seam.generic.startedDownloads(), 0);
+    QCOMPARE(seam.service.library().entries().size(), 0);
+
+    const DownloadFailure reported = failed.first().at(0).value<DownloadFailure>();
+    QCOMPARE(reported.platform, kDouyinPlatform);
+    // 报的是 douyin-downloader 自己的翻译，不是 yt-dlp 那句误导话。
+    QVERIFY(reported.reason.contains(QStringLiteral("douyin-downloader")));
+    QVERIFY(!reported.reason.contains(QStringLiteral("yt-dlp")));
+
+    // 失败态留在载体行上：条目还在解析结果里，界面上那一行才有地方显示原因与「重试」。
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+}
+
+// 手动覆盖不受「不跑自动回退」影响（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。
+void TstApplicationService::douyinOverriddenToGenericStillReachesTheGenericBackend()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    const MediaEntry carrier = seam.service.resolvedEntries().first().entry;
+
+    QVERIFY(seam.service.download(carrier, TierSelection{}, BackendId::YtDlp));
+    QCOMPARE(seam.generic.startedDownloads(), 1);
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(backendName(ingested.provenance->backend), kGenericBackendName);
+    // 通用后端在抖音上带水印：出处如实反映，用户才知道拿到的是什么。
+    QCOMPARE(ingested.provenance->watermarkFree, false);
+}
+
+// 认产物取全部、一条产物一条库行；载体行在 run 结束时消失（票 17，ADR-0010）。
+void TstApplicationService::everyProductBecomesALibraryRowAndTheCarrierRowDisappears()
+{
+    DouyinSeam seam;
+    const MediaEntry carrier = douyin::urlOnlyEntry(kDouyinUrl);
+    seam.specialized.scriptResolution({carrier});
+    // 作者主页链接正是批量形状：一次 run 落下整批，每条产物带它自己的元数据。
+    seam.specialized.scriptProducts({
+        douyinProduct(QStringLiteral("7400000000000000001"), QStringLiteral("第一条作品")),
+        douyinProduct(QStringLiteral("7400000000000000002"), QStringLiteral("第二条作品")),
+        douyinProduct(QStringLiteral("7400000000000000003"), QStringLiteral("第三条作品")),
+    });
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+
+    // 不是「多于一个取最新」：三条产物就是三条库行，少一条都是白下。
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{3});
+    for (const MediaEntry &row : seam.service.library().entries()) {
+        // 标题是产物自己的，不是载体行那个链接——拿载体行入库会把整批标题都写成同一串。
+        QVERIFY(row.title != carrier.title);
+        QCOMPARE(row.platform, kDouyinPlatform);
+        QVERIFY(row.provenance.has_value());
+        QCOMPARE(backendName(row.provenance->backend), kDouyinBackendName);
+        QVERIFY(QFileInfo::exists(row.libraryPath));
+    }
+
+    // 载体行消失：它的内容 ID 与任何一条库行都对不上，票 05 那套「入库后被库行吸收」收不走它，
+    // 留着就是一条永远停在「待下载」的僵尸行。
+    QCOMPARE(seam.service.resolvedEntries().size(), 0);
+}
+
+// 产物一个都没入库时占位行不收（票 17 落地记）：那次 run 对用户来说等于没发生，
+// 行留着才能就地重试；收掉的话用户只看到它凭空消失，连一条失败都没有。
+void TstApplicationService::aRunWhoseProductsCannotIngestKeepsTheCarrierRow()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    const QString blockerPath = QDir(staging.path()).filePath(QStringLiteral("blocker"));
+    {
+        QFile blocker(blockerPath);
+        QVERIFY(blocker.open(QIODevice::WriteOnly));
+    }
+    // 库目录指在这个既存文件底下：mkpath 建不出来，于是每一次 ingest 都失败。
+    ApplicationService service{MediaLibrary{QDir(blockerPath).filePath(QStringLiteral("library"))}};
+    FakeBackendAdapter douyin{BackendId::DouyinDownloader, kDouyinHost, staging.path()};
+    service.addAdapter(&douyin);
+
+    const MediaEntry carrier = douyin::urlOnlyEntry(kDouyinUrl);
+    douyin.scriptResolution({carrier});
+    douyin.scriptProducts({douyinProduct(QStringLiteral("7400000000000000001"),
+                                         QStringLiteral("第一条作品"))});
+
+    QVERIFY(service.resolveUrl(kDouyinUrl));
+    QVERIFY(service.download(service.resolvedEntries().first().entry, TierSelection{}));
+
+    QCOMPARE(service.library().entries().size(), 0);
+    QCOMPARE(service.resolvedEntries().size(), qsizetype{1});
+    QCOMPARE(service.resolvedEntries().first().entry.contentId, carrier.contentId);
+}
+
+// 零产物 + skip 锚点不是失败（票 17，ui.md 状态与反馈 9）：载体行照样收尾消失，
+// 界面拿到的是一句 info 级文案，而不是行上一个 danger 色的失败态加「重试」。
+void TstApplicationService::anEmptyRunTheBackendDoesNotCallAFailureSaysSoInstead()
+{
+    DouyinSeam seam;
+    const MediaEntry carrier = douyin::urlOnlyEntry(kDouyinUrl);
+    const QString notice = douyin::emptyRunNotice();
+    seam.specialized.scriptResolution({carrier});
+    seam.specialized.scriptEmptyRun(notice);
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    const QSignalSpy failed{&seam.service, &ApplicationService::downloadFailed};
+    const QSignalSpy producedNothing{&seam.service,
+                                     &ApplicationService::downloadProducedNothing};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, TierSelection{}));
+
+    QCOMPARE(failed.size(), 0);
+    QCOMPARE(producedNothing.size(), 1);
+    QCOMPARE(producedNothing.first().at(0).toString(), notice);
+    // 一条都没入库，而载体行照样消失。
+    QCOMPARE(seam.service.library().entries().size(), 0);
+    QCOMPARE(seam.service.resolvedEntries().size(), 0);
 }
 
 // 两个后端都没完成时才把失败报上来。报的是最后一次的原因：那一次才是「文件为什么没到手」

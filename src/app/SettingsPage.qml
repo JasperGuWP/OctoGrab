@@ -240,6 +240,7 @@ Item {
                         proxyLabel: model.proxyLabel
                         proxyTone: model.proxyTone
                         tierHint: model.tierHint
+                        routeHint: model.routeHint
                         checks: model.checks
                         setupCommands: model.setupCommands
                         percent: model.percent

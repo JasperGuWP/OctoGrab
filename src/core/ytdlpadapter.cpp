@@ -229,8 +229,9 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                 emit downloadCompleted(DownloadOutcome{
                     entry.platform,
                     entry.contentId,
-                    stagedFilePath,
+                    {DownloadArtifact{entry, stagedFilePath}},
                     provenanceFor(entry.platform),
+                    QString(),
                 });
             });
 

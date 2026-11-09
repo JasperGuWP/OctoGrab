@@ -391,6 +391,10 @@ void TstYtDlpAdapter::resolveArgumentsAskForTheWholeCollection()
 // 票 04 留到票 07 的那个坑：解析失败一律说"检查它是否指向一条公开的内容"，
 // 而"要登录态"与"内容真的不可见"的出路完全不同。抖音那一条特征串是 2026-10-27
 // 在本机实测到的 yt-dlp 原文，不是拼出来的。
+//
+// 抖音那一句的出路在票 17 改过：直投之后抖音链接默认不再经过 yt-dlp，走到这里说明用户
+// 手动把行上出处覆盖成了 yt-dlp、或在设置页把路由默认表改了过去。所以指引不是「去设置页
+// 登录」（那份登录态在抖音那侧，yt-dlp 拿不到），而是「把出处换回 douyin-downloader」。
 void TstYtDlpAdapter::loginRequirementIsNotReportedAsInvisibleContent()
 {
     const QString reason = ytdlp::resolveFailureReason(
@@ -402,9 +406,16 @@ void TstYtDlpAdapter::loginRequirementIsNotReportedAsInvisibleContent()
             == ytdlp::FailureKind::LoginRequired);
     QVERIFY(reason.contains(QStringLiteral("登录态")));
     // 修复入口要点到具体位置，不然"要有登录态"这句话对用户没有任何可操作性。
-    QVERIFY(reason.contains(QStringLiteral("设置页")));
+    QVERIFY(reason.contains(QStringLiteral("出处")));
+    QVERIFY(reason.contains(QStringLiteral("douyin-downloader")));
     // 不许把它说成内容不可见——那是另一条出路。
     QVERIFY(!reason.contains(QStringLiteral("私密")));
+
+    // 别的平台没有这个后端可换，所以那一句仍然是「换一条不登录也能打开的链接」。
+    const QString other = ytdlp::resolveFailureReason(
+        QStringLiteral("ERROR: Fresh cookies are needed"), QStringLiteral("youtube"));
+    QVERIFY(other.contains(QStringLiteral("登录态")));
+    QVERIFY(!other.contains(QStringLiteral("douyin-downloader")));
 }
 
 void TstYtDlpAdapter::unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons()

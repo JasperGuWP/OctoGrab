@@ -161,14 +161,6 @@ AppSession::AppSession(QObject *parent)
         syncModel();
         // 换了一批条目就换了一个路由上下文，档位的可用性跟着变（票 06）。
         refreshTierSupport();
-        // 解析收尾却一条都没有：链接不对，或者后端失败了。两种说法不一样——
-        // 后端给了原因就照它说（票 02 留到票 04 的那一句），没给才是「没解析出条目」。
-        if (!m_service.isResolving() && m_service.resolvedEntries().isEmpty()) {
-            const QString reason = m_service.resolveFailureReason();
-            setNotice(reason.isEmpty()
-                          ? QStringLiteral("没解析出条目。检查链接是否指向一条公开的内容。")
-                          : reason);
-        }
     });
     connect(&m_service, &ApplicationService::resolvingChanged, this, [this] {
         const bool resolving = m_service.isResolving();
@@ -185,9 +177,27 @@ AppSession::AppSession(QObject *parent)
             // 顺序反了滚动目标就成了 -1，那条自动下载的行反而滚不到眼前（票 16 依赖票 15）。
             emit resolveFinished();
             maybeAutoDownload();
+            // 解析收尾却一条都没有：链接不对，或者后端失败了。两种说法不一样——
+            // 后端给了原因就照它说（票 02 留到票 04 的那一句），没给才是「没解析出条目」。
+            //
+            // 这句只能挂在这里、不能挂在 resolvedEntriesChanged 上：直投的占位行在 run 结束时
+            // 也会让已解析列表变空（票 17），而那是一次成功的入库收尾，不是「没解析出条目」——
+            // 挂错地方的话用户刚看着三条作品进库，头顶就亮起一句 danger 色的「没解析出条目」。
+            if (m_service.resolvedEntries().isEmpty()) {
+                const QString reason = m_service.resolveFailureReason();
+                setNotice(reason.isEmpty()
+                              ? QStringLiteral("没解析出条目。检查链接是否指向一条公开的内容。")
+                              : reason);
+            }
         }
     });
     connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
+    // 直投的占位行在 run 结束时消失（票 17）。必须排在 resolvedEntriesChanged → syncModel
+    // 之前接：模型会留住「还在飞」的行，先重排再标记就会留下一条永远「排队中…」的僵尸行。
+    connect(&m_service,
+            &ApplicationService::resolvedEntryRetired,
+            &m_model,
+            &EntryListModel::retireRow);
     connect(&m_model, &EntryListModel::selectionChanged, this, &AppSession::selectionChanged);
     connect(&m_service,
             &ApplicationService::downloadProgressed,
@@ -195,6 +205,12 @@ AppSession::AppSession(QObject *parent)
             &EntryListModel::applyProgress);
     // 回退穷尽之后才会到这里：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级）。
     connect(&m_service, &ApplicationService::downloadFailed, &m_model, &EntryListModel::applyFailure);
+    // 直投跑完却一个产物都没有、而上游认这不是失败（票 17）：占位行已经消失，这里说一句
+    // info 级的话。走 accent 而不是默认的 danger——它不需要用户修复任何东西（ui.md 状态与反馈 9）。
+    connect(&m_service,
+            &ApplicationService::downloadProducedNothing,
+            this,
+            [this](const QString &notice) { setNotice(notice, QStringLiteral("accent")); });
 
     // 供给状态变了（下载进度、装完、查更新回来）就重算一遍接线与卡片。
     // refreshBackends 内部只在生效路径真变了时才重探版本，所以进度每来一次调它也不贵。

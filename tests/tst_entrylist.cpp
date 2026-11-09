@@ -117,6 +117,9 @@ private slots:
     void progressLandsOnTheRowItBelongsTo();
     void progressWithoutTotalStaysIndeterminate();
     void downloadingRowSurvivesANewResolve();
+    // 票 17：直投的占位行在 run 结束时消失，别的在飞行照旧留着。
+    void retiredInFlightRowDisappearsOnNextSync();
+    void retiringOneRowLeavesOtherInFlightRowsAlone();
     void ingestClearsTheDownloadingState();
     void progressOnAnIngestedRowIsIgnored();
     void entryAtHandsBackWhatTheServiceNeeds();
@@ -339,6 +342,53 @@ void TstEntryList::downloadingRowSurvivesANewResolve()
     model.sync({}, {});
 
     QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+}
+
+// 直投的占位行（票 17，ADR-0010）：下载收尾之后它不会变成库行——它的内容 ID 是链接的哈希，
+// 与任何一条入库产物都对不上，所以票 05 那套「入库后被库行吸收」收不走它。
+// 上面那条「还在飞的行要留住」的规则对它也不成立：它的下载确实结束了，
+// 不收掉就是一条永远停在「排队中…」的僵尸行。
+void TstEntryList::retiredInFlightRowDisappearsOnNextSync()
+{
+    EntryListModel model;
+    const auto carrier =
+        entry(QStringLiteral("carrier-hash"), QStringLiteral("https://www.douyin.com/user/x"));
+    model.sync({carrier}, {});
+    model.markQueuedFor({DownloadRequest{carrier}});
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+
+    model.retireRow(carrier.platform, carrier.contentId);
+    // 一次 run 落下的产物各自成了库行，占位行不在两份输入里的任何一份。
+    model.sync({},
+               {ingested(entry(QStringLiteral("7401"), QStringLiteral("第一条作品"))),
+                ingested(entry(QStringLiteral("7402"), QStringLiteral("第二条作品")))});
+
+    QCOMPARE(model.rowCount(), 2);
+    for (int row = 0; row < model.rowCount(); ++row) {
+        QCOMPARE(roleAt(model, row, EntryListModel::DownloadStateRole).toString(),
+                 EntryListModel::stateLibrary);
+    }
+}
+
+// retireRow 只收它点名的那一行：别的在飞行照旧留着，它们正是那条规则要保住的对象
+//（用户中途粘了新链接把解析结果换掉，进度事件还在来）。
+void TstEntryList::retiringOneRowLeavesOtherInFlightRowsAlone()
+{
+    EntryListModel model;
+    const auto carrier = entry(QStringLiteral("carrier-hash"), QStringLiteral("占位行"));
+    const auto other = entry(QStringLiteral("abc"), QStringLiteral("还在飞的那条"));
+    model.sync({carrier, other}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    model.markQueuedFor({DownloadRequest{carrier}});
+
+    model.retireRow(carrier.platform, carrier.contentId);
+    model.sync({}, {});
+
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("还在飞的那条"));
     QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
              EntryListModel::stateDownloading);
 }

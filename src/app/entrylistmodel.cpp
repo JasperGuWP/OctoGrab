@@ -290,7 +290,9 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         if (key.isEmpty() || carried.contains(key)) {
             // 排队与下载中的行即使这一次两份输入里都没有也要留着：用户中途粘了新链接会把
             // 解析结果换掉，而这些行的进度事件还在来，删了行进度就没地方显示。
-            if (old.downloadState == stateQueued || old.downloadState == stateDownloading)
+            // 已经被 retireRow() 收掉的那一行除外：它的下载结束了，没有进度还会来。
+            if (!old.retired
+                && (old.downloadState == stateQueued || old.downloadState == stateDownloading))
                 rows.append(old);
             continue;
         }
@@ -665,6 +667,18 @@ void EntryListModel::applyFailure(const DownloadFailure &failure)
     // 下载中 → 失败这一跨让行重新可勾（批量重试），同 applyProgress 的理由补一发。
     if (selectableFlipped)
         emit selectionChanged();
+}
+
+// 直投的占位行收尾（票 17）。只打标记不动行：紧随其后的那一次 sync() 会做完整的模型 reset，
+// 在那里丢行比在这里手动 beginRemoveRows 安全——m_rows 与 m_visible 两套下标不必各自对齐一次。
+// 也不发 selectionChanged：能被收掉的行一定是排队或下载中，那两种态本就不可勾，
+// 「本次 N 条 · 已选 M 条」两个数都不因它而变。
+void EntryListModel::retireRow(const QString &platform, const QString &contentId)
+{
+    const int source = sourceRowFor(platform, contentId);
+    if (source < 0)
+        return;
+    m_rows[source].retired = true;
 }
 
 void EntryListModel::setBackendChoice(int row, int choice)

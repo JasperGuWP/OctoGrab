@@ -43,6 +43,16 @@ void FakeBackendAdapter::holdResolution(bool hold)
     m_holdResolution = hold;
 }
 
+void FakeBackendAdapter::scriptProducts(QList<MediaEntry> products)
+{
+    m_scriptedProducts = std::move(products);
+}
+
+void FakeBackendAdapter::scriptEmptyRun(QString notice)
+{
+    m_emptyRunNotice = std::move(notice);
+}
+
 void FakeBackendAdapter::scriptResolveFailure(QString reason)
 {
     m_resolveFailureReason = std::move(reason);
@@ -93,6 +103,7 @@ const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() cons
 
 void FakeBackendAdapter::resolve(const QUrl &url)
 {
+    ++m_resolveCalls;
     if (m_holdResolution)
         return;
     if (!m_resolveFailureReason.isEmpty()) {
@@ -126,6 +137,11 @@ void FakeBackendAdapter::holdDownload(bool hold)
     m_holdDownload = hold;
 }
 
+int FakeBackendAdapter::resolveCalls() const
+{
+    return m_resolveCalls;
+}
+
 int FakeBackendAdapter::startedDownloads() const
 {
     return m_startedDownloads;
@@ -151,15 +167,6 @@ void FakeBackendAdapter::completeDownload(const MediaEntry &entry)
     if (!staging.mkpath(QStringLiteral(".")))
         return;
 
-    const QString stagedFilePath =
-        staging.absoluteFilePath(entry.contentId + QStringLiteral(".mp4"));
-
-    QFile staged(stagedFilePath);
-    if (!staged.open(QIODevice::WriteOnly))
-        return;
-    staged.write("fake media bytes");
-    staged.close();
-
     emit downloadProgressed(DownloadProgress{
         entry.platform,
         entry.contentId,
@@ -169,11 +176,45 @@ void FakeBackendAdapter::completeDownload(const MediaEntry &entry)
         1,
     });
 
+    // 脚本了「一个产物都没有、而这不算失败」就照那个形状报：空列表加一句 info 级文案。
+    // 临时区里连文件都不落——真上游跳过时就是这样。
+    if (!m_emptyRunNotice.isEmpty()) {
+        emit downloadCompleted(DownloadOutcome{
+            entry.platform,
+            entry.contentId,
+            {},
+            m_provenance,
+            m_emptyRunNotice,
+        });
+        return;
+    }
+
+    // 产物就是请求那条条目本身，除非测试脚本了一批（票 17 直投的形状：一次 run 落下整批，
+    // 每条产物带它自己的元数据，内容 ID 与请求里那条载体行对不上）。
+    const QList<MediaEntry> products =
+        m_scriptedProducts.isEmpty() ? QList<MediaEntry>{entry} : m_scriptedProducts;
+
+    QList<DownloadArtifact> artifacts;
+    artifacts.reserve(products.size());
+    for (const MediaEntry &product : products) {
+        const QString stagedFilePath =
+            staging.absoluteFilePath(product.contentId + QStringLiteral(".mp4"));
+
+        QFile staged(stagedFilePath);
+        if (!staged.open(QIODevice::WriteOnly))
+            return;
+        staged.write("fake media bytes");
+        staged.close();
+
+        artifacts.append(DownloadArtifact{product, stagedFilePath});
+    }
+
     emit downloadCompleted(DownloadOutcome{
         entry.platform,
         entry.contentId,
-        stagedFilePath,
+        std::move(artifacts),
         m_provenance,
+        QString(),
     });
 }
 

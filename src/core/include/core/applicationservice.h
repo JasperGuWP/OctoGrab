@@ -101,6 +101,15 @@ signals:
     void downloadProgressed(const DownloadProgress &progress);
     // 回退穷尽之后才发。回退本身是内部过程，界面上不单独标（ui.md 状态与反馈 1）。
     void downloadFailed(const DownloadFailure &failure);
+    // 一次下载跑完了、一个产物都没有，而后端认为这不是失败（票 17：抖音上游认这条链接已在
+    // 它自己的下载历史里）。文案是适配器翻译好的那一句，界面只负责把它说出来，而且是 info 级——
+    // 它不需要用户修复任何东西，所以不走 downloadFailed 那条路（那条会在行上留一个失败态）。
+    void downloadProducedNothing(const QString &notice);
+    // 一条已解析条目被服务层收走了，因为它那次下载已经收尾、而产物里没有一条接得上它
+    //（票 17 的直投占位行：内容 ID 是链接的哈希，与任何入库产物都对不上）。
+    // 界面据此把那一行标记成已收尾——它的模型本来会留住「还在飞」的行。
+    // 一定排在 resolvedEntriesChanged 之前发。
+    void resolvedEntryRetired(const QString &platform, const QString &contentId);
 
 private:
     // 一次下载尝试：收下之后先在队列里等名额，起到进程上就在 m_running 里。
@@ -128,6 +137,12 @@ private:
     void recomputeRoutes();
     // 已处理标记跟着库走：入库一条、删掉一条、换库目录，都要重算已经解析出来的那些条目。
     void recomputeProcessed();
+    // 只改标记、不发通知：调用方还要接着改别的（直投的载体行消失），一次变动发一次通知就够。
+    void markProcessed();
+    // 把已解析列表里的那一条去掉。直投的载体行在 run 结束时消失靠的是它（票 17）：
+    // 载体行的内容 ID 是链接的哈希，与任何入库产物的键都对不上，
+    // 所以票 05 那套「入库后被库行吸收」的机制收不走它。真去掉了一条才返回 true。
+    bool dropResolvedEntry(const QString &platform, const QString &contentId);
     // 把队列里的条目补进空出来的名额，直到名额用完或队列空。
     void pumpQueue();
 

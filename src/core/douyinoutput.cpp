@@ -1,7 +1,11 @@
 #include <core/douyinoutput.h>
 
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
+
+#include <core/platform.h>
 
 namespace octograb::douyin {
 
@@ -16,7 +20,100 @@ QString yamlQuoted(const QString &text)
     return QLatin1Char('\'') + quoted + QLatin1Char('\'');
 }
 
+// 上游那份 `_data.json` 里我们用得着的几个键，名字照抖音的作品详情原样
+//（2026-11-09 读上游 core/downloader_base.py 的 _aweme_file_metadata 核实：
+// 存的就是 aweme_data 本身，标题在 desc、发布时间是秒级时间戳 create_time）。
+const QLatin1StringView kKeyAwemeId{"aweme_id"};
+const QLatin1StringView kKeyDesc{"desc"};
+const QLatin1StringView kKeyCreateTime{"create_time"};
+const QLatin1StringView kKeyAuthor{"author"};
+const QLatin1StringView kKeyNickname{"nickname"};
+
+// 上游的默认文件名模板是 {date}_{title}_{id}（2026-11-09 读 config/default_config.py 与
+// core/output_naming.py 核实），日期是 %Y-%m-%d，所以主名长得像 2024-02-07_作品标题_741…。
+// 模板里没有作者，所以文件名这一层退路给不出作者——那是 JSON 才有的字段。
+//
+// 标题自己带下划线会串位，所以只从两头取：第一段是日期、最后一段是内容 ID，中间整段并回去
+// 当标题。段数不够就整段主名顶标题、也顶内容 ID（内容 ID 空了 sidecar 读不回来，宁可粗不可空）。
+ProductMeta metaFromFileName(const QString &fileStem)
+{
+    ProductMeta meta;
+    meta.contentId = fileStem;
+    meta.title = fileStem;
+
+    const QStringList fields = fileStem.split(QLatin1Char('_'));
+    if (fields.size() < 3)
+        return meta;
+
+    if (const QDate date = QDate::fromString(fields.first(), Qt::ISODate); date.isValid())
+        meta.uploadDate = date;
+
+    const QString contentId = fields.last();
+    if (!contentId.isEmpty())
+        meta.contentId = contentId;
+
+    const QString title =
+        QStringList{fields.mid(1, fields.size() - 2)}.join(QLatin1Char('_'));
+    if (!title.isEmpty())
+        meta.title = title;
+    return meta;
+}
+
+// 载体行的内容 ID：链接的哈希，不是链接本身。内容 ID 会进 run 目录名，
+// 而一条带查询串的分享链接直接当目录名会把 Windows 那 260 字符的路径预算吃掉一半。
+// 用 SHA-1 而不是 qHash：qHash 的种子每个进程都不一样，重启就认不回上一次那个目录。
+QString directInjectContentId(const QUrl &url)
+{
+    const QByteArray digest = QCryptographicHash::hash(url.toString(QUrl::FullyEncoded).toUtf8(),
+                                                      QCryptographicHash::Sha1);
+    return QString::fromLatin1(digest.left(8).toHex());
+}
+
 } // namespace
+
+MediaEntry urlOnlyEntry(const QUrl &url)
+{
+    MediaEntry entry;
+    entry.platform = platforms::kDouyin;
+    entry.contentId = directInjectContentId(url);
+    entry.title = url.toString();
+    entry.sourceUrl = url;
+    return entry;
+}
+
+ProductMeta productMeta(const QJsonObject &dataJson, const QString &fileStem)
+{
+    // 文件名那一层先成形，JSON 里读到了什么就盖掉什么：两层退路共用一个结果，
+    // 调用方不必知道哪一层给的是哪个字段。
+    ProductMeta meta = metaFromFileName(fileStem);
+
+    const QString contentId = dataJson.value(QString::fromLatin1(kKeyAwemeId)).toString();
+    if (!contentId.isEmpty())
+        meta.contentId = contentId;
+
+    const QString title = dataJson.value(QString::fromLatin1(kKeyDesc)).toString().trimmed();
+    if (!title.isEmpty())
+        meta.title = title;
+
+    const QString author = dataJson.value(QString::fromLatin1(kKeyAuthor))
+                               .toObject()
+                               .value(QString::fromLatin1(kKeyNickname))
+                               .toString()
+                               .trimmed();
+    if (!author.isEmpty())
+        meta.author = author;
+
+    // 0 是上游的「没给」，不是 1970-01-01：那种日期会在界面上显示成一个看得见的谎
+    //（与 wechat 侧 parseStagedFileName 同一条规则）。JSON 给了有效时间戳就盖掉文件名那个日期。
+    const qlonglong seconds =
+        dataJson.value(QString::fromLatin1(kKeyCreateTime)).toVariant().toLongLong();
+    if (seconds > 0) {
+        if (const QDateTime moment = QDateTime::fromSecsSinceEpoch(seconds, Qt::UTC);
+            moment.isValid())
+            meta.uploadDate = moment.date();
+    }
+    return meta;
+}
 
 QString configYaml(const QString &url, const QString &runDirectory, const QString &videoQuality)
 {
@@ -32,7 +129,7 @@ QString configYaml(const QString &url, const QString &runDirectory, const QStrin
                           "music: false\n"
                           "cover: false\n"
                           "avatar: false\n"
-                          "json: false\n")
+                          "json: true\n")
         .arg(yamlQuoted(url), yamlQuoted(path), yamlQuoted(videoQuality));
 }
 
@@ -97,13 +194,32 @@ QString failureReason(QStringView backendOutput)
         return QStringLiteral("douyin-downloader 的登录态过期了。"
                               "到设置页它的状态卡上点「登录 / 刷新 cookie」，再重试。");
 
-    // 上游 README 自述：抖音风控当前挡住 CLI 的单视频下载，刷 cookie 与重试都无效。
-    // 这句话是真的会经常出现的，所以要把「换通用后端」这条出路写在原因里。
+    // 单条视频链接的 aweme/detail 自 2026-09-14 起被 ArgusSecurityPlugin 门禁，而签名组件
+    // page_bridge 只存在于上游桌面版、CLI 恒为 None，被门禁后落回 aiohttp 恒 403
+    //（2026-10-29 实测：换 cookie、把 cookie 转成 Netscape 喂 yt-dlp 都一样）。
+    //
+    // 所以原写的那两条出路都不成立，话术照实测重写（票 17，ADR-0010）：「稍后再试」没有期限
+    //（门禁是平台侧常驻且在扩张的事实），「改用 yt-dlp」是同一条同样 403。唯一实测能成的链接
+    // 形状是作者主页链接——上游的浏览器兜底只接在那里（2026-10-29 实测 18/18 全成）。
     if (backendOutput.contains(u"ArgusSecurityPlugin")
         || backendOutput.contains(u"抖音未返回作品详情") || backendOutput.contains(u"风控"))
-        return QStringLiteral("抖音的风控挡住了这次下载。稍后再试，或改用 yt-dlp（产物会带水印）。");
+        return QStringLiteral("这条链接被抖音平台拦截，两个后端都取不到。"
+                              "换作者主页链接能让 douyin-downloader 走浏览器兜底重试。");
 
     return QStringLiteral("douyin-downloader 没能下完这条内容。检查它的目录与依赖是否装齐。");
+}
+
+bool runWasSkipped(QStringView backendOutput)
+{
+    // 两句都是上游 core/item_reasons.py 里的 SKIP_*（2026-11-09 核实），由
+    // cli/progress_display.py 的「跳过 / 失败原因」表打到 stdout 上。
+    return backendOutput.contains(u"下载目录里已有该作品")
+           || backendOutput.contains(u"下载历史里已有该作品");
+}
+
+QString emptyRunNotice()
+{
+    return QStringLiteral("这次没有新作品入库：douyin-downloader 认这条链接已在它自己的下载历史里。");
 }
 
 } // namespace octograb::douyin
