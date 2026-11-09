@@ -333,6 +333,7 @@ Window {
             allSelected: app.allVisibleSelected
             someSelected: app.someVisibleSelected
             selectedCount: app.selectedCount
+            batchCount: app.selectableRowCount
             onSelectAllToggled: function (selected) {
                 app.setAllSelected(selected)
             }
@@ -356,6 +357,10 @@ Window {
                 clip: true
                 model: app.entries
                 visible: !app.resolving
+                onContentYChanged: {
+                    if (!app.resolving)
+                        listArea.contentYBeforeResolve = contentY
+                }
 
                 delegate: EntryRow {
                     width: entryList.width
@@ -397,6 +402,29 @@ Window {
                 T.ScrollBar.vertical: ScrollBar {}
             }
 
+            // 解析结果到达后把新批次的第一行顶到视图上沿（票 15，ui.md 状态与反馈 8）。
+            // 新批次追加在列表末尾、上一次解析遗留的在飞行还夹在它前面，视图不跟着走的
+            // 话库稍大就一条都不在屏幕里。无条件执行：解析期间列表整个被骨架换掉了，
+            // 没有"用户正在别处看"可留。
+            Connections {
+                target: app
+
+                function onResolveFinished() {
+                    // 推到下一轮事件循环：模型的 reset 要先在视图里落地，
+                    // 否则 positionViewAtIndex 打在旧行数上。
+                    Qt.callLater(function () {
+                        const row = app.firstVisibleSelectableRow()
+                        if (row >= 0)
+                            entryList.positionViewAtIndex(row, ListView.Beginning)
+                        else
+                            // 解析出 0 条、或整批被过滤藏起来了：没有要端到头前的东西。
+                            // 模型的 reset 已经把视图拽回过顶部，回到解析前的位置才算
+                            // 「视图留在原处」。
+                            entryList.contentY = listArea.contentYBeforeResolve
+                    })
+                }
+            }
+
             // 空态（EmptyState 归票 03）。三种：搜索没匹配上、这个分类下没有、库里什么都没有。
             // 解析中不显示——那时候骨架行在说话。
             // 三种文案收进两张表、状态收成一个下标：title 与 hint 各写一遍三岔判断的话，
@@ -407,6 +435,9 @@ Window {
             //（票 03 落地时就是这个样子，票 05 加回两个常空的 tab 时才在真窗口暴露）。
             readonly property int emptyKind: app.searchText.trim().length > 0 ? 1
                                              : app.categoryIndex > 0 ? 2 : 0
+            // 解析开始前的视图位置（票 15）。只在没在解析时记：解析一开始模型就 reset，
+            // 视图自己会把 contentY 清零，那时记下来的 0 不是用户的位置。
+            property real contentYBeforeResolve: 0
             readonly property var emptyTitles: [qsTr("库里还没有条目"),
                                                 qsTr("没有匹配的条目"),
                                                 qsTr("这个分类下还没有条目")]

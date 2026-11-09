@@ -172,6 +172,11 @@ private slots:
     void queuedRowBecomesDownloadingOnFirstProgress();
     void playlistAndChannelCategoriesSplitByCollectionKind();
     void entriesWithoutACollectionStayOutOfBothCollectionCategories();
+
+    // 票 15：操作条上的「本次 N 条」与滚动目标各问一个查询。
+    void selectableRowCountSpansFiltersAndIgnoresLibraryRows();
+    void firstVisibleSelectableRowSkipsLibraryAndInFlightRows();
+    void selectableRowCountFollowsSelectabilityFlipsOnProgressAndFailure();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -1364,6 +1369,108 @@ void TstEntryList::entriesWithoutACollectionStayOutOfBothCollectionCategories()
     QCOMPARE(model.rowCount(), 0);
     model.setCategory(EntryListModel::Category::All);
     QCOMPARE(model.rowCount(), 2);
+}
+
+// 「本次 N 条」的 N 与「已选 M 条」的 M 同域：全部可勾的行，不限可见（票 15）。
+// N 只数可见行的话，过滤态下 M 就会大于 N——那正是本票否掉「N = 后端返回的原始条数」
+// 时用的同一条理由。N 也不是原始条数：去重键已在库的解析条目不单独成行。
+void TstEntryList::selectableRowCountSpansFiltersAndIgnoresLibraryRows()
+{
+    EntryListModel model;
+    const auto done = entry(QStringLiteral("old1"), QStringLiteral("已处理的"));
+    model.sync({entry(QStringLiteral("v1"), QStringLiteral("视频甲")),
+                audio(QStringLiteral("a1"), QStringLiteral("音频乙")),
+                RoutedEntry{done, {}, true}},
+               {ingested(done)});
+
+    // 三条输入两行成行：已处理的那条被库行吸收了，库行不可勾。
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.selectableRowCount(), 2);
+
+    model.setCategory(EntryListModel::Category::Audio);
+    QCOMPARE(model.rowCount(), 1);
+    // 换分类不改 N：被藏起来的那一行还是这一批里的。
+    QCOMPARE(model.selectableRowCount(), 2);
+    // 过滤态下 M 可以小于 N，但永远不会大于。
+    model.setAllVisibleSelected(false);
+    QCOMPARE(model.selectedCount(), 1);
+    QCOMPARE(model.selectableRowCount(), 2);
+
+    // 上了路的行退出这一批：排队与下载中不可勾（isSelectable）。
+    model.setCategory(EntryListModel::Category::All);
+    model.markQueued(0);
+    QCOMPARE(model.selectableRowCount(), 1);
+
+    // 整个列表都是库条目时 N 是 0（那时批量操作条整条也不出现）。
+    model.sync({}, {ingested(entry(QStringLiteral("z1"), QStringLiteral("丙")))});
+    QCOMPARE(model.selectableRowCount(), 0);
+}
+
+// 滚动目标取新批次的第一行（票 15）。库条目排在前面、上一次解析遗留的在飞行还夹在
+// 新批次前面，两种都不可勾，所以「第一个可勾的可见行」就是这一批的开头——批次边界
+// 是结构给的，列表里不用画出来。
+void TstEntryList::firstVisibleSelectableRowSkipsLibraryAndInFlightRows()
+{
+    EntryListModel model;
+    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+
+    const auto inLibrary = entry(QStringLiteral("lib1"), QStringLiteral("库里的"));
+    const auto inFlight = entry(QStringLiteral("fly1"), QStringLiteral("在飞的"));
+    model.sync({RoutedEntry{inFlight, {}, false}}, {ingested(inLibrary)});
+    QCOMPARE(model.firstVisibleSelectableRow(), 0);
+
+    // 那一条上了路：排队中不可勾，于是它不再是滚动目标。
+    model.markQueued(0);
+    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+
+    // 解析出新一批：两行接到末尾，前面夹着库行与那条在飞的排队行。
+    model.sync({entry(QStringLiteral("n1"), QStringLiteral("新的甲")),
+                entry(QStringLiteral("n2"), QStringLiteral("新的乙"))},
+               {ingested(inLibrary)});
+    QCOMPARE(model.rowCount(), 4);
+    QCOMPARE(model.firstVisibleSelectableRow(), 2);
+    QCOMPARE(roleAt(model, 2, EntryListModel::TitleRole).toString(),
+             QStringLiteral("新的甲"));
+
+    // 过滤把整批藏起来了：返回 -1，视图留在原处（不滚总比滚到看不见的地方好）。
+    model.setSearchText(QStringLiteral("查不到"));
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+    model.setSearchText(QString());
+    QCOMPARE(model.firstVisibleSelectableRow(), 2);
+
+    // 整个列表都是库条目与在飞的行：没有可勾的行，也就没有滚动目标。
+    model.sync({}, {ingested(inLibrary)});
+    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+}
+
+// 「本次 N 条」数的是可勾行，而可勾性会随状态迁移变（排队与下载中不可勾、失败又可勾）。
+// 进度与失败事件原本只发 dataChanged：不补一发 selectionChanged，N 与操作条的出没
+// 就会停在上一个数上，直到下一次 sync 才顺带修好。
+void TstEntryList::selectableRowCountFollowsSelectabilityFlipsOnProgressAndFailure()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲")),
+                entry(QStringLiteral("b"), QStringLiteral("乙"))},
+               {});
+    QCOMPARE(model.selectableRowCount(), 2);
+
+    const QSignalSpy changed{&model, &EntryListModel::selectionChanged};
+    model.markQueued(0);
+    QCOMPARE(model.selectableRowCount(), 1);
+    QCOMPARE(changed.count(), 1);
+
+    // 排队 → 下载中：可勾性没变（两种都不可勾），不该多发一发——进度事件很密。
+    model.applyProgress(halfWay(QStringLiteral("a")));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+    QCOMPARE(model.selectableRowCount(), 1);
+    QCOMPARE(changed.count(), 1);
+
+    // 下载中 → 失败：行重新可勾（批量重试），N 跟着回来。
+    model.applyFailure(DownloadFailure{kPlatform, QStringLiteral("a"), QStringLiteral("失败了。")});
+    QCOMPARE(model.selectableRowCount(), 2);
+    QCOMPARE(changed.count(), 2);
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

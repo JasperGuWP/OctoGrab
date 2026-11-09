@@ -127,6 +127,15 @@ public:
     // 按去重键认行——批量的那一批里可能有被分类或搜索藏起来的行，那些行号在界面上不存在。
     void markQueuedFor(const QList<DownloadRequest> &accepted);
     int selectedCount() const;
+    // 「本次 N 条」的 N（票 15）：可勾的行数。与 selectedCount() 同域——数 m_rows 全体、
+    // 不限可见，否则过滤态下 M 会大于 N。可勾的行恰好就是「这一批」（见 isSelectable：
+    // 库条目不可勾、排队与下载中不可勾、上一次解析遗留的行在新解析时被 sync 丢掉），
+    // 所以这个数就是批次大小，而它不是后端返回的原始条数（已在库的解析条目不单独成行）。
+    int selectableRowCount() const;
+    // 新批次第一行的可见行号（票 15 的滚动目标），一行可勾的都没有时返回 -1——
+    // 过滤把整批藏起来了、或解析出 0 条，那时视图留在原处。
+    // 返回的是过滤后的行号：界面递进来与拿出去的都是这一套行号。
+    int firstVisibleSelectableRow() const;
     // 全选那颗勾选框的三态：可见行里全勾了、勾了一部分、一个都没勾。
     bool allVisibleSelected() const;
     bool someVisibleSelected() const;

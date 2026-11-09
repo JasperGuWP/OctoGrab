@@ -9,27 +9,27 @@
 
 **Blocked by:** 无。票 14（反选）与本票都改 `SelectionBar`，谁先落地谁负责把另一颗的位置让出来。
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `EntryListModel` 加 `int firstVisibleSelectableRow() const`（没有就返回 -1）与
+- [x] `EntryListModel` 加 `int firstVisibleSelectableRow() const`（没有就返回 -1）与
       `int selectableRowCount() const`（数 `m_rows` 全体里 `isSelectable` 为真的行，**不是** `m_visible`）
-- [ ] 滚动只在**结果到达**那一次发生。判据用 `resolvedEntriesChanged` + `!app.resolving`：
-      这个信号在解析**开始**清空列表时也会发一次，但 `resolveUrl` 里 `m_pendingResolveUrl = url`
-      在两个 emit 之前赋值、`isResolving()` 就是照它算的，所以开始时 `resolving` 已经是 true，
-      不会误滚（`appsession.cpp:163` 已经在用同一个判据）。滚动本身要在模型 reset 落地之后做
-      （`Qt.callLater`），否则 `positionViewAtRow` 打在旧行数上
-- [ ] `firstVisibleSelectableRow()` 返回 -1 时不滚（过滤态把整批藏起来了、或解析出 0 条），
-      视图留在原处
-- [ ] 「本次 N 条」的 N 与「已选 M 条」的 M 同域：过滤态下 M 可以等于 N，也可以小于，
+- [x] 滚动只在**结果到达**那一次发生。判据落在 `AppSession`：记 `resolving` 的上一次值、
+      在 true→false 那一次发 `resolveFinished()`（见下面 2026-11-09 落地记，票面的
+      「resolvedEntriesChanged + !resolving」在真实现里不成立，已改判据）
+- [x] `firstVisibleSelectableRow()` 返回 -1 时不滚（过滤态把整批藏起来了、或解析出 0 条）；
+      但「视图留在原处」要额外把解析前的 `contentY` 还回去——模型的 reset 每次解析开始
+      都会把视图拽回顶部，不滚不等于留在原处（同一条落地记）
+- [x] 「本次 N 条」的 N 与「已选 M 条」的 M 同域：过滤态下 M 可以等于 N，也可以小于，
       但**永远不会大于**；`sync()` 结尾已经发 `selectionChanged`，N 搭同一个通知即可，不新增信号
-- [ ] N 不是后端返回的原始条数：300 条的频道有 50 条已在库时 N 是 250（已在库的解析条目在 `sync()`
+- [x] N 不是后端返回的原始条数：300 条的频道有 50 条已在库时 N 是 250（已在库的解析条目在 `sync()`
       里被库行吸收、不单独成行）
-- [ ] tst_entrylist 覆盖两个新查询（含过滤态、含全库条目时 `selectableRowCount()` 为 0）
-- [ ] 滚动这一半在真窗口验收，不用无头测试断言 `contentY`：粘一个真合集（或库里先塞够多的条目），
-      解析完第一屏看到的就是这一批的开头，而不是顶部的库条目；解析出 0 条时视图不跳
-- [ ] ui.md 已按本票回写（「状态与反馈」8 的滚动、屏幕骨架 4 指向它、「批量」节的计数段、
-      组件归属表 `SelectionBar` 行）；实现若与本条冲突，以实现为准并回改 ui.md
-- [ ] 全量 ctest 绿
+- [x] tst_entrylist 覆盖两个新查询（含过滤态、含全库条目时 `selectableRowCount()` 为 0）
+- [x] 滚动这一半在真窗口验收，不用无头测试断言 `contentY`：120 条种子库 + 本地 http 服务的一条
+      解析，解析完第一屏看到的就是这一批（单条批次在列表末尾，夹到视图下沿——顶到上沿是几何
+      做不到的）；解析出 0 条时视图位置不动、notice 说话。两案截图复验过
+- [x] ui.md 已按本票回写（「状态与反馈」8 的滚动、屏幕骨架 4 指向它、「批量」节的计数段、
+      组件归属表 `SelectionBar` 行）；实现与票面判据的三处冲突以实现为准，回写在下面落地记与 ui.md 8
+- [x] 全量 ctest 绿
 
 ## Comments
 
@@ -57,3 +57,35 @@
 计数口径中途改过一次：初稿写「N = 屏幕上的可勾行数」，但 `selectedCount()` 数的是 `m_rows` 全体、
 跨过滤（`entrylistmodel.cpp:527`），过滤态下就会出现 M > N 的对不上号——那正是本票否掉
 「N = 后端返回的原始条数」时用的同一条理由，不能自己犯。改成两个数同域（全部可勾行）。
+
+### 2026-11-09 — 落地记（三处与票面判据冲突，以实现为准）
+
+真窗口验收把票面三处想当然抓了出来，都是无头测试够不到的：
+
+1. **「resolvedEntriesChanged + !resolving」在真实现里不成立。** 那个信号不止在解析收尾时发：
+   批量下载途中每入库一条都跑一次 `recomputeProcessed()`、改路由默认表跑 `recomputeRoutes()`，
+   两者都发 `resolvedEntriesChanged` 且那时 `isResolving()` 为假——照票面判据，下载途中视图会
+   跳到一条遗留的待下载行上去。改判据为 `resolving` 的 true→false 那一次：`AppSession` 记
+   `m_wasResolving`，在迁移上发新信号 `resolveFinished()`（解析开始那一次是 false→true，不响）。
+2. **QML 的 ListView 没有 `positionViewAtRow`。** 真窗口实测 `TypeError: Property
+   'positionViewAtRow' of object QQuickListView is not a function`——票面与 ui.md 8 写的这个方法
+   不存在，正确的是 `positionViewAtIndex(row, ListView.Beginning)`。顺带否掉一个猜测：
+   解析期间列表是隐藏的，曾怀疑回到可见时排版没跑、`contentHeight` 还是 0 导致滚动被夹回顶部；
+   探针实测 `callLater` 那一刻 `contentHeight` 已经是全量，问题只在方法名。
+3. **「不滚」不等于「留在原处」。** 模型的 reset 在每次解析**开始**时就把视图拽回顶部（截图实测：
+   失败案里视图从底部跳回了顶部），所以解析出 0 条、或整批被过滤藏起来时，光不滚是不够的——
+   `Main.qml` 在 `!resolving` 时持续记 `contentY`（解析一开始的 reset 会把它清零，那时不能记），
+   收尾没有批次就把记下的位置还回去。这条已回写进 ui.md 状态与反馈 8。
+
+验收两案（120 条种子库 + 本地 http 服务的一条解析，不碰外网）：成功案解析完第一屏就是这一批
+（单条批次排在 120 行库条目之后，`Beginning` 对齐被夹到视图下沿——把它顶到上沿在几何上做不到，
+批次够长时首行才真的贴上沿），操作条说「本次 1 条 · 已选 1 条」；失败案视图位置不动、
+notice 说「这条内容取不到…」。种子与本地服务验收后已清掉。
+
+4. **「本次 N 条」会停在旧数上：可勾性不止在 `sync()` 里变**（code-review 抓到）。
+   `applyProgress`（待下载/失败 → 下载中）与 `applyFailure`（下载中 → 失败）改的正是可勾性，
+   而两者原本只发 `dataChanged`——下载途中 N 与操作条的出没会停在上一个数上，直到下一次入库的
+   `sync()` 才顺带修好。修法不新增信号（票面只要求不新增）：这两处在可勾性真翻了的时候补发
+   既有的 `selectionChanged`；可勾性没变的进度事件（排队 → 下载中，很密）一发不多。
+   失败案里 reset 的归零实测发生在 `resolving` 仍为真时（120 行种子、视图在底部复验过），
+   所以「只在 `!resolving` 时记 `contentY`」这个守卫站得住。

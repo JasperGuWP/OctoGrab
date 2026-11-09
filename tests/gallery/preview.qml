@@ -710,6 +710,7 @@ TestCase {
         }
 
         // 批量操作条三态：一个没勾（按钮灰着）/ 勾了一些（全选半选）/ 全勾上了。
+        // 三条都是同一批 18 条：「本次 N 条」不随勾选变，「已选 M 条」变（票 15）。
         Rectangle {
             width: 760
             height: 48 * 3 + Theme.space3 * 2
@@ -726,6 +727,7 @@ TestCase {
                     allSelected: false
                     someSelected: false
                     selectedCount: 0
+                    batchCount: 18
                 }
 
                 SelectionBar {
@@ -733,6 +735,7 @@ TestCase {
                     allSelected: false
                     someSelected: true
                     selectedCount: 2
+                    batchCount: 18
                 }
 
                 SelectionBar {
@@ -740,6 +743,7 @@ TestCase {
                     allSelected: true
                     someSelected: true
                     selectedCount: 18
+                    batchCount: 18
                 }
             }
         }

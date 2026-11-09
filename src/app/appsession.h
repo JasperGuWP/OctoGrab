@@ -74,6 +74,9 @@ class AppSession : public QObject
     // 分成两个布尔给界面，让它自己拼 checkState——传一个 0/1/2 的下标过去，
     // 界面上就得再抄一份「哪个数字是哪个态」的对照表。
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
+    // 「本次 N 条 · 已选 M 条」里的 N（票 15）。两个数同一个作用域——全部可勾的行、
+    // 不限可见，所以搭同一个 selectionChanged 通知，不新增信号。
+    Q_PROPERTY(int selectableRowCount READ selectableRowCount NOTIFY selectionChanged)
     Q_PROPERTY(bool allVisibleSelected READ allVisibleSelected NOTIFY selectionChanged)
     Q_PROPERTY(bool someVisibleSelected READ someVisibleSelected NOTIFY selectionChanged)
     // 一行可勾的都没有（整个列表都是库条目）时整条批量条不出现：
@@ -131,6 +134,7 @@ public:
     int categoryIndex() const;
     QString searchText() const;
     int selectedCount() const;
+    int selectableRowCount() const;
     bool allVisibleSelected() const;
     bool someVisibleSelected() const;
     bool selectionBarVisible() const;
@@ -161,6 +165,11 @@ public:
     Q_INVOKABLE void toggleSelected(int row, bool selected);
     Q_INVOKABLE void setAllSelected(bool selected);
     Q_INVOKABLE bool downloadSelected();
+
+    // 新批次第一行的可见行号，没有可勾的行时是 -1（票 15）。界面拿它当滚动目标：
+    // 解析结果到达后把这一批的第一行顶到视图上沿，否则库稍大时解析完一条都不在屏幕里。
+    // 是个查询而不是属性：它只在滚动那一下用一次，绑上去只会让视图跟着每次勾选重算。
+    Q_INVOKABLE int firstVisibleSelectableRow() const;
 
     // 工具条上换档。灰掉的项递上来会被拒绝：界面上它点不动，但键盘那一路仍可能送到这里，
     // 而"选了却兑现不了"正是票面要避免的那件事。
@@ -211,6 +220,10 @@ public:
 
 signals:
     void resolvingChanged();
+    // 一次解析收尾了（成功或失败都算），新批次已经在模型里（票 15）。
+    // 与 resolvingChanged 分开：那一个在解析**开始**时也响，而界面这时要的是「结果到了」，
+    // 开始那一次滚过去只会滚到一个正在被骨架换掉的列表上。
+    void resolveFinished();
     void noticeChanged();
     void settingsNoticeChanged();
     void categoryIndexChanged();
@@ -291,6 +304,8 @@ private:
     QString m_settingsNoticeTone = QStringLiteral("accent");
     int m_categoryIndex = EntryListModel::defaultCategoryIndex();
     QString m_searchText;
+    // 上一次的 resolving：分得清「这一次通知是解析收尾」与「是解析开始」（票 15）。
+    bool m_wasResolving = false;
 
     // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置页那一节），
     // 当前选择是这一次会话的、会被可用性改掉的那一个。解析到 douyin 这类后端时，

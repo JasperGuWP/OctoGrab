@@ -532,6 +532,23 @@ int EntryListModel::selectedCount() const
     return count;
 }
 
+int EntryListModel::selectableRowCount() const
+{
+    int count = 0;
+    for (const Row &row : m_rows)
+        count += isSelectable(row) ? 1 : 0;
+    return count;
+}
+
+int EntryListModel::firstVisibleSelectableRow() const
+{
+    for (int row = 0; row < m_visible.size(); ++row) {
+        if (isSelectable(m_rows.at(m_visible.at(row))))
+            return row;
+    }
+    return -1;
+}
+
 bool EntryListModel::allVisibleSelected() const
 {
     int selectable = 0;
@@ -576,6 +593,7 @@ void EntryListModel::applyProgress(const DownloadProgress &progress)
     if (target.downloadState == stateLibrary)
         return;
 
+    const bool wasSelectable = isSelectable(target);
     // 进度到达就意味着在下载，所以待下载态与失败态都直接提上来：假适配器是同步发进度的，
     // 事件会比 markDownloading 先到，只认 markDownloading 就会把那一次进度丢掉。
     target.downloadState = stateDownloading;
@@ -587,15 +605,19 @@ void EntryListModel::applyProgress(const DownloadProgress &progress)
                                    1.0)
                           : -1.0;
     target.speedText = progress.bytesPerSecond ? formatSpeed(*progress.bytesPerSecond) : QString();
+    const bool selectableFlipped = isSelectable(target) != wasSelectable;
 
     // 这一行被过滤掉了就不发通知：那个行号在界面上不存在，QML 拿到会去索引一个没有的行。
     // 状态已经记在 m_rows 里，换个分类回来时是对的。
     const int row = visibleRowFor(source);
-    if (row < 0)
-        return;
-
-    const QModelIndex changed = index(row);
-    emit dataChanged(changed, changed);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
+    // 待下载/失败 → 下载中这一跨改的是可勾性，而「本次 N 条」与操作条出没都数可勾行：
+    // 进度事件只发 dataChanged，不补这一发 N 就停在上一个数上。
+    if (selectableFlipped)
+        emit selectionChanged();
 }
 
 void EntryListModel::applyFailure(const DownloadFailure &failure)
@@ -609,17 +631,21 @@ void EntryListModel::applyFailure(const DownloadFailure &failure)
     if (target.downloadState == stateLibrary)
         return;
 
+    const bool wasSelectable = isSelectable(target);
     target.downloadState = stateFailed;
     target.progress = -1.0;
     target.speedText.clear();
     target.failureReason = failure.reason;
+    const bool selectableFlipped = isSelectable(target) != wasSelectable;
 
     const int row = visibleRowFor(source);
-    if (row < 0)
-        return;
-
-    const QModelIndex changed = index(row);
-    emit dataChanged(changed, changed);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
+    // 下载中 → 失败这一跨让行重新可勾（批量重试），同 applyProgress 的理由补一发。
+    if (selectableFlipped)
+        emit selectionChanged();
 }
 
 void EntryListModel::setBackendChoice(int row, int choice)

@@ -167,7 +167,18 @@ AppSession::AppSession(QObject *parent)
                           : reason);
         }
     });
-    connect(&m_service, &ApplicationService::resolvingChanged, this, &AppSession::resolvingChanged);
+    connect(&m_service, &ApplicationService::resolvingChanged, this, [this] {
+        const bool resolving = m_service.isResolving();
+        // 收尾那一次（true→false）单独说一声，界面上照它把新批次滚到眼前（票 15）。
+        // 判据不用票面初稿写的「resolvedEntriesChanged + !resolving」：那个信号在批量下载
+        // 途中也会响——每入库一条就跑一次 recomputeProcessed()，它同样发
+        // resolvedEntriesChanged，于是下载途中视图会跳到一条遗留的待下载行上去。
+        const bool finished = m_wasResolving && !resolving;
+        m_wasResolving = resolving;
+        emit resolvingChanged();
+        if (finished)
+            emit resolveFinished();
+    });
     connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
     connect(&m_model, &EntryListModel::selectionChanged, this, &AppSession::selectionChanged);
     connect(&m_service,
@@ -456,6 +467,16 @@ QString AppSession::searchText() const
 int AppSession::selectedCount() const
 {
     return m_model.selectedCount();
+}
+
+int AppSession::selectableRowCount() const
+{
+    return m_model.selectableRowCount();
+}
+
+int AppSession::firstVisibleSelectableRow() const
+{
+    return m_model.firstVisibleSelectableRow();
 }
 
 bool AppSession::allVisibleSelected() const
