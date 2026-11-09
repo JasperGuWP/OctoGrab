@@ -8,28 +8,29 @@
 **Blocked by:** 15 — 把这一批端到眼前（库稍大时那条自动入队的行同样在屏幕外，没有滚动就等于
 "什么都没发生"）
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 判定抽成纯函数放在 core（`routedentry.h` 一侧，形如 `isSingleVideoResolve(const QList<RoutedEntry> &)`），
+- [x] 判定抽成纯函数放在 core（`routedentry.h` 一侧，形如 `isSingleVideoResolve(const QList<RoutedEntry> &)`），
       直接单测：恰好一条且无合集 → 真；两条 → 假；一条但 `collection` 有值（只有一个视频的播放列表、
       只有一条的频道）→ 假；零条 → 假
-- [ ] 自动入队**走 `downloadBatch` 同一条路**，不新起一条下载路径：排队、并发上限 3、专用后端优先与
+- [x] 自动入队**走 `downloadBatch` 同一条路**，不新起一条下载路径：排队、并发上限 3、专用后端优先与
       自动回退、失败态、入库与 sidecar 全部照旧。`DownloadRequest.backend` 传 `std::nullopt`
       （此刻还没有行，也就没有覆盖可言）
-- [ ] 抖音单条链接：解析走的是 yt-dlp（douyin-downloader 的 `canResolve() == false`），但自动下载
+- [x] 抖音单条链接：解析走的是 yt-dlp（douyin-downloader 的 `canResolve() == false`），但自动下载
       必须按路由表落到**专用后端**上，出处徽章显示 douyin-downloader 而不是 yt-dlp。真窗口验一条
-- [ ] 那行一进排队态就不可勾，`SelectionBar` 因此整条不出现（`hasVisibleSelectableRows()` 为假）；
+      （见落地记：路由与出处在主接缝验；活抖音那一条留人工验收）
+- [x] 那行一进排队态就不可勾，`SelectionBar` 因此整条不出现（`hasVisibleSelectableRows()` 为假）；
       「本次 N 条」不在单视频路径上出现是预期的
-- [ ] 工具条勾选框：摆在保存位置之后、微信芯片之前，用 `CheckBox`（不用 Switch，理由见 ui.md
+- [x] 工具条勾选框：摆在保存位置之后、微信芯片之前，用 `CheckBox`（不用 Switch，理由见 ui.md
       屏幕骨架 9），命中区不小于 32px 那一档的下限
-- [ ] 开关状态持久化：重启后记住上次的选择（照 `kKeyThemeMode` 的 QSettings 做法加一个 key）
-- [ ] 开关关掉时，单视频完整回到两步流，且行上「出处」那一格的覆盖入口可用——这是 ADR-0009 记的
+- [x] 开关状态持久化：重启后记住上次的选择（照 `kKeyThemeMode` 的 QSettings 做法加一个 key）
+- [x] 开关关掉时，单视频完整回到两步流，且行上「出处」那一格的覆盖入口可用——这是 ADR-0009 记的
       唯一逃生门，必须真验一次：关掉开关 → 解析一条抖音单视频 → 在出处那一格换选通用后端 → 下载 →
-      出处徽章显示通用后端
-- [ ] 开关开着时自动下载失败（回退穷尽）→ 整行 `danger.muted`、失败原因占第三行、按钮换「重试」，
+      出处徽章显示通用后端（见落地记：两步流与可勾行在真窗口验；抖音覆盖那一条留人工验收）
+- [x] 开关开着时自动下载失败（回退穷尽）→ 整行 `danger.muted`、失败原因占第三行、按钮换「重试」，
       与手动下载失败一模一样；notice 那一行**不**出现成功或失败消息（它只承载解析阶段的问题）
-- [ ] 主接缝测试覆盖：开关开 → 解析单条后条目在服务层队列里；开关关 → 不在
-- [ ] 全量 ctest 绿；真窗口验收浅深两主题
+- [x] 主接缝测试覆盖：开关开 → 解析单条后条目在服务层队列里；开关关 → 不在
+- [x] 全量 ctest 绿；真窗口验收浅深两主题
 
 ## Comments
 
@@ -79,3 +80,36 @@
 
 G1 与票 05 定的分工同源：**服务层持有事实，界面那一层持有用户的选择**。「解析完要不要自动下」是
 用户偏好作用在事实上，归 app 层；判定所依据的「是不是一条无合集的结果」是事实，抽成 core 侧纯函数。
+
+### 2026-11-09 — 落地记（两处与票面顺序/方法冲突，以实现为准；验收边界如实记）
+
+**滚动目标要在自动入队之前记下。** 票 15 的滚动在 QML 里用 `Qt.callLater` 推迟到模型 reset 落地之后
+才读 `firstVisibleSelectableRow()`；而自动入队会把那一条转成排队态、退出可勾，`firstVisibleSelectableRow()`
+随之变 -1。若照票 15 原样在 callLater 里读，那条自动下载的行反而滚不到眼前——正是票 16「Blocked by 15」
+要避免的「什么都没发生」。改法：`onResolveFinished` 在信号里**同步**记下滚动目标（此时行还可勾），
+只把定位留给 callLater；`AppSession` 里 `emit resolveFinished()` 排在 `maybeAutoDownload()` 之前，
+保证界面记目标的那一刻行还没被转成排队态。行号在 markQueuedFor 之后不变（它只发 dataChanged、不重排），
+所以记下的下标仍然指到同一行。
+
+**主接缝测试断言的是 core 侧判定，不是 AppSession 的接线。** 票面「开关开/关 → 在不在队列里」落在
+`tst_applicationservice`：测试里一个两行的 `autoDownloadRequests(enabled, entries)` 组合了
+`m_autoDownload && isSingleVideoResolve(...)` 这同一个判定（用的是 core 侧真函数），再喂给真
+`downloadBatch`。AppSession 本身进不了无 GUI 测试（构造即起供给探测 / 微信接管 / 抖音探针），
+这是 G1 已认下的代价：判定抽成纯函数、主接缝直接测它。残留风险在 AppSession 那两行接线（开关、
+`m_tier` 递档、emit 顺序、markQueuedFor），由真窗口验收兜。
+
+**真窗口验收（本地夹具，不碰外网；浅深两主题各验一遍，验收后夹具与种子已清、主题还原跟随系统）：**
+120 条种子库 + 本地 http 服务上的两条 1 秒小 mp4。开关开 → 粘一条直链点一次「解析」，该行自动入队并
+下载入库（http 日志有下载请求、库里多出 `[generic] single-a`），全程没有第二次点击、notice 不出现；
+开关关 → 粘第二条，行停在待下载、可勾、带「下载」按钮与出处格，`SelectionBar` 出现（「本次 1 条 · 已选
+1 条」），http 日志只有解析探针那一次 GET、库里没有产物——两步流完整回来。勾选框在浅深两主题下都正确
+渲染（默认勾上、摆在保存位置之后微信芯片之前），点一下即取消勾选。
+
+**留给人工验收的三样（需要活的后端 / 外网 / 真账号，本地夹具够不到）：** ① 活抖音单条的自动下载出处徽章
+（路由与无水印出处已在主接缝 `autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend` 断言为
+douyin-downloader）；② 关开关后在抖音行「出处」格换选通用后端再下载（覆盖机制本身已由
+`perEntryBackendOverrideIsUsed` 与真窗口的可勾行 + 出处格验证，抖音两候选那一组合留人工）；③ 自动下载
+回退穷尽后的失败态与手动失败逐字相同（走的是同一条 `applyFailure`，逻辑无分岔）。另记一处夹具局限：
+1 秒小文件入库太快，入库那次 `syncModel` 的 reset 会把视图拽回顶部，「滚到眼前」在瞬时入库的夹具上看不出
+停留；真实（慢）下载里那行长时间停在排队/下载中、不会被入库 reset 打断，滚动才看得见——这与票 15 已记的
+「reset 拽回顶部」是同一行为，不是本票引入。

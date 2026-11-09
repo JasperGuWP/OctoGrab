@@ -55,4 +55,15 @@ struct DownloadRequest {
     std::optional<BackendId> backend;
 };
 
+// 单条链接一步下载的判定（票 16，ADR-0009）：解析结果恰好一条、且那一条不属于任何合集，
+// 才算「单视频链接」，解析收尾即自动入队。
+//
+// 判定只能在解析之后：collection 由后端输出填，CONTEXT.md「合集」词条明文规定种类由后端输出
+// 判定、不靠 URL 形状猜。所以这条规则自己就兜住了边界情况——只有一个视频的播放列表、只有一条
+// 的频道，collection 有值，不算单视频，照旧两步。零条与多条也都不是。
+inline bool isSingleVideoResolve(const QList<RoutedEntry> &entries)
+{
+    return entries.size() == 1 && !entries.first().entry.collection.has_value();
+}
+
 } // namespace octograb

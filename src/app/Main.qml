@@ -237,6 +237,20 @@ Window {
                         elide: Text.ElideMiddle
                     }
 
+                    // 「解析后自动下载」常驻勾选框（票 16，ui.md 屏幕骨架 9）。摆在保存位置之后、
+                    // 微信芯片之前。它是单条链接一步下载唯一的开关，也是它唯一的逃生门——关掉，
+                    // 单视频行上「出处」那一格的覆盖入口才回得来。用 CheckBox 不用 Switch（理由见 ui.md）。
+                    CheckBox {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.leftMargin: Theme.space3
+                        // 工具条按钮那一档的命中区下限（ui.md 无障碍：32×32）。CheckBox 自己的
+                        // implicitHeight 走图标按钮那一档（24），在工具条上撑到 32 才够点。
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: qsTr("解析后自动下载")
+                        checked: app.autoDownload
+                        onToggled: app.setAutoDownload(checked)
+                    }
+
                     // 微信代理的常驻芯片（ui.md 屏幕骨架 7）。系统代理会被别的程序改掉，
                     // 所以它一直可见；点进去落到设置页的微信状态卡（第三张），起停在那儿做
                     //（要过提权确认，工具条上放不下那一层）。
@@ -411,17 +425,21 @@ Window {
                 target: app
 
                 function onResolveFinished() {
+                    // 同步记下滚动目标：单条链接一步下载（票 16）会在这之后把那一条转成排队态、
+                    // 退出可勾，firstVisibleSelectableRow() 随之变 -1。推迟到 callLater 里再问，
+                    // 那条自动下载的行就滚不到眼前了——而票 16 正是靠票 15 的滚动把它端到眼前。
+                    const row = app.firstVisibleSelectableRow()
+                    const restoreY = listArea.contentYBeforeResolve
                     // 推到下一轮事件循环：模型的 reset 要先在视图里落地，
                     // 否则 positionViewAtIndex 打在旧行数上。
                     Qt.callLater(function () {
-                        const row = app.firstVisibleSelectableRow()
                         if (row >= 0)
                             entryList.positionViewAtIndex(row, ListView.Beginning)
                         else
                             // 解析出 0 条、或整批被过滤藏起来了：没有要端到头前的东西。
                             // 模型的 reset 已经把视图拽回过顶部，回到解析前的位置才算
                             // 「视图留在原处」。
-                            entryList.contentY = listArea.contentYBeforeResolve
+                            entryList.contentY = restoreY
                     })
                 }
             }

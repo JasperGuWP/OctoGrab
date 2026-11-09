@@ -15,6 +15,7 @@
 #include <core/backendid.h>
 #include <core/medialibrary.h>
 #include <core/platform.h>
+#include <core/routedentry.h>
 #include <core/ytdlpoutput.h>
 
 #include "tierchoices.h"
@@ -35,6 +36,8 @@ const QLatin1StringView kKeyRoutePrefix{"route/"};
 const QLatin1StringView kKeyTierMediaType{"tier/mediaType"};
 const QLatin1StringView kKeyTierQuality{"tier/quality"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
+// 工具条上「解析后自动下载」那颗开关（票 16）。是偏好不是会话状态，所以持久化。
+const QLatin1StringView kKeyAutoDownload{"download/autoAfterResolve"};
 // 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
 // 接过来的代理不是我们的子进程，杀不到，只能按记下来的 pid 找它。
 const QLatin1StringView kKeyWeChatProxyPid{"backend/wechat/proxyPid"};
@@ -176,8 +179,13 @@ AppSession::AppSession(QObject *parent)
         const bool finished = m_wasResolving && !resolving;
         m_wasResolving = resolving;
         emit resolvingChanged();
-        if (finished)
+        if (finished) {
+            // 先 emit resolveFinished()、再自动入队：界面在那一下同步记下滚动目标
+            //（firstVisibleSelectableRow），而自动入队会把那一行转成排队态、退出可勾，
+            // 顺序反了滚动目标就成了 -1，那条自动下载的行反而滚不到眼前（票 16 依赖票 15）。
             emit resolveFinished();
+            maybeAutoDownload();
+        }
     });
     connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
     connect(&m_model, &EntryListModel::selectionChanged, this, &AppSession::selectionChanged);
@@ -494,6 +502,11 @@ bool AppSession::selectionBarVisible() const
     return m_model.hasVisibleSelectableRows();
 }
 
+bool AppSession::autoDownload() const
+{
+    return m_autoDownload;
+}
+
 bool AppSession::resolveUrl(const QString &pastedText)
 {
     setNotice(QString());
@@ -560,6 +573,16 @@ bool AppSession::downloadSelected()
     m_model.markQueuedFor(accepted);
     setNotice(QString());
     return true;
+}
+
+void AppSession::setAutoDownload(bool enabled)
+{
+    if (m_autoDownload == enabled)
+        return;
+
+    m_autoDownload = enabled;
+    QSettings().setValue(QString::fromLatin1(kKeyAutoDownload), enabled);
+    emit autoDownloadChanged();
 }
 
 void AppSession::setMediaType(int index)
@@ -1006,6 +1029,9 @@ void AppSession::loadPersistedSettings()
     m_themeMode = qBound(0, QSettings().value(QString::fromLatin1(kKeyThemeMode), 0).toInt(), 2);
     applyThemeMode(m_themeMode);
 
+    // 「解析后自动下载」默认开（票 16）：没存过就是第一次用，按 ADR-0009 的默认走一步下载。
+    m_autoDownload = QSettings().value(QString::fromLatin1(kKeyAutoDownload), true).toBool();
+
     // 路由默认表：只恢复认得出来的后端名。认不出来的（枚举改了、或存过别的字符串）
     // 一律留在内置默认上，不猜。
     QSettings settings;
@@ -1117,6 +1143,23 @@ void AppSession::adoptDefaultTier()
     // 刚设的默认可能正是当前这批链接兑现不了的（默认设成音频，而列表里还是抖音那批）：
     // 就地按可用性收一遍，工具条上不会留着一个点了没反应的档。
     refreshTierSupport();
+}
+
+void AppSession::maybeAutoDownload()
+{
+    // 开关关、或这批不是「恰好一条无合集」，就什么都不做：合集永远两步，单视频关掉开关
+    // 也回到两步流（ADR-0009 留的唯一逃生门——关掉它，行上「出处」那一格的覆盖才回得来）。
+    const QList<RoutedEntry> &entries = m_service.resolvedEntries();
+    if (!m_autoDownload || !isSingleVideoResolve(entries))
+        return;
+
+    // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
+    //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
+    const QList<DownloadRequest> accepted =
+        m_service.downloadBatch({DownloadRequest{entries.first().entry}}, m_tier);
+    // 只把真收下的那一行标成排队中。收不下（没有后端接）就让它留在待下载态，用户还能手动下。
+    // 界面不为自动下载加任何额外说明：那行直接进排队态，失败走现有失败态（票 16 的 E1）。
+    m_model.markQueuedFor(accepted);
 }
 
 void AppSession::syncModel()

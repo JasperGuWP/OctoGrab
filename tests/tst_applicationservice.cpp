@@ -19,6 +19,7 @@
 #include <core/backendid.h>
 #include <core/medialibrary.h>
 #include <core/platform.h>
+#include <core/routedentry.h>
 #include <core/tier.h>
 #include <core/wechatadapter.h>
 
@@ -84,6 +85,17 @@ MediaEntry collectionCandidate(CollectionKind kind,
 QList<DownloadRequest> requestsFor(const QList<MediaEntry> &entries)
 {
     return QList<DownloadRequest>{entries.begin(), entries.end()};
+}
+
+// AppSession::maybeAutoDownload 的判定那半步（票 16）。开关开着、且这批是单视频，才给出
+// 要自动入队的那一条；否则空表。用的是 core 侧同一个 isSingleVideoResolve，所以这里断言的
+// 就是生产里的判定而不是一份抄本——「开关」只是它外面那一层 `enabled &&`。
+QList<DownloadRequest> autoDownloadRequests(bool enabled, const QList<RoutedEntry> &entries)
+{
+    if (!enabled || !isSingleVideoResolve(entries))
+        return {};
+    // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定。
+    return {DownloadRequest{entries.first().entry}};
 }
 
 // 一次完整的用户动作：粘贴链接 → 条目出现 → 下载 → 入库。
@@ -343,6 +355,15 @@ private slots:
     void identicalBytesFromTheProxyAreNotIngestedTwice();
     void differentBytesFromTheProxyBecomeASecondEntry();
     void proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRemoved();
+
+    // 票 16：单条链接一步下载。判定是 core 侧纯函数，直接单测；自动入队走 downloadBatch
+    // 同一条路，所以「开关开/关 → 在不在队列里」在主接缝上验（AppSession 不进无 GUI 测试，
+    // 见票 16 的 G1：判定抽成纯函数，主接缝直接测它）。
+    void singleVideoResolveIsExactlyOneEntryWithoutCollection();
+    void autoDownloadOnQueuesTheSingleVideo();
+    void autoDownloadOffLeavesTheSingleVideoPending();
+    void autoDownloadNeverFiresForACollectionOrMultipleEntries();
+    void autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -1523,6 +1544,98 @@ void TstApplicationService::proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRe
     QVERIFY(again.has_value());
     QCOMPARE(seam.service.library().entries().size(), 1);
     QCOMPARE(again->contentId, first->contentId);
+}
+
+// 票 16 判定：恰好一条且无合集才算单视频。collection 由后端输出填，所以「只有一个视频的
+// 播放列表」「只有一条的频道」都有 collection、不算单视频，照旧两步。
+void TstApplicationService::singleVideoResolveIsExactlyOneEntryWithoutCollection()
+{
+    QVERIFY(isSingleVideoResolve({RoutedEntry{candidate()}}));
+
+    QVERIFY(!isSingleVideoResolve({RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("a"))},
+                                   RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("b"))}}));
+
+    QVERIFY(!isSingleVideoResolve({RoutedEntry{collectionCandidate(
+        CollectionKind::Playlist, QStringLiteral("只有一个视频的播放列表"))}}));
+    QVERIFY(!isSingleVideoResolve({RoutedEntry{collectionCandidate(
+        CollectionKind::Channel, QStringLiteral("只有一条的频道"))}}));
+
+    QVERIFY(!isSingleVideoResolve({}));
+}
+
+// 开关开：解析收尾即自动入队，走 downloadBatch 同一条路——排队、并发上限、专用后端优先与
+// 回退、失败态、入库与 sidecar 全部照旧。挂住下载才看得见「在队列里」：起了一个子进程。
+void TstApplicationService::autoDownloadOnQueuesTheSingleVideo()
+{
+    MainSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    seam.adapter.holdDownload(true);
+
+    const QList<DownloadRequest> requests =
+        autoDownloadRequests(true, seam.service.resolvedEntries());
+    QCOMPARE(requests.size(), 1);
+    QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), 1);
+
+    QCOMPARE(seam.adapter.startedDownloads(), 1);
+    QVERIFY(seam.service.library().entries().isEmpty());
+}
+
+// 开关关：判定给出空表，一条都不入队，完整回到今天的两步流——那一条还在解析结果里等着
+// 用户手动下载，行上「出处」那一格的覆盖入口也还在。
+void TstApplicationService::autoDownloadOffLeavesTheSingleVideoPending()
+{
+    MainSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    seam.adapter.holdDownload(true);
+
+    QVERIFY(autoDownloadRequests(false, seam.service.resolvedEntries()).isEmpty());
+    QCOMPARE(seam.adapter.startedDownloads(), 0);
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+}
+
+// 合集永远两步，不受开关影响：多条、或只有一条但带合集，开关开着也不自动入队。
+void TstApplicationService::autoDownloadNeverFiresForACollectionOrMultipleEntries()
+{
+    MainSeam seam;
+    seam.adapter.holdDownload(true);
+
+    const QList<MediaEntry> batch{candidate(kTitle, kAuthor, QStringLiteral("one")),
+                                  candidate(kTitle, kAuthor, QStringLiteral("two"))};
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+    QVERIFY(autoDownloadRequests(true, seam.service.resolvedEntries()).isEmpty());
+    QCOMPARE(seam.adapter.startedDownloads(), 0);
+
+    seam.adapter.scriptResolution(
+        {collectionCandidate(CollectionKind::Playlist, QStringLiteral("单视频播放列表"))});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(autoDownloadRequests(true, seam.service.resolvedEntries()).isEmpty());
+    QCOMPARE(seam.adapter.startedDownloads(), 0);
+}
+
+// 抖音单条：解析走通用后端，但自动下载按路由表落到专用后端上，出处徽章显示 douyin-downloader
+// 而不是 yt-dlp。backend 传 nullopt（此刻没有行、没有覆盖可言），路由由服务层决定。
+void TstApplicationService::autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend()
+{
+    DouyinSeam seam;
+    seam.specialized.scriptResolution({douyinCandidate()});
+    seam.generic.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+
+    const QList<DownloadRequest> requests =
+        autoDownloadRequests(true, seam.service.resolvedEntries());
+    QCOMPARE(requests.size(), 1);
+    QVERIFY(!requests.first().backend.has_value());
+    QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), 1);
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QVERIFY(ingested.provenance.has_value());
+    QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
+    QCOMPARE(ingested.provenance->watermarkFree, true);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

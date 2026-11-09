@@ -83,6 +83,13 @@ class AppSession : public QObject
     // 一条永远点不动的操作条只是在占地方。
     Q_PROPERTY(bool selectionBarVisible READ selectionBarVisible NOTIFY selectionChanged)
 
+    // ---- 单条链接一步下载（票 16，ADR-0009）----
+
+    // 工具条右端那颗常驻勾选框「解析后自动下载」。开着时，解析结果恰好一条且无合集就自动
+    // 入队，用户不再点第二次；关掉就完整回到两步流，行上「出处」那一格的覆盖入口随之回来。
+    // 合集永远两步，不受它影响。是偏好不是会话状态，所以持久化（QSettings）。
+    Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY autoDownloadChanged)
+
     // ---- 设置页（票 07）----
 
     Q_PROPERTY(QAbstractItemModel *backendCards READ backendCards CONSTANT)
@@ -138,6 +145,7 @@ public:
     bool allVisibleSelected() const;
     bool someVisibleSelected() const;
     bool selectionBarVisible() const;
+    bool autoDownload() const;
 
     QAbstractItemModel *backendCards();
     QString ytdlpPath() const;
@@ -167,6 +175,10 @@ public:
     // 反选（票 14）：作用域与全选同一个——当前可见的可勾行。
     Q_INVOKABLE void invertSelection();
     Q_INVOKABLE bool downloadSelected();
+
+    // 工具条上「解析后自动下载」那颗勾选框（票 16）。即时生效、不会失败，所以是个简单开关；
+    // 改完立刻持久化，重启后记住上次的选择。
+    Q_INVOKABLE void setAutoDownload(bool enabled);
 
     // 新批次第一行的可见行号，没有可勾的行时是 -1（票 15）。界面拿它当滚动目标：
     // 解析结果到达后把这一批的第一行顶到视图上沿，否则库稍大时解析完一条都不在屏幕里。
@@ -237,6 +249,7 @@ signals:
     void defaultTierChanged();
     // 转发模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
+    void autoDownloadChanged();
     void backendsChanged();
     void libraryDirectoryChanged();
     void themeModeChanged();
@@ -252,6 +265,11 @@ private:
     void setNotice(const QString &notice, const QString &tone = QStringLiteral("danger"));
     void setSettingsNotice(const QString &notice);
     void setSettingsWarning(const QString &notice);
+
+    // 单条链接一步下载（票 16，ADR-0009）：一次解析收尾后，若开关开着且这批恰好一条无合集，
+    // 就把它自动入队。走 downloadBatch 同一条路——排队、并发上限、专用后端优先与回退、失败态、
+    // 入库与 sidecar 全部照旧，不新起一条下载路径。判定是 core 侧的 isSingleVideoResolve。
+    void maybeAutoDownload();
 
     // 重算档位的可用性（票 06），并在当前选择落到灰掉的档上时把它改到能用的档。
     // 解析出新的一批、路由表改了、后端换了都要跑一次：可用性是"这批链接会走哪个后端"的函数。
@@ -308,6 +326,8 @@ private:
     QString m_searchText;
     // 上一次的 resolving：分得清「这一次通知是解析收尾」与「是解析开始」（票 15）。
     bool m_wasResolving = false;
+    // 工具条上「解析后自动下载」那颗开关的状态（票 16）。默认开，启动时从 QSettings 读回。
+    bool m_autoDownload = true;
 
     // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置页那一节），
     // 当前选择是这一次会话的、会被可用性改掉的那一个。解析到 douyin 这类后端时，
