@@ -4,6 +4,7 @@ qt_add_library(octograb_core STATIC
     include/core/douyinadapter.h
     include/core/douyinenvironment.h
     include/core/douyinoutput.h
+    include/core/linkprobe.h
     include/core/mediaentry.h
     include/core/medialibrary.h
     include/core/applicationservice.h
@@ -22,6 +23,7 @@ qt_add_library(octograb_core STATIC
     douyinadapter.cpp
     douyinenvironment.cpp
     douyinoutput.cpp
+    linkprobe.cpp
     medialibrary.cpp
     networktransfer.cpp
     platform.cpp

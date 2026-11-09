@@ -59,6 +59,19 @@ const ManagedBackend *descriptorFor(BackendId backend)
     return nullptr;
 }
 
+// 上游发行版查询的原生 URL。走不走镜像由调用方决定（ADR-0008）。
+QUrl nativeReleaseUrl(const ManagedBackend &descriptor)
+{
+    return QUrl(QStringLiteral("https://api.github.com/repos/%1/releases/latest")
+                    .arg(descriptor.repository));
+}
+
+// 按当前链路把一个原生 URL 变成实际要请求的那一个：镜像加前缀，原样则透传。
+QUrl linkUrl(bool usingMirror, const QUrl &nativeUrl)
+{
+    return usingMirror ? mirrorUrl(nativeUrl) : nativeUrl;
+}
+
 // 资产名的判定，按偏好顺序排。前一条命中就用它，不再往下看。
 //
 // 不用通配模式串而用一串谓词：这几个上游的资产命名各有各的历史（yt-dlp 的 Windows
@@ -179,6 +192,21 @@ bool isTransientTransferError(const QString &transferError)
     return status >= 500 || status == 429 || status == 408;
 }
 
+QUrl mirrorUrl(const QUrl &nativeUrl)
+{
+    return QUrl(QStringLiteral("https://gh-proxy.com/") + nativeUrl.toString());
+}
+
+bool shouldSwitchDomain(bool onNative, bool transientError, int switchCount)
+{
+    // 见头文件声明。原生是终审：它的永久错误不换、它的瞬时预算只在没换过时才换来一次镜像。
+    if (onNative)
+        return transientError && switchCount == 0;
+    // 镜像的永久错误永远回原生再裁一轮（switchCount 封顶 2，第二跳必落原生，无乒乓）；
+    // 镜像的瞬时烧完只在原生还没试过（镜像优先开局）时换去原生，否则两边都输、终局。
+    return transientError ? switchCount == 0 : switchCount < 2;
+}
+
 std::optional<ReleaseAsset> pickReleaseAsset(const QByteArray &releaseJson, BackendId backend)
 {
     QJsonParseError error{};
@@ -294,16 +322,34 @@ QString managedBackendDirectory(const QString &backendRoot, BackendId backend)
 
 BackendProvisioner::BackendProvisioner(QString backendRoot,
                                        HttpTransfer *transfer,
+                                       LinkProbe *probe,
                                        QObject *parent,
                                        int retryBackoffMs)
     : QObject(parent), m_backendRoot(std::move(backendRoot)), m_transfer(transfer),
-      m_retryBackoffMs(retryBackoffMs)
+      m_probe(probe), m_retryBackoffMs(retryBackoffMs)
 {
     for (const ManagedBackend &backend : managedBackends()) {
         BackendSupply supply;
         supply.backend = backend.id;
         m_supplies.append(supply);
         m_jobs.append(Job{});
+    }
+
+    if (m_probe) {
+        m_probeResolved = false;
+        connect(m_probe, &LinkProbe::finished, this, [this](bool nativeReachable) {
+            m_nativePreferred = nativeReachable;
+            m_probeResolved = true;
+            qInfo() << "链路探测:"
+                    << (nativeReachable ? "原生可达，原生优先" : "原生不可达，镜像优先");
+            // 把探测期间压着的启动请求按序补发。拿一份再清：补发途中不会有新积压
+            // （m_probeResolved 已置真），但先清后发能防补发链里的意外重入积出环来。
+            const QList<PendingStart> pending = m_pendingStarts;
+            m_pendingStarts.clear();
+            for (const PendingStart &start : pending)
+                startReleaseQuery(start.backend, start.isInstall);
+        });
+        m_probe->start();
     }
 
     connect(m_transfer, &HttpTransfer::finished, this, [this](const QUrl &url,
@@ -315,13 +361,19 @@ BackendProvisioner::BackendProvisioner(QString backendRoot,
         const BackendId backend = m_supplies.at(index).backend;
         if (!error.isEmpty()) {
             Job &job = m_jobs[index];
+            const bool transientError = isTransientTransferError(error);
             // 间歇故障再试一次：退避随次数拉长（1x、3x），job 保持在飞，
             // 卡上停在检查中/下载中，重试那一下不会像是没点上。
-            if (job.attempts < kMaxTransferRetries && isTransientTransferError(error)) {
+            if (transientError && job.attempts < kMaxTransferRetries) {
                 ++job.attempts;
                 qWarning() << "供给请求失败，重试:" << url.toString() << error;
                 const int delay = m_retryBackoffMs * job.attempts;
                 QTimer::singleShot(delay, this, [this, url] { m_transfer->get(url); });
+                return;
+            }
+            // 预算烧完（瞬时）或一次认输（永久）：换不换链路由纯函数裁决（ADR-0008）。
+            if (shouldSwitchDomain(!job.usingMirror, transientError, job.switchCount)) {
+                switchDomain(index, url);
                 return;
             }
             qWarning() << "供给请求失败:" << url.toString() << error;
@@ -454,11 +506,24 @@ void BackendProvisioner::startReleaseQuery(BackendId backend, bool isInstall)
     if (job.active)
         return;
 
+    // 探测还没出结果：压着，出结果再发。同一后端只压一条（installMissing 与
+    // checkForUpdates 撞在探测窗口里时合一），装的那份诉求优先。
+    if (!m_probeResolved) {
+        for (PendingStart &pending : m_pendingStarts) {
+            if (pending.backend == backend) {
+                pending.isInstall = pending.isInstall || isInstall;
+                return;
+            }
+        }
+        m_pendingStarts.append(PendingStart{backend, isInstall});
+        return;
+    }
+
     job = Job{};
     job.active = true;
     job.isInstall = isInstall;
-    job.releaseUrl = QUrl(QStringLiteral("https://api.github.com/repos/%1/releases/latest")
-                              .arg(descriptor->repository));
+    job.usingMirror = !m_nativePreferred;
+    job.releaseUrl = linkUrl(job.usingMirror, nativeReleaseUrl(*descriptor));
 
     BackendSupply &supply = m_supplies[index];
     supply.state = SupplyState::Checking;
@@ -512,9 +577,11 @@ void BackendProvisioner::startAssetDownload(BackendId backend, const ReleaseAsse
 
     Job &job = m_jobs[index];
     job.asset = asset;
-    job.assetUrl = asset.downloadUrl;
-    // 下载是新的一个阶段：查发行版那一步用掉的重试预算不该算在这一阶段头上。
+    // 清单与资产名认原生 URL（出处记的是上游，不是链路），请求打当前链路的那一个。
+    job.assetUrl = linkUrl(job.usingMirror, asset.downloadUrl);
+    // 下载是新的一个阶段：查发行版那一步用掉的重试预算与换链路机会都不带过来。
     job.attempts = 0;
+    job.switchCount = 0;
 
     BackendSupply &supply = m_supplies[index];
     supply.state = SupplyState::Downloading;
@@ -522,7 +589,7 @@ void BackendProvisioner::startAssetDownload(BackendId backend, const ReleaseAsse
     supply.percent = asset.sizeBytes > 0 ? 0 : -1;
     emit suppliesChanged();
 
-    m_transfer->get(asset.downloadUrl);
+    m_transfer->get(job.assetUrl);
 }
 
 void BackendProvisioner::finishInstall(BackendId backend,
@@ -570,6 +637,34 @@ QString BackendProvisioner::managedExecutablePath(BackendId backend) const
         return {};
     return QDir(managedBackendDirectory(m_backendRoot, backend))
         .filePath(descriptor->executableName);
+}
+
+// 见头文件声明与 ADR-0008。换域名不等待退避：另一边是全新的一个端点，
+// 没有理由替这一边的间歇故障再站一会儿。下载阶段换域名从 0% 重下（v0.1 无续传）。
+void BackendProvisioner::switchDomain(int index, const QUrl &failedUrl)
+{
+    Job &job = m_jobs[index];
+    ++job.switchCount;
+    job.usingMirror = !job.usingMirror;
+    job.attempts = 0;
+    const QString link = job.usingMirror ? QStringLiteral("镜像") : QStringLiteral("原生");
+
+    if (!job.assetUrl.isEmpty() && failedUrl == job.assetUrl) {
+        job.assetUrl = linkUrl(job.usingMirror, job.asset.downloadUrl);
+        BackendSupply &supply = m_supplies[index];
+        supply.percent = supply.downloadSizeBytes > 0 ? 0 : -1;
+        emit suppliesChanged();
+        qWarning() << "供给换链路，重下资产:" << link << job.assetUrl.toString();
+        m_transfer->get(job.assetUrl);
+        return;
+    }
+
+    // 走到这里必是查发行版那一阶段失败：能进到这个 job 就保证 backend 在托管表里
+    // （startReleaseQuery 建 job 前先查过 descriptor），descriptor 恒非空。
+    const ManagedBackend &descriptor = *descriptorFor(m_supplies.at(index).backend);
+    job.releaseUrl = linkUrl(job.usingMirror, nativeReleaseUrl(descriptor));
+    qWarning() << "供给换链路，重查发行版:" << link << job.releaseUrl.toString();
+    m_transfer->get(job.releaseUrl);
 }
 
 void BackendProvisioner::fail(BackendId backend, const QString &detail)

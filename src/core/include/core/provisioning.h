@@ -86,6 +86,17 @@ bool collectNestedExecutable(const QString &directory, const QString &executable
 // （发行版撤了、限流之外的拒绝），重试只让用户白等几秒。
 bool isTransientTransferError(const QString &transferError);
 
+// 镜像拼法（ADR-0008）：前缀 + 完整原生 URL。api.github.com 与发行版资产一个规则，
+// 代理返回的 JSON 不改写 browser_download_url，所以资产走镜像时由我们拼。
+// 公益代理域名会轮换，失效时改 mirrorUrl 里的常量（连带修订 ADR-0008）。
+QUrl mirrorUrl(const QUrl &nativeUrl);
+
+// 一次失败之后该不该换到另一条链路（ADR-0008 的切换规则，switchCount 是本阶段
+// 已经换过几次）：只有原生的永久错误是永久的——原生答永久就终局；镜像答永久永远
+// 回原生终审；瞬时烧完预算则换去还没试过的那边。每阶段至多换两次、第二次必落在
+// 原生上，不会在两条链路间打乒乓。
+bool shouldSwitchDomain(bool onNative, bool transientError, int switchCount);
+
 // 真实实现走 QNetworkAccessManager（networktransfer.h），测试里换成按脚本给字节的假件。
 class HttpTransfer : public QObject
 {
@@ -101,6 +112,25 @@ signals:
     // error 为空即成功。回带 url，让调用方能丢掉已经被更新一次请求取代的结果。
     void finished(const QUrl &url, const QByteArray &payload, const QString &error);
     void progressed(const QUrl &url, qint64 receivedBytes, qint64 totalBytes);
+};
+
+// ---- 链路探测接缝（ADR-0008）----
+
+// 「原生 GitHub 链路通不通」的一次性判定。真实实现（linkprobe.h）对 youtube.com:443
+// 做一次 TCP connect、2 秒超时；测试注入假件，不真连网。探测结果只定供给先试哪个
+// 域名，不承担正确性——运行时两边互为 fallback。
+class LinkProbe : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    // BackendProvisioner 构造时调用一次。
+    virtual void start() = 0;
+
+signals:
+    // 恰好发一次。true → 原生优先；false（连不上、超时、探测自身出错）→ 镜像优先。
+    void finished(bool nativeReachable);
 };
 
 // ---- 供给状态 ----
@@ -142,9 +172,10 @@ class BackendProvisioner : public QObject
     Q_OBJECT
 public:
     // retryBackoffMs 是瞬时传输失败后重试的间隔；默认值对着真网里的间歇窗口取值，
-    // 测试注小值，免得退避把套件拖慢。
-    BackendProvisioner(QString backendRoot, HttpTransfer *transfer, QObject *parent = nullptr,
-                       int retryBackoffMs = 2000);
+    // 测试注小值，免得退避把套件拖慢。probe 为空 = 没有探测这回事，原生优先、
+    // 请求不等待（老行为）；给了探测就先探再发（ADR-0008）。
+    BackendProvisioner(QString backendRoot, HttpTransfer *transfer, LinkProbe *probe = nullptr,
+                       QObject *parent = nullptr, int retryBackoffMs = 2000);
 
     const QString &backendRoot() const;
 
@@ -176,6 +207,11 @@ private:
         bool isInstall = false;
         // 本阶段已重试几次（查发行版与下载资产各有一份预算：进入下载时清零）。
         int attempts = 0;
+        // 本阶段当前走哪条链路（ADR-0008）：起始值由探测结果定，失败后可能切到另一边。
+        bool usingMirror = false;
+        // 本阶段已换过几次链路。瞬时烧完只换一次；镜像的永久错误总能回原生终审，
+        // 所以至多两次（见 shouldSwitchDomain）。
+        int switchCount = 0;
         QUrl releaseUrl;
         QUrl assetUrl;
         ReleaseAsset asset;
@@ -183,6 +219,9 @@ private:
 
     void startReleaseQuery(BackendId backend, bool isInstall);
     void applyRelease(BackendId backend, const QByteArray &releaseJson);
+    // 换到另一条链路重发本阶段失败的请求（ADR-0008）：重试预算清零重来，
+    // failedUrl 指明败在查发行版还是下载资产那一步。
+    void switchDomain(int index, const QUrl &failedUrl);
     // 装 yt-dlp 时链一步：合并依赖 ffmpeg 缺着或有过期版本就一起装/升。
     void ensureFfmpegSupply();
     void startAssetDownload(BackendId backend, const ReleaseAsset &asset);
@@ -200,6 +239,16 @@ private:
 
     QString m_backendRoot;
     HttpTransfer *m_transfer;
+    LinkProbe *m_probe;
+    // 探测的结论：供给先试哪个域名。没有探测时恒为原生。
+    bool m_nativePreferred = true;
+    // 探测出结果前压着的启动请求（ADR-0008 的赛跑门控），出结果那一刻按序补发。
+    bool m_probeResolved = true;
+    struct PendingStart {
+        BackendId backend;
+        bool isInstall;
+    };
+    QList<PendingStart> m_pendingStarts;
     int m_retryBackoffMs;
     QList<BackendSupply> m_supplies;
     QList<Job> m_jobs;

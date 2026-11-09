@@ -11,6 +11,7 @@
 #include <core/applicationservice.h>
 #include <core/douyinadapter.h>
 #include <core/douyinenvironment.h>
+#include <core/linkprobe.h>
 #include <core/networktransfer.h>
 #include <core/provisioning.h>
 #include <core/wechatadapter.h>
@@ -265,6 +266,8 @@ private:
     bool m_provisioningOfferVisible = false;
 
     NetworkTransfer m_transfer;
+    // 供给链路探测（ADR-0008）：先于 m_provisioner 声明，构造顺序就是依赖顺序。
+    TcpLinkProbe m_linkProbe;
     BackendProvisioner m_provisioner;
     DouyinEnvironment m_douyinEnvironment;
     DouyinEnvironmentProbe m_probe;

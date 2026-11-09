@@ -1,3 +1,5 @@
+#include <optional>
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -95,6 +97,29 @@ private:
     QList<QUrl> m_requestedUrls;
 };
 
+// 假探测：给了 immediate 就在 start() 里当场出答案（供给的请求随之立刻能发）；
+// 不给就悬着，由测试调 resolve() 模拟"探测晚于供给请求到达"的赛跑。
+class FakeProbe : public LinkProbe
+{
+    Q_OBJECT
+public:
+    explicit FakeProbe(std::optional<bool> immediate = std::nullopt)
+        : m_immediate(immediate)
+    {
+    }
+
+    void start() override
+    {
+        if (m_immediate.has_value())
+            emit finished(*m_immediate);
+    }
+
+    void resolve(bool nativeReachable) { emit finished(nativeReachable); }
+
+private:
+    std::optional<bool> m_immediate;
+};
+
 void writeFile(const QString &path, const QByteArray &content)
 {
     QVERIFY(QDir().mkpath(QFileInfo(path).absolutePath()));
@@ -154,9 +179,18 @@ private slots:
     void installOfArchivedBackendExtractsExecutable();
     void failedTransferLeavesReadableReason();
     void transientTransferFailureIsRetriedAndCanStillSucceed();
-    void retriesGiveUpAfterTwoExtraAttempts();
+    void transientExhaustionSwitchesToMirrorAndCanSucceed();
+    void bothDomainsExhaustTheirRetriesBeforeFailing();
     void permanentHttpErrorIsNotRetried();
+    void mirrorPermanentErrorSwitchesToNative();
+    void mirrorPermanentErrorAfterSwitchStillReturnsToNative();
+    void domainSwitchRulesMakeNativeTheFinalArbiter();
     void transferErrorVocabularySplitsTransientFromPermanent();
+    void mirrorUrlPrefixesTheWholeNativeUrl();
+    void probeReachableKeepsSuppliesOnNativeUrls();
+    void probeUnreachablePrefersMirrorUrls();
+    void requestsHoldUntilProbeResolves();
+    void pendingStartsMergeAndInstallWinsTheRace();
     void checkForUpdatesFlagsOnlyNewerRelease();
     void installMissingSkipsBackendsThatAlreadyHaveACopy();
     void downloadProgressReachesSupplyAsPercent();
@@ -449,7 +483,8 @@ void TstProvisioning::failedTransferLeavesReadableReason()
     FakeTransfer transfer;
     transfer.scriptError(QStringLiteral("releases/latest"), QStringLiteral("连接被拒绝"));
 
-    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
+                                   /*retryBackoffMs=*/1);
     provisioner.install(BackendId::YtDlp);
 
     // 传输失败现在会先重试：失败态要等退避跑完才落地。
@@ -458,6 +493,10 @@ void TstProvisioning::failedTransferLeavesReadableReason()
     QCOMPARE(supply.state, SupplyState::Failed);
     QVERIFY(!supply.detail.isEmpty());
     QVERIFY(supply.executablePath.isEmpty());
+    // 查发行版阶段同样换过域名："releases/latest" 规则对 yt-dlp 与链上的 ffmpeg
+    // 两边都命中，各烧完原生 3 次 + 镜像 3 次才落到 Failed。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("yt-dlp/yt-dlp/releases/latest")), 6);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 6);
     // 失败不许留半个文件：下次 install 要能从干净状态重来。
     QVERIFY(!QFileInfo::exists(managedBackendDirectory(temporary.path(), BackendId::YtDlp)
                                + QStringLiteral("/yt-dlp.exe")));
@@ -476,7 +515,8 @@ void TstProvisioning::transientTransferFailureIsRetriedAndCanStillSucceed()
     transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
 
-    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
+                                   /*retryBackoffMs=*/1);
     provisioner.install(BackendId::YtDlp);
 
     // 重试挂在退避定时器上，install() 返回时第一次失败刚落地：等事件循环把重试跑完。
@@ -486,8 +526,9 @@ void TstProvisioning::transientTransferFailureIsRetriedAndCanStillSucceed()
     QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 2);
 }
 
-// 重试是有界的：一直 504 就在第三次之后认输，失败文案照旧给用户一句话。
-void TstProvisioning::retriesGiveUpAfterTwoExtraAttempts()
+// 重试是有界的，换域名只有一回：原生一直 504 就烧完预算切镜像，镜像也一直 504
+// 才认输。两边各 3 次机会（ADR-0008），失败文案照旧给用户一句话。
+void TstProvisioning::bothDomainsExhaustTheirRetriesBeforeFailing()
 {
     QTemporaryDir temporary;
     QVERIFY(temporary.isValid());
@@ -497,12 +538,38 @@ void TstProvisioning::retriesGiveUpAfterTwoExtraAttempts()
                             readFixture("provisioning/yt-dlp-latest-release.json"));
     transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
 
-    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
+                                   /*retryBackoffMs=*/1);
     provisioner.install(BackendId::YtDlp);
 
     QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
-    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 3);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 6);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 3);
     QVERIFY(!provisioner.supply(BackendId::YtDlp).detail.isEmpty());
+}
+
+// 原生链路把瞬时预算烧完 → 切镜像、给一份全新预算（ADR-0008），镜像拿到字节就照常装成。
+void TstProvisioning::transientExhaustionSwitchesToMirrorAndCanSucceed()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    // 镜像 URL 含整个原生 URL，规则要排在原生资产那条前面才轮得到它。
+    transfer.scriptResponse(QStringLiteral("gh-proxy.com"), QByteArray("假的可执行文件字节"));
+    transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+
+    FakeProbe probe(/*immediate=*/true);
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe, nullptr,
+                                   /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    // 原生 1+2 次烧完，镜像 1 次成功。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 1);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 4);
 }
 
 // 上游明确拒绝（404：发行版撤了）重试只是让用户白等：一次就认输。
@@ -516,11 +583,67 @@ void TstProvisioning::permanentHttpErrorIsNotRetried()
                             readFixture("provisioning/yt-dlp-latest-release.json"));
     transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 404"));
 
-    BackendProvisioner provisioner(temporary.path(), &transfer, nullptr, /*retryBackoffMs=*/1);
+    BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
+                                   /*retryBackoffMs=*/1);
     provisioner.install(BackendId::YtDlp);
 
     QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
     QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 1);
+    // 原生的永久错误是上游真话：换镜像问到的还是同一个上游，不切（ADR-0008）。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 0);
+}
+
+// 镜像答的永久错误是代理自己的话（公益代理的限流/拦截会以 4xx 冒出来），不可信：
+// 切回原生再裁一轮，原生的裁决才是终审。
+void TstProvisioning::mirrorPermanentErrorSwitchesToNative()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://api.github.com"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptError(QStringLiteral("gh-proxy.com"), QStringLiteral("HTTP 403"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+
+    FakeProbe probe(/*immediate=*/false);
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe, nullptr,
+                                   /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    // 镜像：yt-dlp 查发行版 1 次 + 资产 403 一次，外加 install(YtDlp) 链上的 ffmpeg
+    // 查发行版 1 次（也走镜像）；原生：yt-dlp 资产 1 次成功。403 是永久错误，不重试。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 3);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 2);
+}
+
+// 「只有原生的永久错误是永久的」（ADR-0008）对切过去的镜像同样成立：原生优先、
+// 原生瞬时烧完切到镜像之后，镜像答的 403 仍是代理自己的话，要切回原生终审——
+// 哪怕原生那边已经烧完过一份预算。每阶段至多两次跨链路跳转，不会打乒乓。
+void TstProvisioning::mirrorPermanentErrorAfterSwitchStillReturnsToNative()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptError(QStringLiteral("gh-proxy.com"), QStringLiteral("HTTP 403"));
+    transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+    transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+    transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+
+    FakeProbe probe(/*immediate=*/true);
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe, nullptr,
+                                   /*retryBackoffMs=*/1);
+    provisioner.install(BackendId::YtDlp);
+
+    QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    // 原生资产 504 ×3 → 镜像资产 403 ×1（永久，不重试）→ 回原生 ×1 成功。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 1);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 5);
 }
 
 // 重试策略认的错误词汇：NetworkTransfer 把非 2xx 报成 "HTTP <status>"，
@@ -535,6 +658,148 @@ void TstProvisioning::transferErrorVocabularySplitsTransientFromPermanent()
     QVERIFY(!isTransientTransferError(QStringLiteral("HTTP 403")));
     // 传输层错误（连接被拒绝、远端关连接……）天性间歇，一律值得再试。
     QVERIFY(isTransientTransferError(QStringLiteral("Connection refused")));
+}
+
+// 换链路的裁决规则（ADR-0008）：原生是终审，镜像的永久错误永远回原生再裁一轮。
+// switchCount 封顶 2、第二跳必落原生，钉死不打乒乓。
+void TstProvisioning::domainSwitchRulesMakeNativeTheFinalArbiter()
+{
+    // 原生瞬时烧完预算、还没换过 → 换去镜像。
+    QVERIFY(shouldSwitchDomain(/*onNative=*/true, /*transient=*/true, /*switchCount=*/0));
+    // 原生的永久错误是上游真话：一次认输，不换。
+    QVERIFY(!shouldSwitchDomain(/*onNative=*/true, /*transient=*/false, /*switchCount=*/0));
+    QVERIFY(!shouldSwitchDomain(/*onNative=*/true, /*transient=*/false, /*switchCount=*/1));
+    // 原生瞬时烧完但已经换过一次（从镜像切回来的）→ 两边都输，终局。
+    QVERIFY(!shouldSwitchDomain(/*onNative=*/true, /*transient=*/true, /*switchCount=*/1));
+    // 镜像优先开局、瞬时烧完 → 换去原生（原生还没试过）。
+    QVERIFY(shouldSwitchDomain(/*onNative=*/false, /*transient=*/true, /*switchCount=*/0));
+    // 从原生切过来的镜像、瞬时烧完 → 原生已试过，两边都输，终局。
+    QVERIFY(!shouldSwitchDomain(/*onNative=*/false, /*transient=*/true, /*switchCount=*/1));
+    // 镜像的永久错误不可信 → 回原生终审，哪怕已经换过一次；第二跳封顶。
+    QVERIFY(shouldSwitchDomain(/*onNative=*/false, /*transient=*/false, /*switchCount=*/0));
+    QVERIFY(shouldSwitchDomain(/*onNative=*/false, /*transient=*/false, /*switchCount=*/1));
+    QVERIFY(!shouldSwitchDomain(/*onNative=*/false, /*transient=*/false, /*switchCount=*/2));
+}
+
+// 镜像拼法（ADR-0008）：前缀 + 完整原生 URL，api 与资产一个规则，实测代理内部自己跟 302。
+void TstProvisioning::mirrorUrlPrefixesTheWholeNativeUrl()
+{
+    QCOMPARE(mirrorUrl(QUrl(QStringLiteral(
+                   "https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")))
+                 .toString(),
+             QStringLiteral("https://gh-proxy.com/https://api.github.com/repos/yt-dlp/"
+                            "yt-dlp/releases/latest"));
+    QCOMPARE(mirrorUrl(QUrl(QStringLiteral(
+                   "https://github.com/yt-dlp/yt-dlp/releases/download/2026.10.26/yt-dlp.exe")))
+                 .toString(),
+             QStringLiteral("https://gh-proxy.com/https://github.com/yt-dlp/yt-dlp/releases/"
+                            "download/2026.10.26/yt-dlp.exe"));
+}
+
+// 探测通 → 全程原生域名（ADR-0008：探测只定先试谁，通就是原生优先）。
+void TstProvisioning::probeReachableKeepsSuppliesOnNativeUrls()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+    FakeProbe probe(/*immediate=*/true);
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe);
+    provisioner.install(BackendId::YtDlp);
+
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    QVERIFY(!transfer.requestedUrls().isEmpty());
+    for (const QUrl &url : transfer.requestedUrls())
+        QVERIFY2(!url.toString().contains(QStringLiteral("gh-proxy.com")),
+                 qPrintable(url.toString()));
+}
+
+// 探测不通 → 查发行版与下载资产都打镜像前缀 URL；清单里的 sourceUrl 仍记原生上游
+// （出处记的是"从哪个上游装的"，不是"走的哪条链路"）。
+void TstProvisioning::probeUnreachablePrefersMirrorUrls()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://api.github.com"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://github.com"),
+                            QByteArray("假的可执行文件字节"));
+    FakeProbe probe(/*immediate=*/false);
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe);
+    provisioner.install(BackendId::YtDlp);
+
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    QVERIFY(!transfer.requestedUrls().isEmpty());
+    for (const QUrl &url : transfer.requestedUrls())
+        QVERIFY2(url.toString().startsWith(QStringLiteral("https://gh-proxy.com/")),
+                 qPrintable(url.toString()));
+
+    const auto manifest =
+        readInstallManifest(managedBackendDirectory(temporary.path(), BackendId::YtDlp));
+    QVERIFY(manifest.has_value());
+    QCOMPARE(manifest->sourceUrl.toString(),
+             QStringLiteral("https://github.com/yt-dlp/yt-dlp/releases/download/"
+                            "2026.10.26/yt-dlp.exe"));
+}
+
+// 启动时 installMissing/checkForUpdates 与探测存在赛跑（ADR-0008）：探测没出结果之前
+// 一个请求都不发，出结果那一刻按首选域名把压着的请求全发出去。
+void TstProvisioning::requestsHoldUntilProbeResolves()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    FakeProbe probe; // 悬着不出答案
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe);
+    provisioner.checkForUpdates();
+    QVERIFY(transfer.requestedUrls().isEmpty());
+
+    probe.resolve(/*nativeReachable=*/false);
+
+    // 三个托管后端的发行版查询一起落地，全走镜像。应答没备好不要紧：
+    // 这里断言的是"发了哪些 URL"，重试的定时器随测试对象析构，不会漏进别的用例。
+    QCOMPARE(transfer.requestedUrls().size(), 3);
+    for (const QUrl &url : transfer.requestedUrls())
+        QVERIFY2(url.toString().startsWith(QStringLiteral("https://gh-proxy.com/")),
+                 qPrintable(url.toString()));
+}
+
+// 赛跑的合并规则（ADR-0008 门控）：探测窗口里 checkForUpdates 先压进来，
+// 用户又点了 install——同一后端只压一条、装的那份诉求优先，探测出结果后
+// 只发一次请求，且按「装」走完下载。
+void TstProvisioning::pendingStartsMergeAndInstallWinsTheRace()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+
+    FakeTransfer transfer;
+    transfer.scriptResponse(QStringLiteral("releases/latest"),
+                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
+    FakeProbe probe; // 悬着不出答案
+
+    BackendProvisioner provisioner(temporary.path(), &transfer, &probe);
+    provisioner.checkForUpdates(); // 三个后端全压进来（isInstall=false）
+    provisioner.install(BackendId::YtDlp); // 合并成 isInstall=true，不新增一条
+    QVERIFY(transfer.requestedUrls().isEmpty());
+
+    probe.resolve(/*nativeReachable=*/true);
+
+    // yt-dlp 的发行版查询只发了一次，且走的是「装」：资产下载发生了、副本装成了。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("yt-dlp/yt-dlp/releases/latest")), 1);
+    QCOMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
+    QVERIFY(QFileInfo::exists(provisioner.supply(BackendId::YtDlp).executablePath));
+    // 原生优先：全程没碰镜像。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 0);
 }
 
 void TstProvisioning::checkForUpdatesFlagsOnlyNewerRelease()

@@ -138,7 +138,7 @@ AppSession::AppSession(QObject *parent)
     : QObject(parent),
       m_ytdlpOverride(resolvedYtdlpOverride()),
       m_douyinDirectory(resolvedDouyinDirectory()),
-      m_provisioner(defaultBackendRoot(), &m_transfer),
+      m_provisioner(defaultBackendRoot(), &m_transfer, &m_linkProbe),
       m_adapter(QString(), QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
       m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
