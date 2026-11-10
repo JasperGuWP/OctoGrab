@@ -34,8 +34,10 @@ REM Deliberately not redirected. Redirecting VsDevCmd's stdout stops it from put
 REM cl.exe on PATH while still returning errorlevel 0, so the `where` below is the check
 REM that actually means something. VsDevCmd prints two benign "path not found" lines on
 REM stdout as it probes for optional components; ignore them.
+REM The `where` below redirects to nul, not /dev/null: cmd.exe takes the latter for a
+REM path and prints "The system cannot find the path specified" when \dev does not exist.
 call "%VSDEVCMD%" -no_logo -arch=x64 -host_arch=x64
-where cl.exe >/dev/null 2>&1
+where cl.exe >nul 2>&1
 if errorlevel 1 (
     echo [devenv] Visual Studio dev environment did not initialize; cl.exe is not on PATH.
     exit /b 1
