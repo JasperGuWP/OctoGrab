@@ -58,7 +58,7 @@ private slots:
 
     void configCarriesTheLinkAndTheRunDirectory();
     void configSurvivesWindowsPaths();
-    void configTurnsOffTheAttachmentsAndDoesNotInventACookie();
+    void configTurnsOffTheAttachmentsAndAsksUpstreamForItsOwnCookie();
     void argumentsPointAtTheUpstreamRunPy();
 
     // 档位（票 06）：翻译与可用性都在适配器内部，纯函数那一半能不起进程就断言。
@@ -67,6 +67,8 @@ private slots:
     void theRemainingTiersAreSupported();
 
     void loginExpiryPointsAtTheFix();
+    void userInfoFailureFromARealRunPointsAtTheCookieLogin();
+    void postListGateRejectionPointsAtRetryAndTheBrowserWindow();
     void blockedLinkPointsAtTheAuthorPageLink();
     void skipAnchorsAreRecognisedAndEverythingElseIsNot();
     void outputWithoutAKnownAnchorGetsAGenericReason();
@@ -125,7 +127,7 @@ void TstDouyinAdapter::configSurvivesWindowsPaths()
     QVERIFY(!yaml.contains(QLatin1Char('\\')));
 }
 
-void TstDouyinAdapter::configTurnsOffTheAttachmentsAndDoesNotInventACookie()
+void TstDouyinAdapter::configTurnsOffTheAttachmentsAndAsksUpstreamForItsOwnCookie()
 {
     const QString yaml =
         douyin::configYaml(kDouyinUrl.toString(), QStringLiteral("C:/staging"), defaultQuality());
@@ -140,9 +142,15 @@ void TstDouyinAdapter::configTurnsOffTheAttachmentsAndDoesNotInventACookie()
     // 它不是附件——认产物只认视频扩展名，多落的 json 不会被当成产物。
     QVERIFY(yaml.contains(QStringLiteral("json: true")));
 
-    // cookie 一律不写：上游自己会去它目录下的 config/cookies.json 找，登录态是票 07 的事。
-    // 这里替它编一个值等于把「没登录」这个真原因藏起来。
-    QVERIFY(!yaml.contains(QStringLiteral("cookie")));
+    // auto_cookie 是我们替上游开的唯一一个 cookie 相关键（2026-11-10 读上游
+    // config/config_loader.py 校准）：开了它上游才自己去找 config/cookies.json——搜索根是
+    // 配置文件目录、其父目录与进程工作目录，而适配器把工作目录设成正好是上游根，第三个候选
+    // 就是票 07 那份登录态。不写这一行 get_cookies() 恒空字典、整次 run 没登录：作者主页链接
+    // 死在 user/profile/other，排在用户信息解析之后的浏览器兜底一生轮不到（真窗口验收踩到）。
+    QVERIFY(yaml.contains(QStringLiteral("auto_cookie: true")));
+    // 但 cookie 内容本身一律不写进配置：把用户登录态抄一份进临时区的配置，既是把凭证
+    // 扩散出去，也会把「没登录」这个真原因藏起来。
+    QVERIFY(!yaml.contains(QStringLiteral("cookies:")));
 }
 
 // 上游认 original / highest / lowest / 1440p…360p（2026-10-31 读上游 config.example.yml
@@ -203,9 +211,9 @@ void TstDouyinAdapter::argumentsPointAtTheUpstreamRunPy()
     QCOMPARE(arguments, expected);
 }
 
-// 这三条失败原因的输入是按上游源码里的特征串拼的（core/item_reasons.py 的
-// FAIL_DETAIL_UNAVAILABLE、api_client.py 的 ArgusSecurityPlugin 与 LoginRequiredError），
-// 不是录制的真实输出：本机没装上游。装好之后要按它实际打印的文字校准 douyinoutput.cpp 那张表。
+// 失败原因的输入分两代：Argus 与 skip 那几条是按上游源码里的特征串拼的（core/item_reasons.py、
+// api_client.py）；登录态那两条是 2026-11-10 录制的真实 stdout（上游装在 build/douyin-upstream
+// 之后第一次真跑就录到了），那张表按它校准过。
 void TstDouyinAdapter::loginExpiryPointsAtTheFix()
 {
     const QString reason =
@@ -214,6 +222,31 @@ void TstDouyinAdapter::loginExpiryPointsAtTheFix()
     // 登录态过期要指向修复入口（spec 故事 32），所以原因里得有「重新登录」这个动作。
     QVERIFY(reason.contains(QStringLiteral("登录")));
     QVERIFY(reason.contains(QStringLiteral("cookie")));
+}
+
+// 这条的输入是 2026-11-10 真跑录制的 stdout 原样（作者主页短链、未登录态的一次 run）：开头是
+// cli/main.py 启动时 validate_cookies 的告警，失败句是 core/user_downloader.py 取不到用户信息时
+// 抛的 RuntimeError。当时这两句都不在锚点表里，整次失败落进兜底句「检查它的目录与依赖」——
+// 目录与依赖一样都不缺，用户照那句查下去什么都查不到。真实话术校准表就是防这个。
+void TstDouyinAdapter::userInfoFailureFromARealRunPointsAtTheCookieLogin()
+{
+    const QStringList realOutputs{
+        QStringLiteral("⚠ Cookies may be invalid or incomplete\n"
+                       "✓ Database initialized\n"
+                       "✗ Download failed for https://www.iesdouyin.com/share/user/MS4w...: "
+                       "获取用户信息失败，请检查 Cookie 是否有效或重新登录抖音"),
+        QStringLiteral("⚠ Cookies may be invalid or incomplete"),
+    };
+    for (const QString &output : realOutputs) {
+        const QString reason = douyin::failureReason(output);
+        const QByteArray why = reason.toUtf8();
+        QVERIFY2(reason.contains(QStringLiteral("登录")), why.constData());
+        QVERIFY2(reason.contains(QStringLiteral("cookie")), why.constData());
+        // 不许落进兜底句：那句指向「目录与依赖」，而这一次缺的是登录态。
+        QVERIFY2(!reason.contains(QStringLiteral("目录与依赖")), why.constData());
+        // ui.md 文案格式：两句封顶，不贴后端原文。
+        QCOMPARE(reason.count(u'。'), qsizetype{2});
+    }
 }
 
 // 单条视频链接的 aweme/detail 自 2026-09-14 起被 ArgusSecurityPlugin 门禁，签名组件 page_bridge
@@ -234,6 +267,26 @@ void TstDouyinAdapter::blockedLinkPointsAtTheAuthorPageLink()
         // ui.md 文案格式：两句封顶，不贴后端原文。
         QCOMPARE(reason.count(u'。'), qsizetype{2});
     }
+}
+
+// 同一次真跑录的第二句：作者主页链接的作品列表第 1 页被门禁拒绝、浏览器回补也没补到时，
+// 展示层抛这句（base_strategy.py 的 page_failure_advice）。当时它也不在锚点表里，行上显示的
+// 是兜底句「检查它的目录与依赖」。注意它与单条链接拦截话术的分岔：这一次已经站在主页链接上，
+// 再劝「换作者主页链接」等于指向用户原样站着的地方；真能走通的动作是重试——首次回补常撞在
+// 验证墙上，窗口里完成验证后再试通常就过（同一条链接下一次 run 实测补到 54 条）。
+void TstDouyinAdapter::postListGateRejectionPointsAtRetryAndTheBrowserWindow()
+{
+    const QString reason = douyin::failureReason(
+        QStringLiteral("✗ Download failed for https://www.douyin.com/user/MS4w...: 作品列表 第 1 "
+                       "页被抖音拒绝：抖音安全校验只放行网页内发起的请求，重试或重新登录都无效，"
+                       "当前运行方式不支持该内容"));
+    const QByteArray why = reason.toUtf8();
+    QVERIFY2(reason.contains(QStringLiteral("重试")), why.constData());
+    QVERIFY2(reason.contains(QStringLiteral("浏览器")), why.constData());
+    QVERIFY2(!reason.contains(QStringLiteral("作者主页链接")), why.constData());
+    QVERIFY2(!reason.contains(QStringLiteral("目录与依赖")), why.constData());
+    // ui.md 文案格式：两句封顶，不贴后端原文。
+    QCOMPARE(reason.count(u'。'), qsizetype{2});
 }
 
 // 零产物分两路（票 17）。上游认这条链接已在它自己的下载历史里时那不是失败——那次 run 本来

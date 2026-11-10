@@ -204,7 +204,8 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     auto *process = new QProcess(this);
     process->setProgram(m_pythonExecutable);
     process->setArguments(douyin::downloadArguments(m_douyinDirectory, configPath));
-    // 工作目录设成自备目录：上游按相对路径找它自己的 config/cookies.json 与模块。
+    // 工作目录设成自备目录：上游按相对路径找它自己的模块，而配置里 auto_cookie 打开后
+    // 它找 config/cookies.json 的第三个候选根正是进程工作目录（见 douyin::configYaml）。
     process->setWorkingDirectory(m_douyinDirectory);
 
     // 上游打印的失败原因是中文，而 Python 在 Windows 上把 stdout 重定向进管道时默认按本地

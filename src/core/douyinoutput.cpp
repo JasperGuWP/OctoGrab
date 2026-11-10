@@ -129,7 +129,8 @@ QString configYaml(const QString &url, const QString &runDirectory, const QStrin
                           "music: false\n"
                           "cover: false\n"
                           "avatar: false\n"
-                          "json: true\n")
+                          "json: true\n"
+                          "auto_cookie: true\n")
         .arg(yamlQuoted(url), yamlQuoted(path), yamlQuoted(videoQuality));
 }
 
@@ -187,11 +188,17 @@ QStringList downloadArguments(const QString &douyinDirectory, const QString &con
 
 QString failureReason(QStringView backendOutput)
 {
-    // 登录态过期要指向修复入口（spec 故事 32）。入口是设置页 douyin-downloader 状态卡上的
+    // 登录态不可用要指向修复入口（spec 故事 32）。入口是设置页 douyin-downloader 状态卡上的
     // 「登录 / 刷新 cookie」：它拉起的正是上游自己的 cookie 获取工具，所以这条指引是真的能走通的，
     // 不像"刷一下 cookie 再试"那样把活儿丢回给用户自己想。
-    if (backendOutput.contains(u"LoginRequiredError") || backendOutput.contains(u"2483"))
-        return QStringLiteral("douyin-downloader 的登录态过期了。"
+    //
+    // 后两条锚点是 2026-11-10 真跑录制的 stdout（作者主页短链、未登录态的一次 run）：前者是
+    // cli/main.py 启动时 validate_cookies 的告警，后者是 core/user_downloader.py 取不到用户信息
+    // 时抛的 RuntimeError。排在 Argus 分支之前：没登录是更根上的原因，修复入口也是同一颗按钮。
+    if (backendOutput.contains(u"LoginRequiredError") || backendOutput.contains(u"2483")
+        || backendOutput.contains(u"获取用户信息失败")
+        || backendOutput.contains(u"Cookies may be invalid or incomplete"))
+        return QStringLiteral("douyin-downloader 的登录态缺失或已过期。"
                               "到设置页它的状态卡上点「登录 / 刷新 cookie」，再重试。");
 
     // 单条视频链接的 aweme/detail 自 2026-09-14 起被 ArgusSecurityPlugin 门禁，而签名组件
@@ -205,6 +212,14 @@ QString failureReason(QStringView backendOutput)
         || backendOutput.contains(u"抖音未返回作品详情") || backendOutput.contains(u"风控"))
         return QStringLiteral("这条链接被抖音平台拦截，两个后端都取不到。"
                               "换作者主页链接能让 douyin-downloader 走浏览器兜底重试。");
+
+    // 2026-11-10 同一次真跑录的第二句：作者主页链接的作品列表第 1 页被门禁拒绝、浏览器回补
+    // 也没补到时展示层抛这句（base_strategy.py 的 page_failure_advice）。不复用上面单条链接
+    // 那句：这一次已经站在主页链接上，劝「换作者主页链接」等于指向用户原样站着的地方。真能
+    // 走通的动作是重试——首次回补常撞在验证墙上，窗口里完成验证后再试通常就过。
+    if (backendOutput.contains(u"当前运行方式不支持该内容"))
+        return QStringLiteral("作品列表被抖音门禁拦下，浏览器兜底这次没补到。"
+                              "再重试一次；兜底弹出的浏览器窗口里若要求验证，完成验证后再试。");
 
     return QStringLiteral("douyin-downloader 没能下完这条内容。检查它的目录与依赖是否装齐。");
 }

@@ -48,8 +48,12 @@ ProductMeta productMeta(const QJsonObject &dataJson, const QString &fileStem);
 // 不去改用户目录里的那份。
 //
 // 只写必需的键加上明确要关掉的附件开关：键名照抄上游 config.example.yml，多写一个不认识的键
-// 就是多一个让上游报错的机会。cookie 一律不写——上游自己会去它目录下的 config/cookies.json 找，
-// 那是票 07 的登录态，这里替它编一个值等于把「没登录」藏起来。
+// 就是多一个让上游报错的机会。cookie 相关的键只写 auto_cookie: true——开了它上游才自己去找
+// config/cookies.json（2026-11-10 读 config/config_loader.py 校准：搜索根是配置文件目录、其父
+// 目录与进程工作目录，而适配器把工作目录设成正好是上游根，第三个候选就是票 07 那份登录态）。
+// 不写这一行 get_cookies() 恒空字典、整次 run 没登录：作者主页链接死在 user/profile/other，
+// 排在用户信息解析之后的浏览器兜底一生轮不到。cookie 内容本身一律不写进配置：把用户登录态
+// 抄一份进临时区的配置，既是把凭证扩散出去，也会把「没登录」这个真原因藏起来。
 //
 // json 开着（票 17）：上游于是会在每个产物旁边落一份同主名的 `_data.json`，那是唯一能读到
 // 真标题 / 作者 / 日期的地方——作者主页链接一次落下一整批，靠文件名认元数据会把整批的标题
@@ -79,8 +83,10 @@ QStringList downloadArguments(const QString &douyinDirectory, const QString &con
 // 上游输出 → 一句用户能看懂的失败原因（ui.md：两句封顶，不贴后端原文）。
 //
 // 特征串摘自 2026-10-27 与 2026-11-09 读到的上游源码（core/item_reasons.py 的
-// FAIL_DETAIL_UNAVAILABLE、api_client.py 的 ArgusSecurityPlugin 与 LoginRequiredError），
-// **不是录制的真实输出**：本机没装上游，装好之后要按它实际打印的文字校准这张表。
+// FAIL_DETAIL_UNAVAILABLE、api_client.py 的 ArgusSecurityPlugin 与 LoginRequiredError）；
+// 登录态两条与主页链接门禁拒绝一条是 2026-11-10 按真跑录制的 stdout 校准的（cli/main.py 启动时
+// validate_cookies 的告警、core/user_downloader.py 取不到用户信息时抛的 RuntimeError、
+// core/user_modes/base_strategy.py 的作品列表被拒文案）。
 QString failureReason(QStringView backendOutput);
 
 // 零产物的那一次 run 是不是「上游认这条链接已经在它自己的下载历史里」。
