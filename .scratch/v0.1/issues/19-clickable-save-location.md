@@ -108,3 +108,31 @@ Enter 开对话框（修复后）、space 开对话框、Escape 取消无事发�
 复原 0（跟随系统）；注册表终态与验证前快照逐字一致（diff 为空，含既有杂项键 `tier"` 未动）；
 http 服务停、临时夹具目录 octograb-verify-19 删、快照文件删。用户真实媒体库只读经过
 （验收全程库目录指向夹具，未碰真实库任何行）。
+
+### 2026-11-11 — 用户验收反馈：改下拉菜单（同日二次落地）
+
+用户真窗口跑新二进制后反馈「这也没有换保存位置的选项啊」——纯路径静置时与只读文本一模一样，
+「能点」的提示全藏在 hover 里，discoverability 不够。先提常驻文件夹图标方案，用户定案「做成下拉菜单」。
+
+**新形状**：SaveLocationPath 改下拉——路径 + 常驻下拉箭头（Theme.iconChevronDown，静置 fg.muted、
+悬停/聚焦跟路径一起变 accent；箭头是「这一格能点」的常驻提示，与 ProvenanceBadge 的箭头同一条理由），
+点击 / Enter / 空格就地展开 Menu（右边界对齐格子，与 ProvenanceBadge 同款定位）：
+「换目录…」（开 FolderDialog，currentFolder 预设照旧）与「打开库目录」（新增
+AppSession::openLibraryDirectory()，QDesktopServices 开库目录；目录还没建起来时如实报一句 notice）。
+tooltip 文案随改「点击打开保存位置菜单」。notice 路由、全局状态、三处同步、设置页入口全不变。
+ui.md 骨架 12 与组件表、ADR-0011 修订段措辞随改。
+
+**测试**：tst_visualfoundation 契约改断言 pathLabel/chevron（箭头常驻 + 聚焦变色）并加
+test_save_location_path_opens_menu（clicked → 菜单可见、两项、可关）；TestCase 补 visible: true +
+when: windowShown——TestCase 默认把自己藏起来（when 只管跑不跑），visible 读回有效可见性，
+不显式可见则箭头那条断言恒假（探针实测 testCase.visible=false 而窗口已显）。23 条全绿；
+样张加菜单弹出层抓图（浅深各一，expected 30→32），人审过；全量 ctest 12/12。
+
+**真窗口验收（临时库目录夹具，浅深两主题，最终二进制）**：箭头静置常驻可见；点击开菜单两项；
+「换目录…」→ 对话框 → library2 → 工具条/设置页同步 + 主窗 accent notice；「打开库目录」→
+资源管理器在 library2 打开（验后关掉）；Tab 链聚焦路径 + Return 开菜单（深色）；hover 变色 +
+新 tooltip；深色菜单/箭头/notice 全验。一个焦点恢复 nuance 如实记：菜单 Escape 关闭后焦点落在
+窗口而不是回到按钮（Basic Menu 的恢复行为），从按钮出发的 Tab+Return 正路不受影响。
+
+**清理账**：临时键 library\directory 删、themeMode 复原 0；download\autoAfterResolve 核实未产生
+（Return 不翻 CheckBox，只有空格翻）；注册表终态与快照逐字一致；夹具目录 octograb-verify-19b 删。

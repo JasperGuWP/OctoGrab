@@ -241,6 +241,7 @@ public:
     Q_INVOKABLE void setSearchText(const QString &text);
     Q_INVOKABLE void play(int row);
     Q_INVOKABLE void openContainingFolder(int row);
+    Q_INVOKABLE void openLibraryDirectory();
     // 删除是破坏性动作，确认对话框在界面上（ui.md：需要确认的走对话框）；
     // 能走到这里就是已经确认过了。认条目用库路径而不是行号：对话框开着的时候
     // 模型可能重排，行号会指错人。删不掉时返回 false 并在 notice 里说一句。

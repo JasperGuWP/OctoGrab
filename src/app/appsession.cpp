@@ -864,6 +864,13 @@ void AppSession::openContainingFolder(int row)
                              QDir::toNativeSeparators(entry->libraryPath)});
 }
 
+void AppSession::openLibraryDirectory()
+{
+    // 库目录在第一条内容入库时才建起来；还没建时 openUrl 会失败，如实说一句。
+    if (!QDesktopServices::openUrl(QUrl::fromLocalFile(libraryDirectory())))
+        setNotice(QStringLiteral("打不开库目录。它可能还没建起来——先下载一条内容。"));
+}
+
 bool AppSession::removeEntry(const QString &libraryPath)
 {
     if (!m_service.removeFromLibrary(libraryPath)) {

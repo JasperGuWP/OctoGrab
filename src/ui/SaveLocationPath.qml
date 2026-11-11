@@ -2,12 +2,12 @@ import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Templates as T
 
-// 工具条「保存位置」那行路径（ui.md 屏幕骨架，票 19 建）：可点的编辑入口。
-// 点击 / Enter / 空格弹目录选择框，改同一份全局状态（QSettings library/directory）；
+// 工具条「保存位置」下拉（ui.md 屏幕骨架 12，票 19 建、同日用户验收反馈改下拉菜单）：
+// 路径 + 常驻下拉箭头，点击 / Enter / 空格就地展开菜单（换目录… / 打开库目录）。
+// 改下拉的理由：纯路径静置时与只读文本一模一样，用户找不到入口；箭头是「这一格能点」
+// 的常驻提示（与 ProvenanceBadge 的箭头同一条理由），菜单把「换目录」摆成看得见的选项。
+// 换目录走与设置页同一个 FolderDialog 语义，改同一份全局状态（QSettings library/directory）；
 // 主窗与解析窗各摆一份，镜像关系与类型/档位两颗下拉相同（ADR-0011 的「只读」条款随票 19 修订）。
-//
-// 悬停与键盘聚焦时文字变 accent.fg（链接语义），焦点环走 ControlSurface；
-// 不加「换目录…」按钮——工具条右端宽度已紧，路径 fillWidth，点它不占新地方。
 //
 // session 用 var：OctoGrab.UI 不 import 应用模块（方向反了会成环），与 ResolveWindow 同一个分工。
 T.AbstractButton {
@@ -15,35 +15,54 @@ T.AbstractButton {
 
     property var session
 
+    readonly property alias pathLabel: pathText
+    readonly property alias chevron: chevronGlyph
+    readonly property alias menu: locationMenu
+
     text: session ? session.libraryDirectory : ""
     implicitHeight: Theme.hitAreaToolbar
     padding: 0
 
-    onClicked: {
-        // 已经指着某个目录就从那里开始选（与设置页 douyin 卡同一个做法）。
-        if (session && session.libraryDirectory.length > 0)
-            folderDialog.currentFolder = "file:///" + session.libraryDirectory.replace(/\\/g, "/")
-        folderDialog.open()
-    }
+    onClicked: locationMenu.open()
 
     // AbstractButton 只认空格不认回车（真窗口实测），契约承诺的是 Enter/空格都打开。
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
 
     // contentItem 声明在 background 之前：Control 不按 z 排它的两部分（与 ProvenanceBadge 同一条坑）。
-    contentItem: Text {
-        text: control.text
-        color: control.hovered || control.visualFocus ? Theme.accentFg : Theme.fgMuted
-        font.family: Theme.fontFamilyMono
-        font.pixelSize: Theme.fontSizeMeta
-        font.weight: Theme.fontWeightRegular
-        // 中英混排开 contextFontMerging（契约）；等宽行里的中文落 SimSun 是已知且接受的
-        // （ui.md 字体表）——合并开关改不了 Han 的回退落点，这里不假装能。
-        font.contextFontMerging: true
-        elide: Text.ElideMiddle
-        verticalAlignment: Text.AlignVCenter
-        lineHeightMode: Text.FixedHeight
-        lineHeight: Theme.lineHeightMeta
+    contentItem: Row {
+        spacing: Theme.space1
+
+        Text {
+            id: pathText
+
+            // Row 不自动拉伸：路径宽 = 格宽 - 箭头 - 间距，中间省略才有的放矢。
+            width: control.width - chevronGlyph.width - parent.spacing
+            height: control.height
+            text: control.text
+            color: control.hovered || control.visualFocus ? Theme.accentFg : Theme.fgMuted
+            font.family: Theme.fontFamilyMono
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            // 中英混排开 contextFontMerging（契约）；等宽行里的中文落 SimSun 是已知且接受的
+            // （ui.md 字体表）——合并开关改不了 Han 的回退落点，这里不假装能。
+            font.contextFontMerging: true
+            elide: Text.ElideMiddle
+            verticalAlignment: Text.AlignVCenter
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+        }
+
+        Text {
+            id: chevronGlyph
+
+            height: control.height
+            text: Theme.iconChevronDown
+            color: control.hovered || control.visualFocus ? Theme.accentFg : Theme.fgMuted
+            font.family: Theme.fontFamilyIcon
+            font.pixelSize: Theme.fontSizeMeta
+            verticalAlignment: Text.AlignVCenter
+        }
     }
 
     background: ControlSurface {
@@ -63,6 +82,29 @@ T.AbstractButton {
         cursorShape: Qt.PointingHandCursor
     }
 
+    // 就地展开在格子下方、右边界对齐（箭头在右端，菜单跟着它走，与 ProvenanceBadge 同一条理由）。
+    Menu {
+        id: locationMenu
+
+        x: control.width - width
+        y: control.height + Theme.space1
+
+        MenuItem {
+            text: qsTr("换目录…")
+            onTriggered: {
+                // 已经指着某个目录就从那里开始选（与设置页 douyin 卡同一个做法）。
+                if (control.session && control.session.libraryDirectory.length > 0)
+                    folderDialog.currentFolder = "file:///" + control.session.libraryDirectory.replace(/\\/g, "/")
+                folderDialog.open()
+            }
+        }
+
+        MenuItem {
+            text: qsTr("打开库目录")
+            onTriggered: if (control.session) control.session.openLibraryDirectory()
+        }
+    }
+
     FolderDialog {
         id: folderDialog
 
@@ -78,7 +120,7 @@ T.AbstractButton {
     ToolTip {
         id: hint
 
-        text: qsTr("点击更换保存目录")
+        text: qsTr("点击打开保存位置菜单")
         x: 0
         y: control.height + Theme.space1
     }

@@ -10,6 +10,10 @@ import OctoGrab.UI
 TestCase {
     id: testCase
     name: "visualfoundation"
+    // TestCase 默认把自己藏起来（when 只管跑不跑、不管可见性）；visible 读回的是有效可见性，
+    // 要断言控件真上屏的样子就得显式可见 + 等窗口真显（与样张页的 windowShown 同款）。
+    visible: true
+    when: windowShown
 
     // ---- 被测控件 ----
     Button { id: buttonPrimary; text: "下载"; role: Button.Primary }
@@ -539,7 +543,8 @@ TestCase {
         verify(toolTipDemo.exit !== null)
     }
 
-    // 可点路径（票 19）：静置 fg.muted、等宽、中间省略；键盘聚焦变 accent.fg（链接语义）
+    // 可点路径（票 19，同日用户反馈改下拉菜单）：静置 fg.muted、等宽、中间省略，
+    // 常驻下拉箭头（静置就要看得出「这一格能点」）；键盘聚焦变 accent.fg（链接语义）
     // 且焦点环显形。hover 那一格只读、归样张与真窗口（与 test_control_states_are_wired 同一条分工）。
     function test_save_location_path_states() {
         compare(savePath.text, fakeSession.libraryDirectory)
@@ -547,14 +552,19 @@ TestCase {
         // forceActiveFocus 绕过 focusPolicy，验不了 Tab 可达性；这条直接钉住它。
         verify(savePath.activeFocusOnTab, "路径必须能 Tab 聚焦")
 
-        var label = savePath.contentItem
+        var label = savePath.pathLabel
         verify(Qt.colorEqual(label.color, Theme.fgMuted))
         compare(label.font.family, Theme.fontFamilyMono)
         compare(label.elide, Text.ElideMiddle)
 
+        compare(savePath.chevron.text, Theme.iconChevronDown)
+        verify(savePath.chevron.visible, "下拉箭头必须常驻：纯路径静置时与只读文本无异")
+        verify(Qt.colorEqual(savePath.chevron.color, Theme.fgMuted))
+
         savePath.forceActiveFocus(Qt.TabFocusReason)
         tryVerify(function () { return savePath.visualFocus })
         verify(Qt.colorEqual(label.color, Theme.accentFg), "聚焦时路径要变链接色")
+        verify(Qt.colorEqual(savePath.chevron.color, Theme.accentFg))
         var surface = savePath.background
         tryVerify(function () { return surface.ring.opacity === 1 })
         compare(surface.ring.border.width, Theme.focusRingWidth)
@@ -563,5 +573,14 @@ TestCase {
         tryVerify(function () { return !savePath.visualFocus })
         verify(Qt.colorEqual(label.color, Theme.fgMuted))
         tryVerify(function () { return surface.ring.opacity === 0 })
+    }
+
+    // 点击开的是就地菜单（换目录… / 打开库目录），不是直接弹原生目录对话框。
+    function test_save_location_path_opens_menu() {
+        savePath.clicked()
+        tryVerify(function () { return savePath.menu.visible })
+        compare(savePath.menu.count, 2)
+        savePath.menu.close()
+        tryVerify(function () { return !savePath.menu.visible })
     }
 }

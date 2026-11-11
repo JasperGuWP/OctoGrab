@@ -914,6 +914,7 @@ TestCase {
                     text: "保存位置"
                 }
                 SaveLocationPath {
+                    id: pathRestDemo
                     Layout.preferredWidth: 360
                     session: gallerySession
                 }
@@ -1053,7 +1054,7 @@ TestCase {
             grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
             grabItem(ticket08Demos, "ticket08-proxy-" + schemes[s].name + ".png")
 
-            // 票 19：聚焦那枚先真聚焦，再整列抓；ToolTip 弹出层单独抓整窗。
+            // 票 19：聚焦那枚先真聚焦，再整列抓；ToolTip 与保存位置菜单弹出层单独抓整窗。
             pathFocusDemo.forceActiveFocus(Qt.TabFocusReason)
             wait(300)
             grabItem(ticket19Demos, "ticket19-path-" + schemes[s].name + ".png")
@@ -1062,6 +1063,12 @@ TestCase {
             wait(500)
             grabItem(testCase.Window.window.contentItem, "ticket19-tooltip-" + schemes[s].name + ".png")
             toolTipDemo.close()
+            wait(300)
+
+            pathRestDemo.menu.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem, "ticket19-menu-" + schemes[s].name + ".png")
+            pathRestDemo.menu.close()
             wait(300)
 
             startProxyDialogDemo.open()
@@ -1083,10 +1090,11 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 30  // 每主题十五张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 32  // 每主题十六张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
-                           // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层
+                           // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
+                           // 票 19 保存位置菜单弹出层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)
