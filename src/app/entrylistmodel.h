@@ -14,9 +14,11 @@
 
 namespace octograb {
 
-// 通栏列表的行集合。ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个
-// 常驻列表——所以行是「解析结果 ∪ 库条目」，顺序按首次出现，之后不乱跳
-// （行号会跳的列表点不准）。
+// 列表的行集合。一个模型实例只住一种行（票 18，ADR-0011）：主列表的模型住「库 + 在飞下载」
+// （sync 收库条目、勾选关掉），解析窗的模型住一批解析结果（sync 不收库条目）。
+// 排序两段：非库行（在飞 / 待下载 / 失败 / 载体）在前、库行在后，段内按首次出现、
+// 之后不乱跳（行号会跳的列表点不准）。在飞在前是票 18 要的：批次搬进解析窗后主列表
+// 没有别的滚动机制，领走的行接在库末尾就等于把进度与失败藏起来。
 //
 // 行的身份（票 05 改过一次）：**库条目认库路径**（在库里唯一），解析出来还没入库的条目
 // 认去重键（平台 + 内容 ID，那时它还没有库路径）。原先两边都认去重键，于是同一条内容的
@@ -94,7 +96,16 @@ public:
 
     // 两份输入一起同步：解析结果与库条目。同一个键在两边都有时以库那边为准——
     // 出处与库路径只有入库后才有值，而「能走哪些后端」也只有入库前才有意义。
-    void sync(const QList<RoutedEntry> &resolvedEntries, const QList<MediaEntry> &libraryEntries);
+    // includeLibraryRows 为假时库条目不成行（解析窗的模型：批次只住窗口，库住主列表），
+    // 但「键已在库的解析条目不单独成行」那条吸收规则照旧——N 是去重后的数。
+    void sync(const QList<RoutedEntry> &resolvedEntries,
+              const QList<MediaEntry> &libraryEntries,
+              bool includeLibraryRows = true);
+
+    // 这个模型提不提供勾选（票 18）。主列表的模型关掉：库不可勾、在飞不可勾、批次在窗口，
+    // 主列表于是没有任何可勾的行，SelectionBar 也不再出现在主窗口。状态机不受它影响——
+    // 排队 / 下载中 / 失败的迁移照旧，markQueuedFor 也不依赖勾选。构造后、sync 前设一次。
+    void setSelectionEnabled(bool enabled);
 
     // 过滤条件，两者叠加：先按分类筛，再按搜索词筛。搜索按标题与作者，大小写不算。
     void setCategory(Category category);
@@ -145,10 +156,6 @@ public:
     // 库条目不可勾、排队与下载中不可勾、上一次解析遗留的行在新解析时被 sync 丢掉），
     // 所以这个数就是批次大小，而它不是后端返回的原始条数（已在库的解析条目不单独成行）。
     int selectableRowCount() const;
-    // 新批次第一行的可见行号（票 15 的滚动目标），一行可勾的都没有时返回 -1——
-    // 过滤把整批藏起来了、或解析出 0 条，那时视图留在原处。
-    // 返回的是过滤后的行号：界面递进来与拿出去的都是这一套行号。
-    int firstVisibleSelectableRow() const;
     // 全选那颗勾选框的三态：可见行里全勾了、勾了一部分、一个都没勾。
     bool allVisibleSelected() const;
     bool someVisibleSelected() const;
@@ -191,6 +198,10 @@ private:
     // 它们已经在这一批里了，再勾一次只会让服务层排两遍队。失败行可勾——全选加
     // 「下载所选」就是批量重试。
     static bool isSelectable(const Row &row);
+    // 这一行在**这个模型**里能不能勾：状态允许（isSelectable）且模型提供勾选。
+    // 状态机内部（markQueued / markQueuedFor / 进度与失败的迁移）只问 isSelectable，
+    // 对外的勾选查询与操作问它——主列表模型关掉勾选后一行可勾的都没有。
+    bool offersSelection(const Row &row) const;
 
     bool matches(const Row &row) const;
     QList<int> visibleSourceRows() const;
@@ -208,6 +219,7 @@ private:
     QList<int> m_visible;
     Category m_category = Category::All;
     QString m_searchText;
+    bool m_selectionEnabled = true;
 };
 
 } // namespace octograb

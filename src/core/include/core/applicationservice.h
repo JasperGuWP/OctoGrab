@@ -79,6 +79,10 @@ public:
 
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
+    // 这一次解析是不是直投（票 18）：承担解析的适配器（路由顺序里第一个 canResolve 的）
+    // 声明自己只合成 URL-only 载体行。解析开始之前就要问——直投全程不开窗，开关关时
+    // 解析窗在解析一开始就开（ADR-0011），等结果到达再决定就晚了。没有适配器接这条链接时返回 false。
+    bool resolveIsDirectInjection(const QUrl &url) const;
     // backend 是用户覆盖（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。
     bool download(const MediaEntry &entry,
                   const TierSelection &tier,
@@ -123,6 +127,8 @@ private:
 
     // 路由顺序：路由表选定的那个在前，其余能接这条链接的按注册顺序跟在后面。
     QList<BackendAdapter *> adaptersInRouteOrder(const QUrl &url, const QString &platform) const;
+    // 承担解析的适配器：路由顺序里第一个 canResolve 的。没有就 nullptr。
+    BackendAdapter *resolveAdapterFor(const QUrl &url) const;
     BackendAdapter *adapterWithId(BackendId id) const;
     // 这一条该由谁下：给了 backend 就是用户覆盖，否则按路由表。
     // 覆盖指到一个接不了这条链接的后端上、或压根没有后端接它时返回 nullptr。

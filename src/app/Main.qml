@@ -22,8 +22,21 @@ Window {
     // 每次进出都重建一遍会把它们打断。
     property bool settingsVisible: false
 
+    // 关主窗口就是退应用。解析窗关即藏、凑不出 last-window-closed，所以显式 quit；
+    // quit 前的 closeAllWindows() 会把解析窗一并收掉（它的 onClosing 接受关闭，见那边注释）。
+    onClosing: Qt.quit()
+
     AppSession {
         id: app
+    }
+
+    // 解析窗（票 18，ADR-0011）：合集解析结果的唯一住所，非模态、关即藏。
+    // 显隐 / 芯片 / 置前的状态机在 AppSession，这里只给它主窗口引用（打开时居中于它）。
+    // 窗体对象常驻：藏只是 visible=false，批次视图的滚动等状态留在窗体里；
+    // 批次与勾选本来就在 AppSession 的模型里，跨重启不保留。
+    ResolveWindow {
+        session: app
+        hostWindow: window
     }
 
     // ui.md 无障碍：Ctrl+V 聚焦粘贴框。粘贴框自己有焦点时不抢——那一下是真粘贴。
@@ -237,6 +250,18 @@ Window {
                         elide: Text.ElideMiddle
                     }
 
+                    // 「待挑选 N 条」芯片（票 18，ui.md 屏幕骨架 11）：解析窗的重开入口，
+                    // 摆在保存位置之后、「解析后自动下载」勾选框之前。窗口开着时不出现；
+                    // 三档（待挑选 / 正在解析… / 解析失败）的状态源在 AppSession。
+                    ResolveChip {
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.leftMargin: Theme.space3
+                        visible: app.resolveChipVisible
+                        stateLabel: app.resolveChipLabel
+                        tone: app.resolveChipTone
+                        onClicked: app.reopenResolveWindow()
+                    }
+
                     // 「解析后自动下载」常驻勾选框（票 16，ui.md 屏幕骨架 9）。摆在保存位置之后、
                     // 微信芯片之前。它是单条链接一步下载唯一的开关，也是它唯一的逃生门——关掉，
                     // 单视频行上「出处」那一格的覆盖入口才回得来。用 CheckBox 不用 Switch（理由见 ui.md）。
@@ -336,29 +361,10 @@ Window {
             }
         }
 
-        // ---- 批量操作条 ----
-        //
-        // 有可勾的行才出现（票 05 的 SelectionBar）。它插在 tabs 与列表之间：
-        // 这一条说的是「下面这批里你勾了哪些」，跟着列表走，不进工具条。
-        SelectionBar {
-            Layout.fillWidth: true
-            Layout.preferredHeight: implicitHeight
-            visible: app.selectionBarVisible
-            allSelected: app.allVisibleSelected
-            someSelected: app.someVisibleSelected
-            selectedCount: app.selectedCount
-            batchCount: app.selectableRowCount
-            onSelectAllToggled: function (selected) {
-                app.setAllSelected(selected)
-            }
-            onInvertClicked: app.invertSelection()
-            // 「下载所选」取的是会话持有的那一份档位选择——批量不是另一套参数。
-            onDownloadClicked: app.downloadSelected()
-        }
-
         // ---- 通栏列表 ----
         //
-        // ui.md 屏幕骨架 4：下载中的条目就在库列表里，不存在第二个常驻列表。
+        // ui.md 屏幕骨架 4：主列表是「库 + 在飞下载」，下载中的条目就在库列表里。
+        // 合集解析结果住解析窗（票 18，ADR-0011），主列表不再承载批次、没有任何可勾的行。
         Item {
             id: listArea
 
@@ -371,11 +377,6 @@ Window {
                 anchors.fill: parent
                 clip: true
                 model: app.entries
-                visible: !app.resolving
-                onContentYChanged: {
-                    if (!app.resolving)
-                        listArea.contentYBeforeResolve = contentY
-                }
 
                 delegate: EntryRow {
                     width: entryList.width
@@ -397,9 +398,8 @@ Window {
                     selected: model.selected
 
                     onDownloadClicked: app.download(index)
-                    onSelectionToggled: function (checked) {
-                        app.toggleSelected(index, checked)
-                    }
+                    // 主列表没有勾选（票 18：批次只住解析窗），不接 onSelectionToggled——
+                    // 接了就会把主列表行号递进批次模型，是一条跨模型的暗线。
                     onBackendChoiceSelected: function (choice) {
                         app.setBackendChoice(index, choice)
                     }
@@ -417,35 +417,8 @@ Window {
                 T.ScrollBar.vertical: ScrollBar {}
             }
 
-            // 解析结果到达后把新批次的第一行顶到视图上沿（票 15，ui.md 状态与反馈 8）。
-            // 新批次追加在列表末尾、上一次解析遗留的在飞行还夹在它前面，视图不跟着走的
-            // 话库稍大就一条都不在屏幕里。无条件执行：解析期间列表整个被骨架换掉了，
-            // 没有"用户正在别处看"可留。
-            Connections {
-                target: app
-
-                function onResolveFinished() {
-                    // 同步记下滚动目标：单条链接一步下载（票 16）会在这之后把那一条转成排队态、
-                    // 退出可勾，firstVisibleSelectableRow() 随之变 -1。推迟到 callLater 里再问，
-                    // 那条自动下载的行就滚不到眼前了——而票 16 正是靠票 15 的滚动把它端到眼前。
-                    const row = app.firstVisibleSelectableRow()
-                    const restoreY = listArea.contentYBeforeResolve
-                    // 推到下一轮事件循环：模型的 reset 要先在视图里落地，
-                    // 否则 positionViewAtIndex 打在旧行数上。
-                    Qt.callLater(function () {
-                        if (row >= 0)
-                            entryList.positionViewAtIndex(row, ListView.Beginning)
-                        else
-                            // 解析出 0 条、或整批被过滤藏起来了：没有要端到头前的东西。
-                            // 模型的 reset 已经把视图拽回过顶部，回到解析前的位置才算
-                            // 「视图留在原处」。
-                            entryList.contentY = restoreY
-                    })
-                }
-            }
-
             // 空态（EmptyState 归票 03）。三种：搜索没匹配上、这个分类下没有、库里什么都没有。
-            // 解析中不显示——那时候骨架行在说话。
+            // 解析中与解析结果都不影响这里（票 18）：骨架与批次住解析窗，主列表全程自由。
             // 三种文案收进两张表、状态收成一个下标：title 与 hint 各写一遍三岔判断的话，
             // 加一种空态就要改两处。
             //
@@ -454,9 +427,6 @@ Window {
             //（票 03 落地时就是这个样子，票 05 加回两个常空的 tab 时才在真窗口暴露）。
             readonly property int emptyKind: app.searchText.trim().length > 0 ? 1
                                              : app.categoryIndex > 0 ? 2 : 0
-            // 解析开始前的视图位置（票 15）。只在没在解析时记：解析一开始模型就 reset，
-            // 视图自己会把 contentY 清零，那时记下来的 0 不是用户的位置。
-            property real contentYBeforeResolve: 0
             readonly property var emptyTitles: [qsTr("库里还没有条目"),
                                                 qsTr("没有匹配的条目"),
                                                 qsTr("这个分类下还没有条目")]
@@ -466,78 +436,10 @@ Window {
 
             EmptyState {
                 anchors.fill: parent
-                visible: !app.resolving && entryList.count === 0
+                visible: entryList.count === 0
                 // categoryIndex 0 是「全部」：只有它还空着才是真的空库。
                 title: listArea.emptyTitles[listArea.emptyKind]
                 hint: listArea.emptyHints[listArea.emptyKind]
-            }
-
-            // 解析中：3–5 行骨架 + 一行「正在解析…」（ui.md 加载态两种之一）。
-            // 灰块用 neutral.muted，宽度取比例而不是像素：窗口多宽都是同一个形态。
-            Column {
-                id: skeleton
-
-                anchors.fill: parent
-                visible: app.resolving
-                spacing: 0
-
-                // 与 EntryRow 同一个左边界：勾选框的占位 + 缩略图，两块灰块共用这两个起点，
-                // 免得 EntryRow 改几何时漏改一处。
-                readonly property int thumbLeft: Theme.space4 + Theme.hitAreaIcon + Theme.space2
-                readonly property int textLeft: thumbLeft + Theme.thumbnailWidth + Theme.space3
-
-                Item {
-                    width: skeleton.width
-                    height: Theme.entryRowHeight
-
-                    MetaLabel {
-                        anchors.left: parent.left
-                        anchors.leftMargin: Theme.space4
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTr("正在解析…")
-                    }
-                }
-
-                Repeater {
-                    model: 4
-
-                    delegate: Item {
-                        width: skeleton.width
-                        height: Theme.entryRowHeight
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: skeleton.thumbLeft
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: Theme.thumbnailWidth
-                            height: Theme.thumbnailHeight
-                            radius: Theme.radiusSm
-                            color: Theme.neutralMuted
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: skeleton.textLeft
-                            anchors.bottom: parent.verticalCenter
-                            anchors.bottomMargin: Theme.space1
-                            width: parent.width * 0.35
-                            height: Theme.lineHeightBody
-                            radius: Theme.radiusSm
-                            color: Theme.neutralMuted
-                        }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.leftMargin: skeleton.textLeft
-                            anchors.top: parent.verticalCenter
-                            anchors.topMargin: Theme.space1
-                            width: parent.width * 0.2
-                            height: Theme.lineHeightMeta
-                            radius: Theme.radiusSm
-                            color: Theme.neutralMuted
-                        }
-                    }
-                }
             }
         }
     }

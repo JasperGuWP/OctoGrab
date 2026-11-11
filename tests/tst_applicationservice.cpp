@@ -419,6 +419,13 @@ private slots:
     void autoDownloadOffLeavesTheSingleVideoPending();
     void autoDownloadNeverFiresForACollectionOrMultipleEntries();
     void autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend();
+
+    // 票 18：解析结果的住所判定。开窗与否是 core 侧纯函数（AppSession 不进无 GUI 测试，
+    // 与票 16 的 G1 同一个分工）；直投在解析开始之前就要认得出来——窗口在解析一开始就开，
+    // 等结果到达再决定就晚了。载体行的 urlOnly 标记由服务层按承担解析的那个适配器打。
+    void resolveOpensWindowUnlessSingleAutoDownloadOrDirectInject();
+    void directInjectionIsKnownBeforeTheResolveStarts();
+    void carrierEntriesAreMarkedUrlOnly();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -1880,6 +1887,57 @@ void TstApplicationService::autoDownloadedDouyinSingleVideoRoutesToTheSpecialize
     QVERIFY(ingested.provenance.has_value());
     QCOMPARE(backendName(ingested.provenance->backend), kDouyinBackendName);
     QCOMPARE(ingested.provenance->watermarkFree, true);
+}
+
+// 票 18 判定：需要挑选的解析结果才开窗。合集与多条永远开；单条看开关（开 → 直达主列表，
+// 关 → 一行也是批次）；直投载体行永不进窗；零条 / 失败也开——空态与失败原因住窗口里。
+void TstApplicationService::resolveOpensWindowUnlessSingleAutoDownloadOrDirectInject()
+{
+    const RoutedEntry single{candidate()};
+    const RoutedEntry fromCollection{
+        collectionCandidate(CollectionKind::Playlist, QStringLiteral("合集"))};
+    RoutedEntry carrier{douyinCandidate()};
+    carrier.urlOnly = true;
+
+    QVERIFY(resolveOpensWindow({fromCollection}, true));
+    QVERIFY(resolveOpensWindow(
+        {single, RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("b"))}}, true));
+
+    QVERIFY(!resolveOpensWindow({single}, true));
+    QVERIFY(resolveOpensWindow({single}, false));
+
+    QVERIFY(!resolveOpensWindow({carrier}, true));
+    QVERIFY(!resolveOpensWindow({carrier}, false));
+
+    QVERIFY(resolveOpensWindow({}, true));
+    QVERIFY(resolveOpensWindow({}, false));
+}
+
+// 直投在解析开始之前就认得出来：承担解析的是路由顺序里第一个 canResolve 的适配器，
+// 它自己声明 resolve() 产出的是不是 URL-only 载体行。路由表覆盖回 yt-dlp 就回到元数据解析。
+void TstApplicationService::directInjectionIsKnownBeforeTheResolveStarts()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.service.resolveIsDirectInjection(kDouyinUrl));
+    QVERIFY(!seam.service.resolveIsDirectInjection(kYouTubeUrl));
+
+    seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp);
+    QVERIFY(!seam.service.resolveIsDirectInjection(kDouyinUrl));
+}
+
+// 载体行的 urlOnly 标记由服务层打：直投解析出来的那一条是 true，元数据解析出来的是 false。
+// AppSession 靠它把载体行分进主列表而不是解析窗。
+void TstApplicationService::carrierEntriesAreMarkedUrlOnly()
+{
+    DirectInjectSeam seam;
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QVERIFY(seam.service.resolvedEntries().first().urlOnly);
+
+    seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp);
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QVERIFY(!seam.service.resolvedEntries().first().urlOnly);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

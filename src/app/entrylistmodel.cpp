@@ -227,7 +227,7 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
     case SelectedRole:
         return row.selected;
     case SelectableRole:
-        return isSelectable(row);
+        return offersSelection(row);
     }
     return {};
 }
@@ -238,8 +238,19 @@ bool EntryListModel::isSelectable(const Row &row)
            && row.downloadState != stateDownloading;
 }
 
+bool EntryListModel::offersSelection(const Row &row) const
+{
+    return m_selectionEnabled && isSelectable(row);
+}
+
+void EntryListModel::setSelectionEnabled(bool enabled)
+{
+    m_selectionEnabled = enabled;
+}
+
 void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
-                          const QList<MediaEntry> &libraryEntries)
+                          const QList<MediaEntry> &libraryEntries,
+                          bool includeLibraryRows)
 {
     // 库里的去重键，以及每个键最新那一行的身份。同一条内容有多个版本时（无水印 / 带水印）
     // 取最新入库的那一个：解析出来的那一行要接到用户刚刚看着它入库的那一条上。
@@ -266,6 +277,10 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         current.insert(key, routed);
     }
     for (const MediaEntry &entry : libraryEntries) {
+        // 解析窗的模型不收库行（票 18）：库条目住主列表，窗口里只有这一批。
+        // 去重与吸收在上面已经做完，这里只是不让库条目单独成行。
+        if (!includeLibraryRows)
+            break;
         const QString key = rowKey(entry);
         if (!current.contains(key))
             keys.append(key);
@@ -274,8 +289,8 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         inLibrary.insert(key);
     }
 
-    QList<Row> rows;
-    rows.reserve(keys.size());
+    QList<Row> activeRows;
+    QList<Row> libraryRows;
     QSet<QString> carried;
 
     // 先按原顺序过一遍已有的行：新来的接在后面，老行不动。
@@ -293,7 +308,7 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
             // 已经被 retireRow() 收掉的那一行除外：它的下载结束了，没有进度还会来。
             if (!old.retired
                 && (old.downloadState == stateQueued || old.downloadState == stateDownloading))
-                rows.append(old);
+                activeRows.append(old);
             continue;
         }
         carried.insert(key);
@@ -324,8 +339,10 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
             row.failureReason.clear();
             // 库条目不可勾（见 isSelectable），勾选留着只会让「已选 N 条」数上一条下不动的行。
             row.selected = false;
+            libraryRows.append(std::move(row));
+        } else {
+            activeRows.append(std::move(row));
         }
-        rows.append(std::move(row));
     }
 
     for (const QString &key : keys) {
@@ -337,13 +354,23 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         row.routes = routed.routes;
         if (inLibrary.contains(key)) {
             row.downloadState = stateLibrary;
+            libraryRows.append(std::move(row));
         } else {
             // 走到这里的就是还没入库的新行：已处理的解析条目在上面就被库行吸收了，
             // 所以新行一律默认勾上（spec 故事 8 的「勾选或全选」）。
-            row.selected = true;
+            // 主列表模型不提供勾选（票 18），新行不勾。
+            row.selected = m_selectionEnabled;
+            activeRows.append(std::move(row));
         }
-        rows.append(std::move(row));
     }
+
+    // 非库行（在飞 / 待下载 / 失败 / 直投载体）排在库行前面（票 18）：批次搬进解析窗之后
+    // 主列表没有别的滚动机制，被下载领走的行若接在库末尾，进度与失败就藏在几百行库条目
+    // 下面看不见。两段内部各自按首次出现排序，老行相对顺序不动。
+    QList<Row> rows;
+    rows.reserve(activeRows.size() + libraryRows.size());
+    rows.append(std::move(activeRows));
+    rows.append(std::move(libraryRows));
 
     beginResetModel();
     m_rows = std::move(rows);
@@ -457,7 +484,7 @@ void EntryListModel::setSelected(int row, bool selected)
         return;
 
     Row &target = m_rows[m_visible.at(row)];
-    if (!isSelectable(target) || target.selected == selected)
+    if (!offersSelection(target) || target.selected == selected)
         return;
 
     target.selected = selected;
@@ -471,7 +498,7 @@ void EntryListModel::setAllVisibleSelected(bool selected)
     bool anythingChanged = false;
     for (const int source : m_visible) {
         Row &target = m_rows[source];
-        if (!isSelectable(target) || target.selected == selected)
+        if (!offersSelection(target) || target.selected == selected)
             continue;
         target.selected = selected;
         anythingChanged = true;
@@ -491,7 +518,7 @@ void EntryListModel::invertVisibleSelection()
     bool anythingChanged = false;
     for (const int source : m_visible) {
         Row &target = m_rows[source];
-        if (!isSelectable(target))
+        if (!offersSelection(target))
             continue;
         target.selected = !target.selected;
         anythingChanged = true;
@@ -509,7 +536,7 @@ QList<DownloadRequest> EntryListModel::selectedRequests() const
     // 走 m_rows 而不是 m_visible：勾选跨过滤保留，被分类或搜索藏起来的行也是用户勾过的，
     // 悄悄把它们从这一批里剔掉等于吞掉一次明确的选择。
     for (const Row &row : m_rows) {
-        if (!row.selected)
+        if (!row.selected || !offersSelection(row))
             continue;
         requests.append(DownloadRequest{row.entry, backendChoiceOf(row)});
     }
@@ -518,7 +545,8 @@ QList<DownloadRequest> EntryListModel::selectedRequests() const
 
 // 服务层真收下的那一批上路了。逐行调 markQueued(row) 在这里行不通——批量里可能有被分类
 // 或搜索藏起来的行，那些行号在界面上不存在；而没被收下的行必须留在原态，
-// 标成排队中就成了永远等不到进度的僵尸行。
+// 标成排队中就成了永远等不到进度的僵尸行。按去重键认行，不要求行勾着：
+// 主列表模型不提供勾选（票 18），自动下载与直投领走的行同样从这里转排队态。
 void EntryListModel::markQueuedFor(const QList<DownloadRequest> &accepted)
 {
     QSet<QString> keys;
@@ -528,7 +556,7 @@ void EntryListModel::markQueuedFor(const QList<DownloadRequest> &accepted)
 
     bool anythingChanged = false;
     for (Row &row : m_rows) {
-        if (!row.selected || !isSelectable(row) || !keys.contains(dedupeKey(row.entry)))
+        if (!isSelectable(row) || !keys.contains(dedupeKey(row.entry)))
             continue;
         putOnItsWay(row.selected,
                     row.downloadState,
@@ -557,17 +585,8 @@ int EntryListModel::selectableRowCount() const
 {
     int count = 0;
     for (const Row &row : m_rows)
-        count += isSelectable(row) ? 1 : 0;
+        count += offersSelection(row) ? 1 : 0;
     return count;
-}
-
-int EntryListModel::firstVisibleSelectableRow() const
-{
-    for (int row = 0; row < m_visible.size(); ++row) {
-        if (isSelectable(m_rows.at(m_visible.at(row))))
-            return row;
-    }
-    return -1;
 }
 
 bool EntryListModel::allVisibleSelected() const
@@ -575,7 +594,7 @@ bool EntryListModel::allVisibleSelected() const
     int selectable = 0;
     for (const int source : m_visible) {
         const Row &row = m_rows.at(source);
-        if (!isSelectable(row))
+        if (!offersSelection(row))
             continue;
         ++selectable;
         if (!row.selected)
@@ -597,7 +616,7 @@ bool EntryListModel::someVisibleSelected() const
 bool EntryListModel::hasVisibleSelectableRows() const
 {
     for (const int source : m_visible) {
-        if (isSelectable(m_rows.at(source)))
+        if (offersSelection(m_rows.at(source)))
             return true;
     }
     return false;

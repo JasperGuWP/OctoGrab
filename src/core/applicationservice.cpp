@@ -32,7 +32,7 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
     connect(adapter,
             &BackendAdapter::resolved,
             this,
-            [this](const QUrl &requestUrl, const QList<MediaEntry> &entries) {
+            [this, adapter](const QUrl &requestUrl, const QList<MediaEntry> &entries) {
                 // 解析是异步子进程：过期的一次解析不能覆盖当前请求的结果。
                 if (requestUrl != m_pendingResolveUrl)
                     return;
@@ -44,12 +44,15 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 m_resolvedEntries.clear();
                 m_resolvedEntries.reserve(entries.size());
                 for (const MediaEntry &entry : entries) {
-                    m_resolvedEntries.append(
-                        RoutedEntry{entry,
-                                    routesFor(entry.sourceUrl, entry.platform),
-                                    // 已处理（CONTEXT.md）：去重键已在库里。界面上的默认
-                                    // 勾选照它走，所以重跑同一个合集不会重复下载（spec 故事 9）。
-                                    m_library.contains(entry.platform, entry.contentId)});
+                    RoutedEntry routed{entry,
+                                       routesFor(entry.sourceUrl, entry.platform),
+                                       // 已处理（CONTEXT.md）：去重键已在库里。界面上的默认
+                                       // 勾选照它走，所以重跑同一个合集不会重复下载（spec 故事 9）。
+                                       m_library.contains(entry.platform, entry.contentId)};
+                    // 直投的载体行（票 17）：承担解析的适配器自己声明产出的是 URL-only 行。
+                    // 票 18 靠这个标记把它分进主列表而不是解析窗。
+                    routed.urlOnly = adapter->resolvesToUrlOnly();
+                    m_resolvedEntries.append(std::move(routed));
                 }
 
                 emit resolvedEntriesChanged();
@@ -305,13 +308,7 @@ bool ApplicationService::resolveUrl(const QUrl &url)
     // 解析走路由顺序里第一个「能承担解析」的适配器。抖音的默认路由指向 douyin-downloader，
     // 而它的 resolve() 不发任何请求、只合成一条 URL-only 载体行（票 17 的直投），
     // 于是 yt-dlp 压根不在解析候选里；把路由默认表改成 yt-dlp 才回到「真去问元数据」那条路。
-    BackendAdapter *adapter = nullptr;
-    for (BackendAdapter *candidate : adaptersInRouteOrder(url, platformForUrl(url))) {
-        if (candidate->canResolve()) {
-            adapter = candidate;
-            break;
-        }
-    }
+    BackendAdapter *adapter = resolveAdapterFor(url);
     if (!adapter)
         return false;
 
@@ -324,6 +321,21 @@ bool ApplicationService::resolveUrl(const QUrl &url)
 
     adapter->resolve(url);
     return true;
+}
+
+bool ApplicationService::resolveIsDirectInjection(const QUrl &url) const
+{
+    const BackendAdapter *adapter = resolveAdapterFor(url);
+    return adapter && adapter->resolvesToUrlOnly();
+}
+
+BackendAdapter *ApplicationService::resolveAdapterFor(const QUrl &url) const
+{
+    for (BackendAdapter *candidate : adaptersInRouteOrder(url, platformForUrl(url))) {
+        if (candidate->canResolve())
+            return candidate;
+    }
+    return nullptr;
 }
 
 bool ApplicationService::download(const MediaEntry &entry,

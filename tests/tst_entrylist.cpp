@@ -166,6 +166,7 @@ private slots:
     void failedRowsStaySelectableForABatchRetry();
     void togglingOneRowDoesNotTouchTheOthers();
     void selectAllActsOnVisibleRowsOnly();
+    void selectionSurvivesSearchFiltering();
     void selectAllReportsItsTriState();
     // 票 14：反选，作用域与全选同一个——当前可见的可勾行。
     void invertFlipsOnlyVisibleSelectableRows();
@@ -180,10 +181,16 @@ private slots:
     void playlistAndChannelCategoriesSplitByCollectionKind();
     void entriesWithoutACollectionStayOutOfBothCollectionCategories();
 
-    // 票 15：操作条上的「本次 N 条」与滚动目标各问一个查询。
+    // 票 15：操作条上的「本次 N 条」。滚动目标那一半随票 18 退役（批次搬进解析窗，置前取代滚动）。
     void selectableRowCountSpansFiltersAndIgnoresLibraryRows();
-    void firstVisibleSelectableRowSkipsLibraryAndInFlightRows();
     void selectableRowCountFollowsSelectabilityFlipsOnProgressAndFailure();
+
+    // 票 18：批次只住解析窗。窗口模型不收库行、主列表模型不提供勾选，
+    // 被下载领走的行离开批次、在主列表里走完排队 → 下载中 → 入库。
+    void batchSyncOmitsLibraryRowsButStillAbsorbsProcessedOnes();
+    void batchSyncDropsRowsHandedToDownloads();
+    void selectionDisabledModelOffersNoSelectableRows();
+    void takenRowLivesInTheMainModelUntilTheLibraryAbsorbsIt();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -267,6 +274,9 @@ void TstEntryList::ingestedEntryCarriesProvenanceAndLibraryPath()
 }
 
 // 行号会跳的列表点不准：新来的接在后面，老行留在原处。
+// 票 18 改过一次排序契约：非库行排在库行前面（在飞下载要看得见，批次搬进解析窗后
+// 主列表没有别的滚动机制）。段内老行相对顺序不动：第一条入库后仍是库段里的那一行，
+// 新解析出来的第二条是非库段的新行，排在它前面。
 void TstEntryList::newRowsAppendWithoutReorderingExistingOnes()
 {
     EntryListModel model;
@@ -280,12 +290,12 @@ void TstEntryList::newRowsAppendWithoutReorderingExistingOnes()
     model.sync({second}, {ingested(first)});
 
     QCOMPARE(model.rowCount(), 2);
-    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), second.title);
     QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
-             EntryListModel::stateLibrary);
-    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), second.title);
-    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
              EntryListModel::statePending);
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
 }
 
 void TstEntryList::progressLandsOnTheRowItBelongsTo()
@@ -988,20 +998,22 @@ void TstEntryList::rerunningACollectionDoesNotDuplicateItsRows()
     QVERIFY(selectedAt(model, 1));
 
     // 第一条下完了；第二条用户没勾，还是解析结果。
+    // 票 18 分区：非库行（待下载 / 在飞）排在库行前面，主列表顶部永远是能操作的那截。
     model.sync({RoutedEntry{second, {}, false}}, {ingested(first)});
     QCOMPARE(model.rowCount(), 2);
-    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
-    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), second.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
              EntryListModel::stateLibrary);
 
     // 重跑同一个合集：两条都回来了，但第一条已在库里，于是仍然只有两行。
     model.sync({RoutedEntry{first, {}, true}, RoutedEntry{second, {}, false}},
                {ingested(first)});
     QCOMPARE(model.rowCount(), 2);
-    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), first.title);
-    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), second.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), first.title);
+    QCOMPARE(roleAt(model, 1, EntryListModel::DownloadStateRole).toString(),
              EntryListModel::stateLibrary);
-    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), second.title);
 }
 
 // 行号会跳的列表点不准：一条解析结果入库之后身份从去重键换成库路径，
@@ -1200,6 +1212,32 @@ void TstEntryList::selectAllActsOnVisibleRowsOnly()
 
     model.setAllVisibleSelected(true);
     QCOMPARE(model.selectedCount(), 2);
+}
+
+// 搜索词过滤与分类过滤同一条规则：被词藏起来的行不出模型，勾选留在行上，
+// 词清掉回来时还是走时那个勾法（票 18 解析窗搜索框的验收项）。
+void TstEntryList::selectionSurvivesSearchFiltering()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("a"), QStringLiteral("甲合集")),
+                entry(QStringLiteral("b"), QStringLiteral("乙合集"))},
+               {});
+    model.setSelected(0, false);
+    QCOMPARE(model.selectedCount(), 1);
+
+    model.setSearchText(QStringLiteral("乙"));
+    QCOMPARE(model.rowCount(), 1);
+    QVERIFY(selectedAt(model, 0));
+    QVERIFY(model.allVisibleSelected());
+    QCOMPARE(model.selectedCount(), 1);
+
+    // 过滤期间全选只管看得见的那一条，被藏的那条的「没勾」不动。
+    model.setAllVisibleSelected(false);
+    QCOMPARE(model.selectedCount(), 0);
+    model.setSearchText(QString());
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(!selectedAt(model, 0));
+    QVERIFY(!selectedAt(model, 1));
 }
 
 // 全选那颗勾选框是三态的：全勾、勾了一部分、一个没勾。
@@ -1460,42 +1498,95 @@ void TstEntryList::selectableRowCountSpansFiltersAndIgnoresLibraryRows()
     QCOMPARE(model.selectableRowCount(), 0);
 }
 
-// 滚动目标取新批次的第一行（票 15）。库条目排在前面、上一次解析遗留的在飞行还夹在
-// 新批次前面，两种都不可勾，所以「第一个可勾的可见行」就是这一批的开头——批次边界
-// 是结构给的，列表里不用画出来。
-void TstEntryList::firstVisibleSelectableRowSkipsLibraryAndInFlightRows()
+// 票 18：解析窗的模型不收库行——批次只住窗口，库条目住主列表。但「已在库的解析条目
+// 不单独成行」那条吸收规则照旧：N 是去重后的数，不是后端返回的原始条数。
+void TstEntryList::batchSyncOmitsLibraryRowsButStillAbsorbsProcessedOnes()
 {
     EntryListModel model;
-    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+    const auto fresh = entry(QStringLiteral("a"), QStringLiteral("新条目"));
+    const auto processed = entry(QStringLiteral("b"), QStringLiteral("已在库"));
 
-    const auto inLibrary = entry(QStringLiteral("lib1"), QStringLiteral("库里的"));
-    const auto inFlight = entry(QStringLiteral("fly1"), QStringLiteral("在飞的"));
-    model.sync({RoutedEntry{inFlight, {}, false}}, {ingested(inLibrary)});
-    QCOMPARE(model.firstVisibleSelectableRow(), 0);
+    model.sync({fresh, processed}, {ingested(processed)}, false);
 
-    // 那一条上了路：排队中不可勾，于是它不再是滚动目标。
-    model.markQueued(0);
-    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("新条目"));
+    QCOMPARE(model.selectableRowCount(), 1);
+}
 
-    // 解析出新一批：两行接到末尾，前面夹着库行与那条在飞的排队行。
-    model.sync({entry(QStringLiteral("n1"), QStringLiteral("新的甲")),
-                entry(QStringLiteral("n2"), QStringLiteral("新的乙"))},
-               {ingested(inLibrary)});
-    QCOMPARE(model.rowCount(), 4);
-    QCOMPARE(model.firstVisibleSelectableRow(), 2);
-    QCOMPARE(roleAt(model, 2, EntryListModel::TitleRole).toString(),
-             QStringLiteral("新的甲"));
+// 被下载领走的行离开窗口：下一次 sync 的输入里没有它们，行就丢掉（窗口里只有待挑选的行，
+// 没有「在飞还要留住」那回事——进度与失败全在主列表那一边）。勾选数与 N 跟着收。
+void TstEntryList::batchSyncDropsRowsHandedToDownloads()
+{
+    EntryListModel model;
+    const auto a = entry(QStringLiteral("a"), QStringLiteral("甲"));
+    const auto b = entry(QStringLiteral("b"), QStringLiteral("乙"));
+    const auto c = entry(QStringLiteral("c"), QStringLiteral("丙"));
+    model.sync({a, b, c}, {}, false);
+    QCOMPARE(model.selectableRowCount(), 3);
+    QCOMPARE(model.selectedCount(), 3);
 
-    // 过滤把整批藏起来了：返回 -1，视图留在原处（不滚总比滚到看不见的地方好）。
-    model.setSearchText(QStringLiteral("查不到"));
-    QCOMPARE(model.rowCount(), 0);
-    QCOMPARE(model.firstVisibleSelectableRow(), -1);
-    model.setSearchText(QString());
-    QCOMPARE(model.firstVisibleSelectableRow(), 2);
+    // 甲、乙被「下载所选」领走（移进主列表），这一批只剩丙。
+    model.sync({c}, {}, false);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.selectableRowCount(), 1);
+    QCOMPARE(model.selectedCount(), 1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("丙"));
+}
 
-    // 整个列表都是库条目与在飞的行：没有可勾的行，也就没有滚动目标。
+// 主列表模型关掉勾选（票 18：主列表不再有任何可勾的行——库不可勾、在飞不可勾、批次在窗口）。
+// 状态机不受影响：被领走的行照样转排队，markQueuedFor 不依赖勾选。
+void TstEntryList::selectionDisabledModelOffersNoSelectableRows()
+{
+    EntryListModel model;
+    model.setSelectionEnabled(false);
+    const auto pending = entry(QStringLiteral("a"), QStringLiteral("待下载"));
+    model.sync({pending}, {ingested(entry(QStringLiteral("b"), QStringLiteral("库条目")))});
+
+    QCOMPARE(model.rowCount(), 2);
+    QVERIFY(!selectableAt(model, 0));
+    QVERIFY(!selectedAt(model, 0));
+    QCOMPARE(model.selectableRowCount(), 0);
+    QVERIFY(!model.hasVisibleSelectableRows());
+    QVERIFY(model.selectedRequests().isEmpty());
+    QVERIFY(!model.allVisibleSelected());
+    QVERIFY(!model.someVisibleSelected());
+
+    model.markQueuedFor({DownloadRequest{pending}});
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+}
+
+// 入队的行移回主列表（票 18）：排队态进主模型，新解析换批也不丢（在飞留住），
+// 进度把它提成下载中，入库后由库行接手——全程一条行，不新起一条下载路径。
+void TstEntryList::takenRowLivesInTheMainModelUntilTheLibraryAbsorbsIt()
+{
+    EntryListModel model;
+    model.setSelectionEnabled(false);
+    const auto item = entry(QStringLiteral("a"), QStringLiteral("被领走的一条"));
+    const auto inLibrary = entry(QStringLiteral("lib"), QStringLiteral("库里的"));
+
+    // 领走的行排在库行前面：主列表没有别的滚动机制，接在库末尾就等于看不见进度。
+    model.sync({item}, {ingested(inLibrary)});
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), item.title);
+    model.markQueuedFor({DownloadRequest{item}});
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+    QVERIFY(!selectableAt(model, 0));
+
+    // 用户中途粘了新链接：批次整个换掉，这条在飞的行留在主列表。
     model.sync({}, {ingested(inLibrary)});
-    QCOMPARE(model.firstVisibleSelectableRow(), -1);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), item.title);
+    model.applyProgress(halfWay(QStringLiteral("a")));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateDownloading);
+
+    // 入库：库行接手（库段按入库新到旧，刚入库的在库段最前），仍是一条行。
+    model.sync({}, {ingested(item), ingested(inLibrary)});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), item.title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
 }
 
 // 「本次 N 条」数的是可勾行，而可勾性会随状态迁移变（排队与下载中不可勾、失败又可勾）。

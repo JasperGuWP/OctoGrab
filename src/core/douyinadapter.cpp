@@ -126,6 +126,11 @@ bool DouyinAdapter::canResolve() const
     return true;
 }
 
+bool DouyinAdapter::resolvesToUrlOnly() const
+{
+    return true;
+}
+
 bool DouyinAdapter::fallsBackToGeneric() const
 {
     // 抖音不跑自动回退（票 17，ADR-0010）：两个后端对它实测必败，回退只是白等一轮，

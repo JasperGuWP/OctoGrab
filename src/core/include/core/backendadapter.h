@@ -97,6 +97,12 @@ public:
     // 于是「解析」在这个后端上是直投入口，不是元数据解析——语义按平台分岔是 ADR-0010 记下的代价。
     virtual bool canResolve() const { return true; }
 
+    // resolve() 产出的是不是 URL-only 载体行（票 17 的直投）。默认不是：真去问后端要元数据。
+    // 这是适配器自己的知识——服务层据此在解析结果上打 urlOnly 标记（票 18 靠它把载体行
+    // 分进主列表而不是解析窗），界面那一层在解析开始之前就问服务层「这一次是不是直投」，
+    // 直投不开解析窗（ADR-0011：需要挑选的解析结果才开窗）。
+    virtual bool resolvesToUrlOnly() const { return false; }
+
     // 失败之后要不要自动回退到通用后端（CONTEXT.md「回退」）。默认要。
     //
     // douyin-downloader 答不要（票 17，ADR-0010）：两个后端对抖音实测必败，回退只是白等一轮，

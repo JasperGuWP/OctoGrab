@@ -32,6 +32,8 @@ class AppSession : public QObject
     QML_ELEMENT
 
     Q_PROPERTY(QAbstractItemModel *entries READ entries CONSTANT)
+    // 解析窗的批次模型（票 18，ADR-0011）：批次只住窗口，主列表回归「库 + 在飞下载」。
+    Q_PROPERTY(QAbstractItemModel *batchEntries READ batchEntries CONSTANT)
     Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
     // 粘贴框下面那一行内联提示。ui.md：用户能就地修复的走内联，文案两句封顶。
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
@@ -68,9 +70,10 @@ class AppSession : public QObject
     Q_PROPERTY(int categoryIndex READ categoryIndex NOTIFY categoryIndexChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY searchTextChanged)
 
-    // ---- 批量勾选（票 05）----
+    // ---- 批量勾选（票 05，票 18 移进解析窗）----
 
-    // 批量操作条上的四个读数。全选那颗勾选框是三态的，所以「全勾了」与「勾了一些」
+    // 批量操作条上的四个读数，全部来自解析窗的批次模型——主列表不再有任何可勾的行。
+    // 全选那颗勾选框是三态的，所以「全勾了」与「勾了一些」
     // 分成两个布尔给界面，让它自己拼 checkState——传一个 0/1/2 的下标过去，
     // 界面上就得再抄一份「哪个数字是哪个态」的对照表。
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY selectionChanged)
@@ -79,8 +82,7 @@ class AppSession : public QObject
     Q_PROPERTY(int selectableRowCount READ selectableRowCount NOTIFY selectionChanged)
     Q_PROPERTY(bool allVisibleSelected READ allVisibleSelected NOTIFY selectionChanged)
     Q_PROPERTY(bool someVisibleSelected READ someVisibleSelected NOTIFY selectionChanged)
-    // 一行可勾的都没有（整个列表都是库条目）时整条批量条不出现：
-    // 一条永远点不动的操作条只是在占地方。
+    // 一行可勾的都没有时整条批量条不出现：一条永远点不动的操作条只是在占地方。
     Q_PROPERTY(bool selectionBarVisible READ selectionBarVisible NOTIFY selectionChanged)
 
     // ---- 单条链接一步下载（票 16，ADR-0009）----
@@ -89,6 +91,28 @@ class AppSession : public QObject
     // 入队，用户不再点第二次；关掉就完整回到两步流，行上「出处」那一格的覆盖入口随之回来。
     // 合集永远两步，不受它影响。是偏好不是会话状态，所以持久化（QSettings）。
     Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY autoDownloadChanged)
+
+    // ---- 解析窗（票 18，ADR-0011）----
+    //
+    // 窗口的显隐、芯片三档与置前都在这一层接线（照票 16 G1 的分工：服务层持有事实，
+    // 界面那一层持有用户的选择）。这些属性共用一个通知：它们全在解析边界上一起变
+    // （开始 / 结果到达 / 领走 / 关窗），拆成五个信号只会让 QML 绑五遍同一件事。
+
+    // 窗口显隐。关即藏：关闭只把它设假，批次留在内存里，芯片重开。
+    Q_PROPERTY(bool resolveWindowVisible READ resolveWindowVisible NOTIFY resolveWindowChanged)
+    // 标题 = 合集标题（后端输出），没有退到链接原文，解析进行中显「正在解析…」。
+    Q_PROPERTY(QString resolveWindowTitle READ resolveWindowTitle NOTIFY resolveWindowChanged)
+    // 最近一次解析为什么没成（空串 = 没失败）。窗口内 EmptyState 解析失败变体的正文。
+    Q_PROPERTY(QString resolveFailureReason READ resolveFailureReason NOTIFY resolveWindowChanged)
+    // 解析出了条目、但去重后一条都不剩（都已在库）：窗口的零条空态换一句说法——
+    // 「没解析出条目」在这时是谎话，后端明明报了一整批。
+    Q_PROPERTY(bool resolveAllProcessed READ resolveAllProcessed NOTIFY resolveWindowChanged)
+    // 「待挑选 N 条」芯片（ui.md 屏幕骨架 11）：窗口被藏起时才出现，三档文案与配色。
+    Q_PROPERTY(bool resolveChipVisible READ resolveChipVisible NOTIFY resolveWindowChanged)
+    Q_PROPERTY(QString resolveChipLabel READ resolveChipLabel NOTIFY resolveWindowChanged)
+    Q_PROPERTY(QString resolveChipTone READ resolveChipTone NOTIFY resolveWindowChanged)
+    // 窗口搜索框的词：过滤本批（标题 / 作者），勾选跨过滤保留。新批换旧批时清空。
+    Q_PROPERTY(QString batchSearchText READ batchSearchText NOTIFY batchSearchTextChanged)
 
     // ---- 设置页（票 07）----
 
@@ -124,6 +148,7 @@ public:
     explicit AppSession(QObject *parent = nullptr);
 
     QAbstractItemModel *entries();
+    QAbstractItemModel *batchEntries();
     bool resolving() const;
     QString notice() const;
     QString noticeTone() const;
@@ -147,6 +172,15 @@ public:
     bool selectionBarVisible() const;
     bool autoDownload() const;
 
+    bool resolveWindowVisible() const;
+    QString resolveWindowTitle() const;
+    QString resolveFailureReason() const;
+    bool resolveAllProcessed() const;
+    bool resolveChipVisible() const;
+    QString resolveChipLabel() const;
+    QString resolveChipTone() const;
+    QString batchSearchText() const;
+
     QAbstractItemModel *backendCards();
     QString ytdlpPath() const;
     bool ytdlpReady() const;
@@ -168,22 +202,26 @@ public:
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
     Q_INVOKABLE bool download(int row);
 
-    // 批量（票 05）：勾选、全选与「下载所选」。
+    // 批量（票 05，票 18 移进解析窗）：勾选、全选与「下载所选」，全作用于批次模型。
     // 档位与类型取的还是工具条上那两个下拉——批量不是另一套参数，是同一个选择用在一批上。
     Q_INVOKABLE void toggleSelected(int row, bool selected);
     Q_INVOKABLE void setAllSelected(bool selected);
     // 反选（票 14）：作用域与全选同一个——当前可见的可勾行。
     Q_INVOKABLE void invertSelection();
     Q_INVOKABLE bool downloadSelected();
+    // 解析窗里单行的下载按钮：与「下载所选」同一条路，只是批里只有这一条。
+    Q_INVOKABLE bool downloadBatchRow(int row);
+    // 解析窗里出处那一格的覆盖（主列表那份 setBackendChoice 留给直投载体行）。
+    Q_INVOKABLE void setBatchBackendChoice(int row, int choice);
+    Q_INVOKABLE void setBatchSearchText(const QString &text);
+
+    // 解析窗的显隐（票 18）。关即藏：关闭只藏窗口，批次留内存；芯片点击重开并置前。
+    Q_INVOKABLE void hideResolveWindow();
+    Q_INVOKABLE void reopenResolveWindow();
 
     // 工具条上「解析后自动下载」那颗勾选框（票 16）。即时生效、不会失败，所以是个简单开关；
     // 改完立刻持久化，重启后记住上次的选择。
     Q_INVOKABLE void setAutoDownload(bool enabled);
-
-    // 新批次第一行的可见行号，没有可勾的行时是 -1（票 15）。界面拿它当滚动目标：
-    // 解析结果到达后把这一批的第一行顶到视图上沿，否则库稍大时解析完一条都不在屏幕里。
-    // 是个查询而不是属性：它只在滚动那一下用一次，绑上去只会让视图跟着每次勾选重算。
-    Q_INVOKABLE int firstVisibleSelectableRow() const;
 
     // 工具条上换档。灰掉的项递上来会被拒绝：界面上它点不动，但键盘那一路仍可能送到这里，
     // 而"选了却兑现不了"正是票面要避免的那件事。
@@ -234,10 +272,6 @@ public:
 
 signals:
     void resolvingChanged();
-    // 一次解析收尾了（成功或失败都算），新批次已经在模型里（票 15）。
-    // 与 resolvingChanged 分开：那一个在解析**开始**时也响，而界面这时要的是「结果到了」，
-    // 开始那一次滚过去只会滚到一个正在被骨架换掉的列表上。
-    void resolveFinished();
     void noticeChanged();
     void settingsNoticeChanged();
     void categoryIndexChanged();
@@ -247,9 +281,15 @@ signals:
     void tierChanged();
     void tierSupportChanged();
     void defaultTierChanged();
-    // 转发模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
+    // 转发批次模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
     void autoDownloadChanged();
+    // 解析窗那一组属性（显隐 / 标题 / 芯片 / 失败原因）共用的通知，理由见属性声明处。
+    void resolveWindowChanged();
+    // 把解析窗置前（raise + requestActivate）。显隐由 resolveWindowVisible 驱动，
+    // 置前是单独一个动作：结果到达时无条件执行（票 18 取代票 15 的滚动），芯片点击也走它。
+    void resolveWindowRaiseRequested();
+    void batchSearchTextChanged();
     void backendsChanged();
     void libraryDirectoryChanged();
     void themeModeChanged();
@@ -261,7 +301,15 @@ signals:
     void proxyStateChanged();
 
 private:
-    void syncModel();
+    // 两个模型一起同步（票 18）：主列表收「库 + 被下载领走的行 + 直投载体行」，
+    // 解析窗收这一批里还没被领走的条目（不收库行）。入库的领走行由库行接手。
+    void syncModels();
+    // 把真收下的那一批记成「被下载领走」：行离开批次、移进主列表。载体行不记——
+    // 它住在 resolvedEntries 里直到 run 结束被服务层收走（票 17 的退役信号）。
+    void takeEntries(const QList<DownloadRequest> &accepted);
+    // 收下之后的统一收尾：领走行移回主列表、标排队、行全被领走时藏窗。
+    void enqueueAccepted(const QList<DownloadRequest> &accepted);
+    void setResolveWindowVisible(bool visible);
     void setNotice(const QString &notice, const QString &tone = QStringLiteral("danger"));
     void setSettingsNotice(const QString &notice);
     void setSettingsWarning(const QString &notice);
@@ -314,6 +362,12 @@ private:
     WeChatAdapter m_wechat;
     ApplicationService m_service;
     EntryListModel m_model;
+    // 解析窗的批次模型（票 18）：选择状态、退役标志那套机制原样复用，只是不收库行。
+    EntryListModel m_batchModel;
+    // 被下载领走、还没入库的行（票 18）。它们离开批次、住主列表，走既有进度 / 失败 / 重试；
+    // 入库那一刻由库行接手（sync 的吸收），这里随之 prune。新解析换批不丢它们——
+    // 丢弃的只是旧批**未下载**的行（服务层既有替换语义）。
+    QList<RoutedEntry> m_taken;
     BackendStatusModel m_backendCards;
     QProcess *m_versionProbe = nullptr;
     QString m_notice;
@@ -328,6 +382,14 @@ private:
     bool m_wasResolving = false;
     // 工具条上「解析后自动下载」那颗开关的状态（票 16）。默认开，启动时从 QSettings 读回。
     bool m_autoDownload = true;
+
+    // ---- 解析窗的状态（票 18）----
+    // 当前 / 最近一次解析是不是「拥有窗口的」那种（非直投）。直投不开窗，芯片也不出现。
+    bool m_windowResolve = false;
+    bool m_resolveWindowVisible = false;
+    // 这一次解析的链接原文：标题没有合集标题时退到它。
+    QString m_resolveUrlText;
+    QString m_batchSearchText;
 
     // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置页那一节），
     // 当前选择是这一次会话的、会被可用性改掉的那一个。解析到 douyin 这类后端时，

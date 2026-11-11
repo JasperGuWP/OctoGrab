@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 
@@ -38,6 +39,11 @@ struct RoutedEntry {
     // 而「勾选状态」归界面那一层——与后端覆盖同一个分工（服务层持有事实、模型持有选择）。
     // 库里那条被删掉之后它要变回 false，所以每次库变动都重算。
     bool processed = false;
+
+    // URL-only 载体行（票 17 的直投，票 18 给它定了住所）：承担解析的适配器声明自己的
+    // resolve() 只合成载体行时由服务层打上。它是下载的替身、不是可挑选的解析结果，
+    // 住主列表、不进解析窗（ADR-0011）。
+    bool urlOnly = false;
 };
 
 // 一次下载请求：一条条目，加上用户为**这一条**换选过的后端（覆盖，CONTEXT.md）。
@@ -64,6 +70,17 @@ struct DownloadRequest {
 inline bool isSingleVideoResolve(const QList<RoutedEntry> &entries)
 {
     return entries.size() == 1 && !entries.first().entry.collection.has_value();
+}
+
+// 解析结果的住所判定（票 18，ADR-0011）：需要挑选的解析结果才开解析窗。
+// 合集与多条永远开；单条看「解析后自动下载」开关——开着直达主列表排队态、不开窗，
+// 关掉则一行也是批次（批次只住窗口）；直投的载体行永不进窗。零条也算开：
+// 失败原因与「没解析出条目」的空态住窗口里，窗口留着等用户手动关。
+inline bool resolveOpensWindow(const QList<RoutedEntry> &entries, bool autoDownload)
+{
+    if (std::ranges::any_of(entries, [](const RoutedEntry &entry) { return entry.urlOnly; }))
+        return false;
+    return !(autoDownload && isSingleVideoResolve(entries));
 }
 
 } // namespace octograb

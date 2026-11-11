@@ -1,0 +1,340 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Window
+import QtQuick.Templates as T
+
+// 解析窗（ui.md 组件归属表，票 18 建，ADR-0011）：合集类链接解析结果的唯一住所。
+//
+// 非模态、原生标题栏、不置顶、任务栏独立一条；关即藏（批次留内存，工具条芯片重开）；
+// 单窗口、新批换旧批。窗口是纯挑选面：入队的行离开窗口、移回主列表走既有进度 / 失败 / 重试，
+// 行全被下载领走时自动藏（显隐状态机在 AppSession，这里只画与转发）。
+//
+// session 用 var 而不是 AppSession：OctoGrab.UI 不 import 应用模块（方向反了会成环），
+// 绑定走动态查找。与 SettingsPage 的 property AppSession session 是同一个分工的两种写法。
+Window {
+    id: resolveWindow
+
+    property var session
+    // 主窗口：打开时居中于它。位置不跨次记忆——每次从藏到显都重新居中。
+    property var hostWindow
+
+    width: 900
+    height: 640
+    minimumWidth: 640
+    minimumHeight: 480
+    title: session ? session.resolveWindowTitle : ""
+    color: Theme.canvasDefault
+    visible: session ? session.resolveWindowVisible : false
+
+    // 关即藏：关闭只是藏起窗口，批次留在内存里（ADR-0011 否决了「关即丢」——
+    // 重新解析不是免费的，误关的代价不该挂在一次手滑上）。
+    // 这里不能写 close.accepted = false：退出时 QGuiApplication 会先 closeAllWindows()，
+    // 被拒的关闭会取消 quit——窗口全没了、事件循环还在空转（实测 CPU 0 僵尸进程）。
+    // 接受关闭同样是藏：QML 窗对象不销毁，visible 绑定也不破（芯片重开实测可用）。
+    onClosing: function (close) {
+        if (session)
+            session.hideResolveWindow()
+    }
+
+    onVisibleChanged: {
+        if (visible && hostWindow) {
+            x = hostWindow.x + (hostWindow.width - width) / 2
+            y = hostWindow.y + (hostWindow.height - height) / 2
+        }
+    }
+
+    // 置前与显隐分开：显隐由 resolveWindowVisible 驱动，置前是单独一个动作——
+    // 解析结果到达时无条件执行（票 18 取代票 15 的滚动），芯片点击也走它。
+    Connections {
+        target: session
+
+        function onResolveWindowRaiseRequested() {
+            resolveWindow.raise()
+            resolveWindow.requestActivate()
+        }
+
+        // 新批换旧批时会话清词，框跟着清（绑定会被用户输入破掉，所以走信号回写）。
+        function onBatchSearchTextChanged() {
+            batchSearchField.text = session.batchSearchText
+        }
+    }
+
+    // 与主窗口同一条加速键：Ctrl+F 聚焦搜索，再按一次全选方便换新词。
+    // 默认 WindowShortcut 作用域：只在本窗激活时响应，不与主窗口那份打架。
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: {
+            batchSearchField.forceActiveFocus()
+            batchSearchField.selectAll()
+        }
+    }
+
+    component MetaLabel: Text {
+        color: Theme.fgMuted
+        font.pixelSize: Theme.fontSizeMeta
+        font.weight: Theme.fontWeightRegular
+        font.contextFontMerging: true
+        font.features: Theme.fontFeaturesTabular
+        verticalAlignment: Text.AlignVCenter
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Theme.lineHeightMeta
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---- 工具条：类型 / 档位 / 保存位置 ----
+        //
+        // 两颗下拉与主工具条绑同一份全局状态（一份状态、两个视图，任一侧改另一侧跟着变）——
+        // 批量不是另一套参数。保存位置只读显示一行，改库目录是设置页的事。
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
+            color: Theme.canvasSubtle
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.borderWidth
+                color: Theme.borderDefault
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.space4
+                anchors.rightMargin: Theme.space4
+                spacing: Theme.space2
+
+                MetaLabel {
+                    text: qsTr("类型")
+                }
+
+                TierSelect {
+                    labels: session.mediaTypeLabels
+                    reasons: session.mediaTypeReasons
+                    selected: session.mediaTypeIndex
+                    onChosen: function (index) { session.setMediaType(index) }
+                }
+
+                MetaLabel {
+                    text: qsTr("档位")
+                    Layout.leftMargin: Theme.space3
+                }
+
+                TierSelect {
+                    labels: session.qualityTierLabels
+                    reasons: session.qualityReasons
+                    selected: session.qualityTierIndex
+                    onChosen: function (index) { session.setQualityTier(index) }
+                }
+
+                MetaLabel {
+                    text: qsTr("保存位置")
+                    Layout.leftMargin: Theme.space3
+                }
+
+                MetaLabel {
+                    Layout.fillWidth: true
+                    text: session.libraryDirectory
+                    font.family: Theme.fontFamilyMono
+                    elide: Text.ElideMiddle
+                }
+            }
+        }
+
+        // ---- 搜索：过滤本批（标题 / 作者），不带 tabs ----
+        //
+        // tabs 是库的分类，一批条目来自同一个合集，分类没有意义（ADR-0011）。
+        // 勾选跨过滤保留，全选 / 反选管当前可见的可勾行——票 14/15 的作用域规则原样继承。
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: Theme.controlHeight + Theme.space2
+            color: Theme.canvasSubtle
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: Theme.borderWidth
+                color: Theme.borderDefault
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.space4
+                anchors.rightMargin: Theme.space4
+                spacing: Theme.space2
+
+                Item {
+                    Layout.fillWidth: true
+                }
+
+                TextField {
+                    id: batchSearchField
+
+                    Layout.preferredWidth: Theme.controlImplicitWidth + Theme.space5
+                    Layout.alignment: Qt.AlignVCenter
+                    placeholderText: qsTr("搜索标题或作者")
+                    // 词归会话持有，但 text 不能绑 session.batchSearchText：用户一输入绑定就破，
+                    // 新批换旧批时会话清词只清得到过滤器、清不到框里那个旧词。
+                    // 改由会话信号回写（下面 Connections），输入经 onTextChanged 上交。
+                    onTextChanged: session.setBatchSearchText(text)
+                }
+            }
+        }
+
+        // ---- 批量操作条（票 05 建，票 18 移进解析窗）----
+        SelectionBar {
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            visible: session.selectionBarVisible
+            allSelected: session.allVisibleSelected
+            someSelected: session.someVisibleSelected
+            selectedCount: session.selectedCount
+            batchCount: session.selectableRowCount
+            onSelectAllToggled: function (selected) {
+                session.setAllSelected(selected)
+            }
+            onInvertClicked: session.invertSelection()
+            onDownloadClicked: session.downloadSelected()
+        }
+
+        // ---- 批次列表 / 骨架 / 失败 / 零条 ----
+        Item {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+
+            ListView {
+                id: batchList
+
+                anchors.fill: parent
+                clip: true
+                model: session.batchEntries
+                visible: !session.resolving
+
+                delegate: EntryRow {
+                    width: batchList.width
+                    title: model.title
+                    author: model.author
+                    durationText: model.durationText
+                    sizeText: model.sizeText
+                    resolutionText: model.resolutionText
+                    thumbnailSource: model.thumbnailUrl
+                    downloadState: model.downloadState
+                    progress: model.downloadProgress
+                    speedText: model.speedText
+                    backendName: model.backendName
+                    watermarkFree: model.watermarkFree
+                    backendChoices: model.backendChoices
+                    backendChoiceIndex: model.backendChoiceIndex
+                    failureReason: model.failureReason
+                    selectable: model.selectable
+                    selected: model.selected
+
+                    // 入队的行离开窗口、移回主列表（AppSession 的 takeEntries），
+                    // 进度 / 失败 / 重试全走主列表既有状态，不新起一条下载路径。
+                    onDownloadClicked: session.downloadBatchRow(index)
+                    onSelectionToggled: function (checked) {
+                        session.toggleSelected(index, checked)
+                    }
+                    onBackendChoiceSelected: function (choice) {
+                        session.setBatchBackendChoice(index, choice)
+                    }
+                }
+
+                T.ScrollBar.vertical: ScrollBar {}
+            }
+
+            // 解析失败变体：原因住窗口里，窗口留着等用户手动关（不自动藏——没有行可走）。
+            // 芯片的 danger 档是它被藏起后的重开入口。
+            EmptyState {
+                anchors.fill: parent
+                visible: !session.resolving && session.resolveFailureReason.length > 0
+                title: qsTr("解析失败")
+                hint: session.resolveFailureReason
+            }
+
+            // 零条：原主列表 notice 的「没解析出条目…」移来这里（票 18）。
+            // 解析出了条目但都已在库时换一句：那时说「没解析出条目」是谎话。
+            EmptyState {
+                anchors.fill: parent
+                visible: !session.resolving && session.resolveFailureReason.length === 0
+                         && batchList.count === 0
+                title: session.resolveAllProcessed ? qsTr("没有新条目") : qsTr("没解析出条目")
+                hint: session.resolveAllProcessed
+                      ? qsTr("解析出的内容都已在库里。到主列表「已处理」分类看看。")
+                      : qsTr("检查链接是否指向一条公开的内容。")
+            }
+
+            // 解析中：3–5 行骨架 + 一行「正在解析…」（ui.md 加载态两种之一）。
+            // 骨架住窗口，主列表全程不受解析影响（票 18）。灰块用 neutral.muted，
+            // 宽度取比例而不是像素：窗口多宽都是同一个形态。
+            Column {
+                id: skeleton
+
+                anchors.fill: parent
+                visible: session.resolving
+                spacing: 0
+
+                // 与 EntryRow 同一个左边界：勾选框的占位 + 缩略图，两块灰块共用这两个起点。
+                readonly property int thumbLeft: Theme.space4 + Theme.hitAreaIcon + Theme.space2
+                readonly property int textLeft: thumbLeft + Theme.thumbnailWidth + Theme.space3
+
+                Item {
+                    width: skeleton.width
+                    height: Theme.entryRowHeight
+
+                    MetaLabel {
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.space4
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: qsTr("正在解析…")
+                    }
+                }
+
+                Repeater {
+                    model: 4
+
+                    delegate: Item {
+                        width: skeleton.width
+                        height: Theme.entryRowHeight
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: skeleton.thumbLeft
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Theme.thumbnailWidth
+                            height: Theme.thumbnailHeight
+                            radius: Theme.radiusSm
+                            color: Theme.neutralMuted
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: skeleton.textLeft
+                            anchors.bottom: parent.verticalCenter
+                            anchors.bottomMargin: Theme.space1
+                            width: parent.width * 0.35
+                            height: Theme.lineHeightBody
+                            radius: Theme.radiusSm
+                            color: Theme.neutralMuted
+                        }
+
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.leftMargin: skeleton.textLeft
+                            anchors.top: parent.verticalCenter
+                            anchors.topMargin: Theme.space1
+                            width: parent.width * 0.2
+                            height: Theme.lineHeightMeta
+                            radius: Theme.radiusSm
+                            color: Theme.neutralMuted
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

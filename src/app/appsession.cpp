@@ -6,6 +6,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QProcess>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
@@ -147,8 +148,11 @@ AppSession::AppSession(QObject *parent)
       m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
       m_service(MediaLibrary{resolvedLibraryDirectory()}),
       m_model(this),
+      m_batchModel(this),
       m_backendCards(this)
 {
+    // 主列表不再有任何可勾的行（票 18，ADR-0011）：库不可勾、在飞不可勾、批次在解析窗。
+    m_model.setSelectionEnabled(false);
     m_service.addAdapter(&m_adapter);
     // 没配目录也照样注册：路由默认表说抖音走 douyin-downloader，那是用户政策（spec 明写不得
     // 在实现中偷偷改回）。不注册等于把这条政策悄悄废掉，注册了则是一次可读的失败加一次回退。
@@ -158,40 +162,50 @@ AppSession::AppSession(QObject *parent)
     m_service.addWeChatAdapter(&m_wechat);
 
     connect(&m_service, &ApplicationService::resolvedEntriesChanged, this, [this] {
-        syncModel();
+        syncModels();
         // 换了一批条目就换了一个路由上下文，档位的可用性跟着变（票 06）。
         refreshTierSupport();
     });
     connect(&m_service, &ApplicationService::resolvingChanged, this, [this] {
         const bool resolving = m_service.isResolving();
-        // 收尾那一次（true→false）单独说一声，界面上照它把新批次滚到眼前（票 15）。
-        // 判据不用票面初稿写的「resolvedEntriesChanged + !resolving」：那个信号在批量下载
-        // 途中也会响——每入库一条就跑一次 recomputeProcessed()，它同样发
-        // resolvedEntriesChanged，于是下载途中视图会跳到一条遗留的待下载行上去。
+        // 收尾那一次（true→false）单独认：判据不用「resolvedEntriesChanged + !resolving」——
+        // 那个信号在批量下载途中也会响（每入库一条就跑一次 recomputeProcessed()）。
         const bool finished = m_wasResolving && !resolving;
         m_wasResolving = resolving;
         emit resolvingChanged();
+        emit resolveWindowChanged();
         if (finished) {
-            // 先 emit resolveFinished()、再自动入队：界面在那一下同步记下滚动目标
-            //（firstVisibleSelectableRow），而自动入队会把那一行转成排队态、退出可勾，
-            // 顺序反了滚动目标就成了 -1，那条自动下载的行反而滚不到眼前（票 16 依赖票 15）。
-            emit resolveFinished();
+            // 新批里又出现的键：上一次领走的那一行（多是失败态）让位给新批的行。
+            // 重解析同一合集就是要重新挑一遍；不让位的话新批会被 takenKeys 整个剔空，
+            // 窗口对着三条解析结果说「没解析出条目」。只在这一刻让位：下载途中的
+            // resolvedEntriesChanged（入库重算）不走这里，不会把在飞的行误放回去。
+            QSet<QString> freshKeys;
+            for (const RoutedEntry &routed : m_service.resolvedEntries()) {
+                if (!routed.urlOnly)
+                    freshKeys.insert(routed.entry.platform + QLatin1Char('\n')
+                                     + routed.entry.contentId);
+            }
+            m_taken.removeIf([&freshKeys](const RoutedEntry &routed) {
+                return freshKeys.contains(routed.entry.platform + QLatin1Char('\n')
+                                          + routed.entry.contentId);
+            });
+            syncModels();
+            // 单条自动下载（票 16）与直投的自动入队都走这里；单条被领走时行移进主列表。
             maybeAutoDownload();
-            // 解析收尾却一条都没有：链接不对，或者后端失败了。两种说法不一样——
-            // 后端给了原因就照它说（票 02 留到票 04 的那一句），没给才是「没解析出条目」。
-            //
-            // 这句只能挂在这里、不能挂在 resolvedEntriesChanged 上：直投的占位行在 run 结束时
-            // 也会让已解析列表变空（票 17），而那是一次成功的入库收尾，不是「没解析出条目」——
-            // 挂错地方的话用户刚看着三条作品进库，头顶就亮起一句 danger 色的「没解析出条目」。
-            if (m_service.resolvedEntries().isEmpty()) {
-                const QString reason = m_service.resolveFailureReason();
-                setNotice(reason.isEmpty()
-                              ? QStringLiteral("没解析出条目。检查链接是否指向一条公开的内容。")
-                              : reason);
+            if (m_windowResolve) {
+                // 结果到达时无条件置前窗口（票 18 取代票 15 的滚动，理由原样继承：
+                // 解析是用户主动发起的动作，那一批就是他要的答案）。解析期间窗口被藏了
+                // 也照样显形置前。唯一的例外是单条自动下载：行已被领走，窗口自动藏。
+                if (resolveOpensWindow(m_service.resolvedEntries(), m_autoDownload)) {
+                    setResolveWindowVisible(true);
+                    emit resolveWindowRaiseRequested();
+                } else {
+                    setResolveWindowVisible(false);
+                }
             }
         }
     });
-    connect(&m_service, &ApplicationService::libraryChanged, this, &AppSession::syncModel);
+    connect(&m_service, &ApplicationService::libraryChanged, this, [this] { syncModels(); });
     // 直投的占位行在 run 结束时消失（票 17）。必须排在 resolvedEntriesChanged → syncModel
     // 之前接：模型会留住「还在飞」的行，先重排再标记就会留下一条永远「排队中…」的僵尸行。
     connect(&m_service,
@@ -199,6 +213,11 @@ AppSession::AppSession(QObject *parent)
             &m_model,
             &EntryListModel::retireRow);
     connect(&m_model, &EntryListModel::selectionChanged, this, &AppSession::selectionChanged);
+    // 批次模型的勾选变动既要喂操作条的读数，也要喂芯片的 N（「待挑选 N 条」同一口径）。
+    connect(&m_batchModel, &EntryListModel::selectionChanged, this, [this] {
+        emit selectionChanged();
+        emit resolveWindowChanged();
+    });
     connect(&m_service,
             &ApplicationService::downloadProgressed,
             &m_model,
@@ -275,7 +294,7 @@ AppSession::AppSession(QObject *parent)
 
     // 服务层在构造时已经扫过库目录：把它读出来的条目灌进模型，界面一开就看得见上次的库。
     // 等信号是不会等的，启动之后没有任何东西会变。
-    syncModel();
+    syncModels();
     // 档位可用性同理：此刻还没有解析出任何条目，所以是全可用，但两份原因列表要先成形，
     // 工具条上那两个下拉一出现就该拿到与 labels 同长的列表。
     refreshTierSupport();
@@ -306,6 +325,11 @@ AppSession::AppSession(QObject *parent)
 QAbstractItemModel *AppSession::entries()
 {
     return &m_model;
+}
+
+QAbstractItemModel *AppSession::batchEntries()
+{
+    return &m_batchModel;
 }
 
 bool AppSession::resolving() const
@@ -490,37 +514,94 @@ QString AppSession::searchText() const
 
 int AppSession::selectedCount() const
 {
-    return m_model.selectedCount();
+    return m_batchModel.selectedCount();
 }
 
 int AppSession::selectableRowCount() const
 {
-    return m_model.selectableRowCount();
-}
-
-int AppSession::firstVisibleSelectableRow() const
-{
-    return m_model.firstVisibleSelectableRow();
+    return m_batchModel.selectableRowCount();
 }
 
 bool AppSession::allVisibleSelected() const
 {
-    return m_model.allVisibleSelected();
+    return m_batchModel.allVisibleSelected();
 }
 
 bool AppSession::someVisibleSelected() const
 {
-    return m_model.someVisibleSelected();
+    return m_batchModel.someVisibleSelected();
 }
 
 bool AppSession::selectionBarVisible() const
 {
-    return m_model.hasVisibleSelectableRows();
+    return m_batchModel.hasVisibleSelectableRows();
 }
 
 bool AppSession::autoDownload() const
 {
     return m_autoDownload;
+}
+
+bool AppSession::resolveWindowVisible() const
+{
+    return m_resolveWindowVisible;
+}
+
+QString AppSession::resolveWindowTitle() const
+{
+    if (resolving())
+        return QStringLiteral("正在解析…");
+    // 合集标题来自后端输出：一批条目来自同一个合集，取第一个报了的。
+    for (const RoutedEntry &routed : m_service.resolvedEntries()) {
+        if (routed.entry.collection && !routed.entry.collection->title.isEmpty())
+            return routed.entry.collection->title;
+    }
+    // 没有合集标题（单条链接、或后端没报）退到链接原文。
+    return m_resolveUrlText;
+}
+
+QString AppSession::resolveFailureReason() const
+{
+    return m_service.resolveFailureReason();
+}
+
+bool AppSession::resolveAllProcessed() const
+{
+    return !resolving() && resolveFailureReason().isEmpty()
+           && !m_service.resolvedEntries().isEmpty() && selectableRowCount() == 0;
+}
+
+bool AppSession::resolveChipVisible() const
+{
+    // 窗口开着时不出现（重开入口在窗口可见时是冗余）；直投没有窗口，也没有芯片。
+    if (m_resolveWindowVisible || !m_windowResolve)
+        return false;
+    // 三个档各有一个不能消失的理由：解析在跑（N=0 也不能藏，否则解析完窗口突然弹出来）、
+    // 还有可挑的行、失败信息留在被藏起的窗口里（danger 档是它唯一的重开入口）。
+    return resolving() || selectableRowCount() > 0 || !resolveFailureReason().isEmpty();
+}
+
+QString AppSession::resolveChipLabel() const
+{
+    if (resolving())
+        return QStringLiteral("正在解析…");
+    if (!resolveFailureReason().isEmpty())
+        return QStringLiteral("解析失败");
+    return QStringLiteral("待挑选 %1 条").arg(selectableRowCount());
+}
+
+QString AppSession::resolveChipTone() const
+{
+    if (resolving())
+        return QStringLiteral("accent");
+    if (!resolveFailureReason().isEmpty())
+        return QStringLiteral("danger");
+    return QStringLiteral("neutral");
+}
+
+QString AppSession::batchSearchText() const
+{
+    return m_batchSearchText;
 }
 
 bool AppSession::resolveUrl(const QString &pastedText)
@@ -533,10 +614,34 @@ bool AppSession::resolveUrl(const QString &pastedText)
         setNotice(QStringLiteral("这不是一条可用的链接。检查是不是少粘了一段。"));
         return false;
     }
+    // 直投在解析开始之前就认出来（票 18）：窗口在解析一开始就开，等结果到达再决定就晚了。
+    const bool directInjection = m_service.resolveIsDirectInjection(url);
     if (!m_service.resolveUrl(url)) {
         setNotice(QStringLiteral("没有后端能处理这条链接。检查它指向的平台是否受支持。"));
         return false;
     }
+    m_resolveUrlText = pastedText.trimmed();
+    m_windowResolve = !directInjection;
+    // 新批换旧批：上一批的过滤词不带进新批，否则新批可能整批被一个旧词藏起来。
+    setBatchSearchText(QString());
+    if (m_windowResolve) {
+        if (m_autoDownload) {
+            // 开关开时不先开窗：单条与否解析后才知道（ADR-0009），而单条+自动下载要求
+            // 窗口全程不出现。解析期间芯片报「正在解析…」，结果到达时是合集才开窗置前
+            // （resolvingChanged 收尾分支）。开关关才解析一开始就开窗看骨架。
+            setResolveWindowVisible(false);
+        } else {
+            setResolveWindowVisible(true);
+            emit resolveWindowRaiseRequested();
+        }
+    } else {
+        // 直投不开窗——旧批的窗口也不留下：旧批未下载的行已被服务层的替换语义丢掉，
+        // 窗口留着只会显示一个空壳。
+        setResolveWindowVisible(false);
+    }
+    // 服务层在 resolveUrl() 里就同步发了 resolvingChanged，那一刻 m_windowResolve 还没赋值，
+    // 芯片按旧值算过一次；这里补一次通知，「正在解析…」档才会在开关开时出现。
+    emit resolveWindowChanged();
     return true;
 }
 
@@ -558,22 +663,22 @@ bool AppSession::download(int row)
 
 void AppSession::toggleSelected(int row, bool selected)
 {
-    m_model.setSelected(row, selected);
+    m_batchModel.setSelected(row, selected);
 }
 
 void AppSession::setAllSelected(bool selected)
 {
-    m_model.setAllVisibleSelected(selected);
+    m_batchModel.setAllVisibleSelected(selected);
 }
 
 void AppSession::invertSelection()
 {
-    m_model.invertVisibleSelection();
+    m_batchModel.invertVisibleSelection();
 }
 
 bool AppSession::downloadSelected()
 {
-    const QList<DownloadRequest> requests = m_model.selectedRequests();
+    const QList<DownloadRequest> requests = m_batchModel.selectedRequests();
     if (requests.isEmpty())
         return false;
 
@@ -584,11 +689,68 @@ bool AppSession::downloadSelected()
         return false;
     }
 
+    // 入队的行离开窗口、移回主列表（票 18）：进度 / 失败 / 重试全走主列表既有状态。
+    enqueueAccepted(accepted);
+    setNotice(QString());
+    return true;
+}
+
+bool AppSession::downloadBatchRow(int row)
+{
+    const auto entry = m_batchModel.entryAt(row);
+    if (!entry)
+        return false;
+    if (!m_service.download(*entry, m_tier, m_batchModel.backendChoiceAt(row)))
+        return false;
+
+    enqueueAccepted({DownloadRequest{*entry}});
+    return true;
+}
+
+void AppSession::enqueueAccepted(const QList<DownloadRequest> &accepted)
+{
+    takeEntries(accepted);
+    syncModels();
     // 只把真收下的那些行标成排队中：downloadBatch 会丢掉没有后端接的条目，
     // 把没被收下的行也标成排队中，它就会永远停在那一态。
     m_model.markQueuedFor(accepted);
-    setNotice(QString());
-    return true;
+    // 行全被下载领走时窗口自动藏（勾部分下载时走的走、留的留，窗口不动）。
+    if (m_batchModel.selectableRowCount() == 0)
+        setResolveWindowVisible(false);
+}
+
+void AppSession::setBatchBackendChoice(int row, int choice)
+{
+    m_batchModel.setBackendChoice(row, choice);
+}
+
+void AppSession::setBatchSearchText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (m_batchSearchText == trimmed)
+        return;
+    m_batchSearchText = trimmed;
+    m_batchModel.setSearchText(trimmed);
+    emit batchSearchTextChanged();
+}
+
+void AppSession::hideResolveWindow()
+{
+    setResolveWindowVisible(false);
+}
+
+void AppSession::reopenResolveWindow()
+{
+    setResolveWindowVisible(true);
+    emit resolveWindowRaiseRequested();
+}
+
+void AppSession::setResolveWindowVisible(bool visible)
+{
+    if (m_resolveWindowVisible == visible)
+        return;
+    m_resolveWindowVisible = visible;
+    emit resolveWindowChanged();
 }
 
 void AppSession::setAutoDownload(bool enabled)
@@ -812,7 +974,7 @@ void AppSession::setLibraryDirectory(const QString &path)
 
     storeValue(QString::fromLatin1(kKeyLibraryDirectory), trimmed);
     m_service.setLibraryDirectory(trimmed);
-    syncModel();
+    syncModels();
     emit libraryDirectoryChanged();
     // 换目录不搬文件，这件事得说出来：不说，用户会以为旧目录里那批跟着过来了。
     setSettingsNotice(QStringLiteral("库目录换好了，媒体文件没有跟着搬。旧目录里的条目要在原地找。"));
@@ -1165,6 +1327,7 @@ void AppSession::maybeAutoDownload()
 {
     // 开关关、或这批不是「恰好一条无合集」，就什么都不做：合集永远两步，单视频关掉开关
     // 也回到两步流（ADR-0009 留的唯一逃生门——关掉它，行上「出处」那一格的覆盖才回得来）。
+    // 直投的载体行也是「恰好一条无合集」，开关同样管辖它（票 17）。
     const QList<RoutedEntry> &entries = m_service.resolvedEntries();
     if (!m_autoDownload || !isSingleVideoResolve(entries))
         return;
@@ -1173,14 +1336,69 @@ void AppSession::maybeAutoDownload()
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
     const QList<DownloadRequest> accepted =
         m_service.downloadBatch({DownloadRequest{entries.first().entry}}, m_tier);
-    // 只把真收下的那一行标成排队中。收不下（没有后端接）就让它留在待下载态，用户还能手动下。
+    // 收不下（没有后端接）就什么都不记：行留在原处（窗口或主列表），用户还能手动下。
+    if (accepted.isEmpty())
+        return;
+
+    // 单条自动下载的行移进主列表（票 18）；载体行不记——它住在 resolvedEntries 里，
+    // run 结束时由服务层的退役信号收走（票 17），记进 m_taken 反而会留下一条僵尸。
+    if (!entries.first().urlOnly) {
+        takeEntries(accepted);
+        syncModels();
+    }
     // 界面不为自动下载加任何额外说明：那行直接进排队态，失败走现有失败态（票 16 的 E1）。
     m_model.markQueuedFor(accepted);
 }
 
-void AppSession::syncModel()
+void AppSession::syncModels()
 {
-    m_model.sync(m_service.resolvedEntries(), m_service.library().entries());
+    // 入库的领走行由库行接手（sync 按去重键把旧行接到库身份上），这里随之收掉，
+    // 不然 m_taken 会攒下每一批下载过的条目。
+    m_taken.removeIf([this](const RoutedEntry &routed) {
+        return m_service.library().contains(routed.entry.platform, routed.entry.contentId);
+    });
+
+    QSet<QString> takenKeys;
+    for (const RoutedEntry &routed : m_taken)
+        takenKeys.insert(routed.entry.platform + QLatin1Char('\n') + routed.entry.contentId);
+
+    QList<RoutedEntry> mainInput = m_taken;
+    QList<RoutedEntry> batchInput;
+    for (const RoutedEntry &routed : m_service.resolvedEntries()) {
+        // 直投的载体行住主列表（票 17 / ADR-0010）：它是下载的替身，不是可挑选的解析结果。
+        if (routed.urlOnly)
+            mainInput.append(routed);
+        else if (!takenKeys.contains(routed.entry.platform + QLatin1Char('\n')
+                                     + routed.entry.contentId))
+            batchInput.append(routed);
+    }
+
+    m_model.sync(mainInput, m_service.library().entries());
+    // 窗口模型不收库行：批次只住窗口，库住主列表（票 18）。
+    m_batchModel.sync(batchInput, m_service.library().entries(), false);
+    // 批次大小与标题可能变了：芯片的 N 与窗口标题跟着重算。
+    emit resolveWindowChanged();
+}
+
+void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
+{
+    for (const DownloadRequest &request : accepted) {
+        for (const RoutedEntry &routed : m_service.resolvedEntries()) {
+            if (routed.urlOnly)
+                continue;
+            if (routed.entry.platform != request.entry.platform
+                || routed.entry.contentId != request.entry.contentId)
+                continue;
+            const bool alreadyTaken =
+                std::ranges::any_of(m_taken, [&routed](const RoutedEntry &taken) {
+                    return taken.entry.platform == routed.entry.platform
+                           && taken.entry.contentId == routed.entry.contentId;
+                });
+            if (!alreadyTaken)
+                m_taken.append(routed);
+            break;
+        }
+    }
 }
 
 void AppSession::setNotice(const QString &notice, const QString &tone)

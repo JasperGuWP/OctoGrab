@@ -38,7 +38,8 @@ qt_add_qml_module(octograb_ui
         # 票 05 建 SelectionBar（批量勾选的全选与操作条）并给 EntryRow 加勾选框、
         #   已处理徽章与排队态，票 06 建 TierSelect（档位下拉 + 可用性 + 灰态原因提示），
         # 票 07 建 BackendStatusCard（版本 / 可用性 / 登录态 / 修复入口），
-        # 票 08 建 ProxyChip（代理运行状态的常驻芯片）并给 BackendStatusCard 加起停那一行。
+        # 票 08 建 ProxyChip（代理运行状态的常驻芯片）并给 BackendStatusCard 加起停那一行，
+        # 票 18 建 ResolveWindow（解析窗：批次的唯一住所）与 ResolveChip（「待挑选 N 条」重开芯片）。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml
@@ -47,6 +48,8 @@ qt_add_qml_module(octograb_ui
         TierSelect.qml
         BackendStatusCard.qml
         ProxyChip.qml
+        ResolveWindow.qml
+        ResolveChip.qml
 )
 
 # 纯 QML 模块：控件基线（QtQuick.Controls.Basic）是运行时按模块名加载的，

@@ -34,6 +34,8 @@ public:
     BackendId id() const override;
     bool accepts(const QUrl &url) const override;
     bool canResolve() const override;
+    // 直投：resolve() 只合成 URL-only 载体行，不产出可挑选的元数据（票 17，ADR-0010）。
+    bool resolvesToUrlOnly() const override;
     // 抖音不跑自动回退：两个后端对它实测必败。手动覆盖与路由表不受影响。
     bool fallsBackToGeneric() const override;
     Provenance provenanceFor(const QString &platform) const override;
