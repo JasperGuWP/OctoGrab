@@ -966,7 +966,7 @@ void AppSession::setDouyinDirectory(const QString &path)
     emit backendsChanged();
 }
 
-void AppSession::setLibraryDirectory(const QString &path)
+void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsPage)
 {
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty() || trimmed == libraryDirectory())
@@ -977,7 +977,11 @@ void AppSession::setLibraryDirectory(const QString &path)
     syncModels();
     emit libraryDirectoryChanged();
     // 换目录不搬文件，这件事得说出来：不说，用户会以为旧目录里那批跟着过来了。
-    setSettingsNotice(QStringLiteral("库目录换好了，媒体文件没有跟着搬。旧目录里的条目要在原地找。"));
+    const QString message = QStringLiteral("库目录换好了，媒体文件没有跟着搬。旧目录里的条目要在原地找。");
+    if (fromSettingsPage)
+        setSettingsNotice(message);
+    else
+        setNotice(message, QStringLiteral("accent"));
 }
 
 void AppSession::setThemeMode(int mode)

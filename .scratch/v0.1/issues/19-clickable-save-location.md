@@ -1,0 +1,110 @@
+# 19 — 保存位置可点：主窗与解析窗工具条直接换库目录
+
+**What to build:** 把主窗工具条与解析窗工具条上「保存位置」那行只读路径变成可点的编辑入口：
+点击弹目录选择框（与设置页「换目录…」同一个 FolderDialog 语义），改同一份全局状态
+（QSettings `library/directory`），两处显示与设置页同步刷新。设置页入口保留不动。
+「文件没跟着搬」提示按入口路由：工具条 / 解析窗改 → 主窗 notice 通道（accent 色）；
+设置页改 → 维持设置页通道现状。ADR-0011「保存位置只读、改库目录是设置页的事」条款随本票修订。
+
+**Blocked by:** 无（01–18 已收口，本票是后补的交互票）
+
+**Status:** done
+
+- [x] 主窗工具条「保存位置」路径可点：点击弹目录选择框，选定后走既有
+      `AppSession::setLibraryDirectory` 缝（不搬文件、重建索引、持久化照旧），
+      取消对话框 = 无事发生；设置页「换目录…」保留、行为不变
+- [x] 解析窗工具条「保存位置」同样可点：同一个对话框语义、同一份全局状态，
+      任一侧改、主窗 / 解析窗 / 设置页三处显示同步刷新
+- [x] affordance（ui.md 链接语义与无障碍契约）：悬停文字变 `accent.fg` + 手型光标；
+      tooltip「点击更换保存目录」；键盘可聚焦、聚焦有焦点环、Enter / 空格打开对话框；
+      等宽字体与中间省略（ElideMiddle）不变；不另加「换目录…」按钮（工具条右端宽度已紧）
+- [x] 提示按入口路由：工具条 / 解析窗改目录 → 同一句「库目录换好了，媒体文件没有跟着搬。
+      旧目录里的条目要在原地找。」走主窗 notice 通道、accent 色（信息级不是危险）；
+      设置页改 → 维持 `settingsNotice` 现状；文案一处（C++），不为入口各写一句
+- [x] ADR-0011 修订「保存位置只读显示一行，改库目录是设置页的事」措辞（只读条款被本票推翻，
+      「批量不是另一套参数」契约不破——多一个编辑入口、仍是同一份全局状态）；
+      ui.md 屏幕骨架与组件表随改（主窗 / 解析窗工具条的保存位置条目、ResolveWindow 行）
+- [x] 不立新 ADR（可逆、不意外、无真 trade-off）；CONTEXT.md 不动
+      （正典词「库目录」已有，「保存位置」只是 UI 标签）
+- [x] 明确不做：搬文件、目录可写性校验、换目录时机限制（下载中换目录沿用既有缝，
+      与设置页改完全一致）、新 QSettings 键、工具条布局自定义
+- [x] 测试：服务层 / AppSession 可测部分走无 GUI 测试（notice 路由判定若落在可测缝上）；
+      可点路径的交互（对话框、键盘、悬停）是 app/QML 层接线，由真窗口验收兜
+      （AppSession 进不了无 GUI 测试，票 16 G1 已认下的同款代价）
+- [x] 全量 ctest 绿；真窗口验收浅深两主题：主窗点路径换目录（三处同步 + 主窗 accent notice）、
+      解析窗点路径换目录（主窗 notice）、设置页换目录（现状不变）、取消对话框无事发生、
+      键盘聚焦 + Enter 打开、悬停变色与 tooltip
+
+## Comments
+
+### 2026-11-11 — grilling 定案（五问 + 两个随案默认）
+
+用户原始想法：「视频的保存位置我想做成可以自定义的，主界面的显示位置哪里也是。」
+事实先行：保存位置今天已可自定义（设置页 → 媒体库 → 换目录…，QSettings `library/directory`），
+主窗工具条那行是纯只读文本（Main.qml），解析窗也有一份只读显示且 ADR-0011 定过「只读」。
+
+五案逐问定案：① 工具条路径变可点、弹目录选择框、设置页入口保留（用户要的是不进设置页
+就地换目录）；② 解析窗那份跟着变可点——两个工具条是镜像关系（类型/档位已双向同步），
+同一控件主窗能点解析窗不能点会被当成 bug；ADR-0011 的「只读」理由反对的是窗口独立一套参数，
+不反对多一个编辑入口，措辞随修订；③ 原话后半句钉死为读法 A（显示保存位置的地方也要能点，
+与 ① 同一件事），否决读法 B（工具条布局可配置——打破 ui.md 屏幕骨架契约，成本收益不成比例）；
+④ affordance 整包：悬停 `accent.fg`（token 表现成的链接语义）+ 手型 + tooltip +
+键盘可聚焦有焦点环 Enter/空格打开；不加按钮（工具条右端已挤着芯片/勾选框/微信芯片，
+路径 fillWidth 点它不占新地方）；⑤ 提示按入口路由：工具条/解析窗 → 主窗 notice（accent），
+设置页 → 现状；解析窗不新起 notice 面（非模态与主窗并排，主窗 notice 大概率在视野里，
+为一条消息新起一个面不值）。
+
+随案默认（用户确认）：文案维持一句「库目录换好了…」不改口（正典词是库目录，C++ 一处文案）；
+不立新 ADR（三条标准一条不占），只修订 ADR-0011 那一句。
+### 2026-11-11 — 落地记
+
+**实现形状**：新领域组件 `SaveLocationPath`（src/ui，T.AbstractButton 底，与 ProvenanceBadge
+同款可点芯片形状）住进主窗与解析窗工具条，替掉两处只读 MetaLabel；组件自带 FolderDialog，
+选定后走 `AppSession::setLibraryDirectory(path, false)`。基础层 `ToolTip` 同票首建
+（ui.md 清单里早有它、一直没人建；弹出层底 1px border.default + canvas.default + radiusLg，
+不套 ControlSurface，进出 base 档 opacity）。notice 路由落在 AppSession：
+`setLibraryDirectory` 加 `fromSettingsPage` 参数，同一句文案按入口分发到
+`setSettingsNotice`（设置页）或 `setNotice(msg, "accent")`（主窗）。设置页调用点传 true。
+文档：ADR-0011 只读条款加「票 19 修订」段、ui.md 屏幕骨架加第 12 条（十一处→十二处）、
+组件表加 SaveLocationPath 行、ResolveWindow 行改「保存位置可点」、弹出层豁免名单加 ToolTip、
+Main.qml 那句「ToolTip 还没建」的过时注释就地更正。
+
+**实现期决定（与票面措辞的两处校准）**：
+1. **currentFolder 预设**：组件打开对话框前把 currentFolder 指到当前库目录（与设置页 douyin 卡
+   同一个做法）。code-review Spec 轴指出设置页库目录入口本身不预设——这是比镜像对象更好的一步
+   （对话框停在当前目录而不是上一次随便哪里），保留并记此。
+2. **Enter 缺陷（真窗口验收抓到）**：T.AbstractButton 只认空格不认回车（Qt 6.8 实测：
+   聚焦路径按 Return 无反应、按 space 开对话框），而票面承诺 Enter/空格都打开。
+   组件补 `Keys.onReturnPressed/onEnterPressed: clicked()`，最终二进制复验 Return 开对话框成立。
+   自动化测试钉不住这条（keyClick 会真开原生对话框），归真窗口验收——与票 18 Ctrl+F 同款分工。
+
+**code-review 两轴跑过，可执行发现均已修**：ToolTip 圆角 radiusMd→radiusLg（弹出面板档，
+与 Menu/ComboBox/Dialog 同档，测试断言随改）；ToolTip 文字补 FixedHeight 行高；
+进出动效 fast→base（弹出层家族规则，不另立豁免）；SaveLocationPath 的 CJK 注释改写
+（contextFontMerging 改不了 Han 回退落点，等宽行中文落 SimSun 是已知且接受）；
+测试补 `activeFocusOnTab` 断言（forceActiveFocus 绕过 focusPolicy，验不了 Tab 可达性）。
+两条判断项保留不修：URL→path 单行两处重复（两个调用点，不提前抽象）、bool 入口参数
+（两个调用点，头注释已说明）。
+
+**测试**：tst_visualfoundation 加两条契约断言（ToolTip 弹出层底 + 行高 + Transition；
+SaveLocationPath 静置/聚焦色、等宽、ElideMiddle、焦点环、activeFocusOnTab），22 条全绿；
+样张页加票 19 列（静置/聚焦两态 + ToolTip 弹出层，浅深四张，人审过）；全量 ctest 12/12。
+notice 路由在 AppSession（进不了无 GUI 测试），由真窗口验收兜。
+
+**验收证据（本地夹具：http 8765 三 video 页 + 临时库目录；浅深两主题，最终二进制）**：
+主窗点路径→对话框停在当前目录→选 library2→工具条/解析窗/设置页三处同步 + 主窗 accent notice；
+hover 变链接色 + tooltip「点击更换保存目录」（浅深各一张）；Tab 链聚焦路径有焦点环（浅深）；
+Enter 开对话框（修复后）、space 开对话框、Escape 取消无事发生（路径不变、无新 notice）；
+设置页换目录→notice 留在设置页顶、主窗通道干净；解析窗（本地合集三条）点路径换目录→
+主窗 notice + 主工具条同步；深色下 notice/hover/tooltip/焦点环全验；关解析窗「待挑选 3 条」
+芯片照旧出现（票 18 形状无回归）。
+
+**机器验收 limitation，如实记**：① 原生 FolderDialog 的截图坐标缓存在本会话不稳定
+（unknown screenshotId），改走无障碍元素 + set_value + Tab/Return 完成选择；
+② hover 注入靠 1px scroll 送达（0 delta 不移动光标）；③ 主题下拉项不在无障碍树里，
+键盘 Down×2+Return 选中。均不影响结论，只记手法。
+
+**清理账**：验证用临时注册表键 `library\directory`（用户授权）已删、`appearance\themeMode`
+复原 0（跟随系统）；注册表终态与验证前快照逐字一致（diff 为空，含既有杂项键 `tier"` 未动）；
+http 服务停、临时夹具目录 octograb-verify-19 删、快照文件删。用户真实媒体库只读经过
+（验收全程库目录指向夹具，未碰真实库任何行）。

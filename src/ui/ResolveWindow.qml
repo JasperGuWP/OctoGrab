@@ -87,7 +87,7 @@ Window {
         // ---- 工具条：类型 / 档位 / 保存位置 ----
         //
         // 两颗下拉与主工具条绑同一份全局状态（一份状态、两个视图，任一侧改另一侧跟着变）——
-        // 批量不是另一套参数。保存位置只读显示一行，改库目录是设置页的事。
+        // 批量不是另一套参数。保存位置可点换目录（票 19），与主工具条镜像。
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
@@ -135,11 +135,9 @@ Window {
                     Layout.leftMargin: Theme.space3
                 }
 
-                MetaLabel {
+                SaveLocationPath {
                     Layout.fillWidth: true
-                    text: session.libraryDirectory
-                    font.family: Theme.fontFamilyMono
-                    elide: Text.ElideMiddle
+                    session: resolveWindow.session
                 }
             }
         }

@@ -885,6 +885,73 @@ TestCase {
         }
     }
 
+    // 票 19 的样张：可点路径的静置与键盘聚焦两态（聚焦那枚抓图前 forceActiveFocus），
+    // 加 ToolTip 弹出层。同样放窗口左外侧单独抓。
+    QtObject {
+        id: gallerySession
+        property string libraryDirectory: "C:/Users/qiuku/Videos/OctoGrab"
+    }
+
+    Column {
+        id: ticket19Demos
+        x: -3500
+        y: 60
+        spacing: Theme.space3
+
+        // 静置：fg.muted 等宽路径，工具条那一段的底。
+        Strip {
+            width: pathRestRow.implicitWidth + Theme.space4 * 2
+            height: pathRestRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: pathRestRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "保存位置"
+                }
+                SaveLocationPath {
+                    Layout.preferredWidth: 360
+                    session: gallerySession
+                }
+            }
+        }
+
+        // 键盘聚焦：文字变 accent.fg + 焦点环（链接语义 + 无障碍契约）。
+        Strip {
+            width: pathFocusRow.implicitWidth + Theme.space4 * 2
+            height: pathFocusRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: pathFocusRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "保存位置"
+                }
+                SaveLocationPath {
+                    id: pathFocusDemo
+                    Layout.preferredWidth: 360
+                    session: gallerySession
+                }
+            }
+        }
+    }
+
+    // ToolTip 弹出层挂在 Overlay 上，不是 page 的子项：单独抓窗口才带得到它。
+    ToolTip {
+        id: toolTipDemo
+        x: 420
+        y: 500
+        text: "点击更换保存目录"
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -986,6 +1053,17 @@ TestCase {
             grabItem(ticket07Demos, "ticket07-cards-" + schemes[s].name + ".png")
             grabItem(ticket08Demos, "ticket08-proxy-" + schemes[s].name + ".png")
 
+            // 票 19：聚焦那枚先真聚焦，再整列抓；ToolTip 弹出层单独抓整窗。
+            pathFocusDemo.forceActiveFocus(Qt.TabFocusReason)
+            wait(300)
+            grabItem(ticket19Demos, "ticket19-path-" + schemes[s].name + ".png")
+
+            toolTipDemo.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem, "ticket19-tooltip-" + schemes[s].name + ".png")
+            toolTipDemo.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1005,10 +1083,10 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 26  // 每主题十三张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 30  // 每主题十五张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
-                           // 票 08 芯片与状态卡列、票 08 确认对话框
+                           // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

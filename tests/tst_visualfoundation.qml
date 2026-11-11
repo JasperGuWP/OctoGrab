@@ -32,6 +32,15 @@ TestCase {
     // 对话框进出 Transition 的断言对象：slow 档不许再当死 token（只有定义与断言、零控件用）。
     Dialog { id: dialogDemo; title: "删除这条？" }
 
+    // 票 19 的两个新类型：ToolTip（基础层，弹出层底）与 SaveLocationPath（工具条可点路径）。
+    ToolTip { id: toolTipDemo; text: "点击更换保存目录" }
+
+    QtObject {
+        id: fakeSession
+        property string libraryDirectory: "C:/Users/test/Videos/OctoGrab"
+    }
+    SaveLocationPath { id: savePath; session: fakeSession; width: 300 }
+
     Item { id: ringTarget; width: 100; height: Theme.controlHeight }
     FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
 
@@ -512,5 +521,47 @@ TestCase {
         compare(Theme.iconFolder, "\ue838")
         compare(Theme.iconSettings, "\ue713", "设置是齿轮 E713；E777 是逆时针环形箭头")
         compare(Theme.iconWarning, "\ue7ba", "警告是三角 E7BA；E9CE 是圆圈问号")
+    }
+
+    // ToolTip 是弹出层：1px border.default + canvas.default，不套 ControlSurface
+    // （与 Menu 同一条理由：弹出层没有悬停/按压/焦点语义）。票 19 首建。
+    function test_tooltip_surface_follows_the_no_shadow_rule() {
+        var surface = toolTipDemo.background
+        compare(surface.border.width, Theme.borderWidth)
+        verify(Qt.colorEqual(surface.border.color, Theme.borderDefault))
+        verify(Qt.colorEqual(surface.color, Theme.canvasDefault))
+        compare(surface.radius, Theme.radiusLg)
+        verify(Qt.colorEqual(toolTipDemo.contentItem.color, Theme.fgDefault))
+        compare(toolTipDemo.contentItem.font.pixelSize, Theme.fontSizeMeta)
+        compare(toolTipDemo.contentItem.lineHeightMode, Text.FixedHeight)
+        compare(toolTipDemo.contentItem.lineHeight, Theme.lineHeightMeta)
+        verify(toolTipDemo.enter !== null, "提示进出也要有 Transition，不许硬切")
+        verify(toolTipDemo.exit !== null)
+    }
+
+    // 可点路径（票 19）：静置 fg.muted、等宽、中间省略；键盘聚焦变 accent.fg（链接语义）
+    // 且焦点环显形。hover 那一格只读、归样张与真窗口（与 test_control_states_are_wired 同一条分工）。
+    function test_save_location_path_states() {
+        compare(savePath.text, fakeSession.libraryDirectory)
+        compare(savePath.implicitHeight, Theme.hitAreaToolbar)
+        // forceActiveFocus 绕过 focusPolicy，验不了 Tab 可达性；这条直接钉住它。
+        verify(savePath.activeFocusOnTab, "路径必须能 Tab 聚焦")
+
+        var label = savePath.contentItem
+        verify(Qt.colorEqual(label.color, Theme.fgMuted))
+        compare(label.font.family, Theme.fontFamilyMono)
+        compare(label.elide, Text.ElideMiddle)
+
+        savePath.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return savePath.visualFocus })
+        verify(Qt.colorEqual(label.color, Theme.accentFg), "聚焦时路径要变链接色")
+        var surface = savePath.background
+        tryVerify(function () { return surface.ring.opacity === 1 })
+        compare(surface.ring.border.width, Theme.focusRingWidth)
+
+        savePath.focus = false
+        tryVerify(function () { return !savePath.visualFocus })
+        verify(Qt.colorEqual(label.color, Theme.fgMuted))
+        tryVerify(function () { return surface.ring.opacity === 0 })
     }
 }

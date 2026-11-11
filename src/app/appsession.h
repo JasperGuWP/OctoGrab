@@ -255,7 +255,9 @@ public:
     Q_INVOKABLE void startDouyinCookieLogin();
     Q_INVOKABLE void setYtdlpOverride(const QString &path);
     Q_INVOKABLE void setDouyinDirectory(const QString &path);
-    Q_INVOKABLE void setLibraryDirectory(const QString &path);
+    // fromSettingsPage 只决定「文件没跟着搬」那句提示说给哪个面：设置页改的留在设置页，
+    // 工具条 / 解析窗改的走主窗 notice——改目录时用户站在哪个面，话就说给哪个面。
+    Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsPage);
     Q_INVOKABLE void setThemeMode(int mode);
     Q_INVOKABLE void setRouteDefault(int row, int choice);
     Q_INVOKABLE void acceptProvisioningOffer();

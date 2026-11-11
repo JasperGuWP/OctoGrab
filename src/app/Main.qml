@@ -221,7 +221,7 @@ Window {
                     onChosen: function (index) { app.setQualityTier(index) }
                 }
 
-                // 保存位置是只读值；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，
+                // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，
                 // 摆在这里只是多一条没人读的路径。留下的是缺 yt-dlp 的内联提示：
                 // 找不到时解析按钮直接禁用，没有这一行就没人解释为什么。
                 RowLayout {
@@ -234,12 +234,9 @@ Window {
                         Layout.alignment: Qt.AlignRight
                     }
 
-                    MetaLabel {
+                    SaveLocationPath {
                         Layout.fillWidth: true
-                        text: app.libraryDirectory
-                        // 路径用等宽族（ui.md 字体表），中间省略：两头都比中段有信息。
-                        font.family: Theme.fontFamilyMono
-                        elide: Text.ElideMiddle
+                        session: app
                     }
 
                     MetaLabel {
@@ -291,7 +288,7 @@ Window {
                     }
 
                     // 设置入口（spec 主窗口形态）。ui.md 不做菜单栏，所以它挂在工具条右端。
-                    // 契约里的 ToolTip 还没建，图标按钮暂时只有字形；键盘那条路是 Ctrl+,。
+                    // ToolTip 票 19 已首建（SaveLocationPath 在用），图标按钮还没接，暂时只有字形；键盘那条路是 Ctrl+,。
                     IconButton {
                         Layout.alignment: Qt.AlignVCenter
                         glyph: Theme.iconSettings

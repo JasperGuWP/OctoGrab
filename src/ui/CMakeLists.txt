@@ -14,8 +14,10 @@ qt_add_qml_module(octograb_ui
     # Thumbnail 的圆角遮罩用 QtQuick.Effects 的 MultiEffect。声明在 IMPORTS 里，
     # qmldir 与 windeployqt 才看得到这条依赖；Effects 的类型名不与任何控件重名，
     # 不会像 QtQuick.Controls 那样透过 qmldir 给消费方制造二义性。
+    # SaveLocationPath 的目录选择框用 QtQuick.Dialogs 的 FolderDialog，同样不重名。
     IMPORTS
         QtQuick.Effects
+        QtQuick.Dialogs
     QML_FILES
         Theme.qml
         ControlSurface.qml
@@ -33,13 +35,15 @@ qt_add_qml_module(octograb_ui
         TabBar.qml
         TabButton.qml
         TextField.qml
+        ToolTip.qml
         # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow，
         # 票 04 扩展 ProvenanceBadge（出处那一格未入库时可点、就地展开覆盖下拉），
         # 票 05 建 SelectionBar（批量勾选的全选与操作条）并给 EntryRow 加勾选框、
         #   已处理徽章与排队态，票 06 建 TierSelect（档位下拉 + 可用性 + 灰态原因提示），
         # 票 07 建 BackendStatusCard（版本 / 可用性 / 登录态 / 修复入口），
         # 票 08 建 ProxyChip（代理运行状态的常驻芯片）并给 BackendStatusCard 加起停那一行，
-        # 票 18 建 ResolveWindow（解析窗：批次的唯一住所）与 ResolveChip（「待挑选 N 条」重开芯片）。
+        # 票 18 建 ResolveWindow（解析窗：批次的唯一住所）与 ResolveChip（「待挑选 N 条」重开芯片），
+        # 票 19 建 SaveLocationPath（工具条可点的保存位置路径）并首建基础层 ToolTip。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml
@@ -50,6 +54,7 @@ qt_add_qml_module(octograb_ui
         ProxyChip.qml
         ResolveWindow.qml
         ResolveChip.qml
+        SaveLocationPath.qml
 )
 
 # 纯 QML 模块：控件基线（QtQuick.Controls.Basic）是运行时按模块名加载的，

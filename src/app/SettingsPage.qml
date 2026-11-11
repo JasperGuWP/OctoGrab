@@ -81,7 +81,7 @@ Item {
             // 目录 URL 恒以 / 结尾，去掉尾斜杠再交给会话，避免与已存路径比出假差异。
             const path = selectedFolder.toString().replace(/^file:\/*/, "").replace(/\/+$/, "")
             if (page.folderPurpose === "library")
-                page.session.setLibraryDirectory(path)
+                page.session.setLibraryDirectory(path, true)
             else if (page.folderPurpose === "douyin")
                 page.session.setDouyinDirectory(path)
         }
