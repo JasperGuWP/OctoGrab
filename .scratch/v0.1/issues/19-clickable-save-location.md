@@ -136,3 +136,26 @@ when: windowShown——TestCase 默认把自己藏起来（when 只管跑不跑�
 
 **清理账**：临时键 library\directory 删、themeMode 复原 0；download\autoAfterResolve 核实未产生
 （Return 不翻 CheckBox，只有空格翻）；注册表终态与快照逐字一致；夹具目录 octograb-verify-19b 删。
+
+### 2026-11-11 — 用户二次反馈：标准底盒子（同日三次落地，形状定型）
+
+下拉菜单版真窗口跑后用户仍觉「还是不够明显，能不能做的像旁边两个下拉菜单一样」——
+透明底 + 箭头在工具条上仍读作「一行字」，类型/档位那两颗的盒子才是用户认得的「下拉」形状。
+
+**定型形状**：SaveLocationPath 的 ControlSurface 换 ComboBox 同一套标准底取值
+（fill buttonDefaultBg / fillHover buttonDefaultBgHover / fillActive buttonDefaultBgActive /
+edge buttonDefaultBorder / cornerRadius radiusMd），左右 padding space2（箭头距右缘 space2，
+与 ComboBox indicator 同位），implicitHeight controlHeight；路径字色改 buttonDefaultFg
+（ComboBox 显示字同款，等宽 + ElideMiddle 保留），箭头 fgMuted；悬停走底纹提亮、
+聚焦走焦点环不改字色——状态语言整体从「链接」换成「下拉」，与邻居一致。
+菜单 / FolderDialog / notice 路由 / 全局状态 / 三处同步全不变。
+
+**测试**：契约改断言标准底四件（fill/edge/1px/radiusMd）+ 字色 buttonDefaultFg + 聚焦环不改字色；
+样张浅深两主题人审过（盒子与邻居同款）；全量 ctest 12/12。真窗口浅深两主题：盒子与类型/档位
+并排同款、hover 底纹、菜单两项、tooltip；本轮纯视觉改动，库目录未动（真实库只读经过），
+仅主题切换写 themeMode、验后复原，注册表与快照逐字一致。
+
+**三次形状演进的账**（grilling ④ 的 affordance 整包被用户验收两次推翻，如实记）：
+① 可点路径 + hover 变色 + tooltip（静置看不出可点）→ ② 下拉菜单 + 常驻箭头（透明底仍不够明显）
+→ ③ 标准底盒子（用户认得的形状）。教训：discoverability 的判据是用户静置一眼认不认得，
+不是 hover 之后有没有反馈；工具条上「长得像邻居」比「语义上正确」更先决。

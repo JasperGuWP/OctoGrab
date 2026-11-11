@@ -2,10 +2,11 @@ import QtQuick
 import QtQuick.Dialogs
 import QtQuick.Templates as T
 
-// 工具条「保存位置」下拉（ui.md 屏幕骨架 12，票 19 建、同日用户验收反馈改下拉菜单）：
-// 路径 + 常驻下拉箭头，点击 / Enter / 空格就地展开菜单（换目录… / 打开库目录）。
-// 改下拉的理由：纯路径静置时与只读文本一模一样，用户找不到入口；箭头是「这一格能点」
-// 的常驻提示（与 ProvenanceBadge 的箭头同一条理由），菜单把「换目录」摆成看得见的选项。
+// 工具条「保存位置」下拉（ui.md 屏幕骨架 12，票 19 建、同日用户两次验收反馈定型）：
+// 标准底盒子与类型/档位两颗下拉同款（buttonDefaultBg + 1px buttonDefaultBorder + radiusMd，
+// 悬停底纹），路径等宽中间省略 + 常驻下拉箭头，点击 / Enter / 空格就地展开菜单
+// （换目录… / 打开库目录）。两次反馈的账：纯路径静置与只读文本无异→加箭头改下拉；
+// 透明底加箭头仍不够明显→「像旁边两个下拉菜单一样」，盒子照 ComboBox 的标准底。
 // 换目录走与设置页同一个 FolderDialog 语义，改同一份全局状态（QSettings library/directory）；
 // 主窗与解析窗各摆一份，镜像关系与类型/档位两颗下拉相同（ADR-0011 的「只读」条款随票 19 修订）。
 //
@@ -20,8 +21,10 @@ T.AbstractButton {
     readonly property alias menu: locationMenu
 
     text: session ? session.libraryDirectory : ""
-    implicitHeight: Theme.hitAreaToolbar
-    padding: 0
+    implicitHeight: Theme.controlHeight
+    leftPadding: Theme.space2
+    rightPadding: Theme.space2
+    verticalPadding: 0
 
     onClicked: locationMenu.open()
 
@@ -36,11 +39,11 @@ T.AbstractButton {
         Text {
             id: pathText
 
-            // Row 不自动拉伸：路径宽 = 格宽 - 箭头 - 间距，中间省略才有的放矢。
-            width: control.width - chevronGlyph.width - parent.spacing
+            // Row 不自动拉伸：路径宽 = 内容区宽 - 箭头 - 间距，中间省略才有的放矢。
+            width: parent.width - chevronGlyph.width - parent.spacing
             height: control.height
             text: control.text
-            color: control.hovered || control.visualFocus ? Theme.accentFg : Theme.fgMuted
+            color: control.enabled ? Theme.buttonDefaultFg : Theme.fgDisabled
             font.family: Theme.fontFamilyMono
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
@@ -58,20 +61,20 @@ T.AbstractButton {
 
             height: control.height
             text: Theme.iconChevronDown
-            color: control.hovered || control.visualFocus ? Theme.accentFg : Theme.fgMuted
+            color: control.enabled ? Theme.fgMuted : Theme.fgDisabled
             font.family: Theme.fontFamilyIcon
             font.pixelSize: Theme.fontSizeMeta
             verticalAlignment: Text.AlignVCenter
         }
     }
 
+    // 与 ComboBox 同一套标准底取值：旁边两颗下拉长什么样，这颗就长什么样。
     background: ControlSurface {
-        cornerRadius: Theme.radiusSm
-        fill: Theme.transparent
-        // 悬停已经由文字变色表达，底不再叠一层，免得双重强调。
-        fillHover: Theme.transparent
-        fillActive: Theme.buttonInvisibleBgActive
-        edge: Theme.borderTransparent
+        cornerRadius: Theme.radiusMd
+        fill: Theme.buttonDefaultBg
+        fillHover: Theme.buttonDefaultBgHover
+        fillActive: Theme.buttonDefaultBgActive
+        edge: Theme.buttonDefaultBorder
         hovered: control.hovered
         pressed: control.down
         interactive: control.enabled

@@ -543,17 +543,23 @@ TestCase {
         verify(toolTipDemo.exit !== null)
     }
 
-    // 可点路径（票 19，同日用户反馈改下拉菜单）：静置 fg.muted、等宽、中间省略，
-    // 常驻下拉箭头（静置就要看得出「这一格能点」）；键盘聚焦变 accent.fg（链接语义）
-    // 且焦点环显形。hover 那一格只读、归样张与真窗口（与 test_control_states_are_wired 同一条分工）。
+    // 保存位置下拉（票 19，用户两次验收反馈后定型）：标准底盒子与类型/档位两颗下拉同款
+    // （buttonDefaultBg + 1px buttonDefaultBorder + radiusMd），路径等宽中间省略 + 常驻箭头；
+    // 聚焦走焦点环不改字色（与 ComboBox 同款状态语言）。hover 底纹只读、归样张与真窗口。
     function test_save_location_path_states() {
         compare(savePath.text, fakeSession.libraryDirectory)
         compare(savePath.implicitHeight, Theme.hitAreaToolbar)
         // forceActiveFocus 绕过 focusPolicy，验不了 Tab 可达性；这条直接钉住它。
         verify(savePath.activeFocusOnTab, "路径必须能 Tab 聚焦")
 
+        var surface = savePath.background
+        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg))
+        verify(Qt.colorEqual(surface.border.color, Theme.buttonDefaultBorder))
+        compare(surface.border.width, Theme.borderWidth)
+        compare(surface.radius, Theme.radiusMd)
+
         var label = savePath.pathLabel
-        verify(Qt.colorEqual(label.color, Theme.fgMuted))
+        verify(Qt.colorEqual(label.color, Theme.buttonDefaultFg))
         compare(label.font.family, Theme.fontFamilyMono)
         compare(label.elide, Text.ElideMiddle)
 
@@ -563,15 +569,12 @@ TestCase {
 
         savePath.forceActiveFocus(Qt.TabFocusReason)
         tryVerify(function () { return savePath.visualFocus })
-        verify(Qt.colorEqual(label.color, Theme.accentFg), "聚焦时路径要变链接色")
-        verify(Qt.colorEqual(savePath.chevron.color, Theme.accentFg))
-        var surface = savePath.background
         tryVerify(function () { return surface.ring.opacity === 1 })
         compare(surface.ring.border.width, Theme.focusRingWidth)
+        verify(Qt.colorEqual(label.color, Theme.buttonDefaultFg), "聚焦走焦点环，不改字色")
 
         savePath.focus = false
         tryVerify(function () { return !savePath.visualFocus })
-        verify(Qt.colorEqual(label.color, Theme.fgMuted))
         tryVerify(function () { return surface.ring.opacity === 0 })
     }
 
