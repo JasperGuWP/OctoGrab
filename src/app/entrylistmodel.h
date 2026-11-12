@@ -67,6 +67,10 @@ public:
     // 界面上两种都显示成「排队中…」的禁用按钮；进度事件一到就提成下载中。
     static inline const QString stateQueued = QStringLiteral("queued");
     static inline const QString stateDownloading = QStringLiteral("downloading");
+    // 转换两态（票 22，ADR-0014）：下载完成、产物进了转换队列（等待转换），
+    // 与正在转换（进度条复用，百分比来自 ffmpeg -progress）。入库后由库行接手。
+    static inline const QString stateWaitingConvert = QStringLiteral("waitingConvert");
+    static inline const QString stateConverting = QStringLiteral("converting");
     static inline const QString stateLibrary = QStringLiteral("library");
     // 回退穷尽之后的失败态。它与「取消」不是一回事（ui.md：取消不是失败，不标红），
     // 也与下载中不是一回事——票 02 留下的「失败行永远停在下载中」就是这个态补上的。
@@ -115,6 +119,10 @@ public:
     // 否则那一下之后还能再点一次、把同一条排两遍队。
     void markQueued(int row);
     void applyProgress(const DownloadProgress &progress);
+    // 转换两态（票 22）：下载收尾、产物进转换队列 → 等待转换；ffmpeg 开工 → 转换中。
+    // percent 0–99 画进度条；-1 = 探不到时长，只显「转换中…」不显百分比。
+    void applyConversionQueued(const QString &platform, const QString &contentId);
+    void applyConversionProgress(const QString &platform, const QString &contentId, int percent);
     // 回退穷尽之后的失败：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级：内联）。
     void applyFailure(const DownloadFailure &failure);
     // 这一行的下载已经收尾、而它不会变成库行（票 17：直投的占位行在 run 结束时消失）。
@@ -207,6 +215,12 @@ private:
     QList<int> visibleSourceRows() const;
     void applyFilter();
     int sourceRowFor(const QString &platform, const QString &contentId) const;
+    // 转换两态共用的落行形状：认行、库行不收、改态、刷可见行与勾选面。
+    void applyConversionState(const QString &platform,
+                              const QString &contentId,
+                              const QString &state,
+                              double progress,
+                              bool clearFailureReason);
     int visibleRowFor(int sourceRow) const;
     static std::optional<Provenance> displayedProvenance(const Row &row);
     // 这一行用户换选过的后端（覆盖）。没换选、或这一行压根没有候选（已入库的条目）

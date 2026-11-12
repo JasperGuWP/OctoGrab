@@ -84,10 +84,10 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        // ---- 工具条：类型 / 档位 / 保存位置 ----
+        // ---- 工具条：类型 / 档位 / 格式 / 保存位置 ----
         //
-        // 两颗下拉与主工具条绑同一份全局状态（一份状态、两个视图，任一侧改另一侧跟着变）——
-        // 批量不是另一套参数。保存位置可点换目录（票 19），与主工具条镜像。
+        // 三颗下拉与主工具条绑同一份全局状态（一份状态、两个视图，任一侧改另一侧跟着变）——
+        // 批量不是另一套参数。保存位置可点换目录（票 19），格式两维子菜单（票 22），均与主工具条镜像。
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
@@ -128,6 +128,23 @@ Window {
                     reasons: session.qualityReasons
                     selected: session.qualityTierIndex
                     onChosen: function (index) { session.setQualityTier(index) }
+                }
+
+                // 格式下拉（票 22）：与主工具条镜像，同一份全局状态。
+                MetaLabel {
+                    text: qsTr("格式")
+                    Layout.leftMargin: Theme.space3
+                }
+
+                FormatSelect {
+                    containerLabels: session.formatContainerLabels
+                    codecLabels: session.formatCodecLabels
+                    containerIndex: session.formatContainerIndex
+                    codecIndex: session.formatCodecIndex
+                    summary: session.formatSummary
+                    disabledReason: session.formatEnabled ? "" : session.formatReason
+                    onContainerChosen: function (index) { session.setFormatContainer(index) }
+                    onCodecChosen: function (index) { session.setFormatCodec(index) }
                 }
 
                 MetaLabel {

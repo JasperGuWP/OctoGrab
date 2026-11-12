@@ -1007,6 +1007,135 @@ TestCase {
         text: "点击更换保存目录"
     }
 
+    // 票 22 的样张：格式盒子三态（保持原样 / 已选目标 / ffmpeg 缺失灰掉）与转换两态的行。
+    // 子菜单弹出层单独抓整窗（它挂在 Overlay 上）。
+    Column {
+        id: ticket22Demos
+        x: -3500
+        y: 320
+        spacing: Theme.space3
+
+        Strip {
+            width: formatRestRow.implicitWidth + Theme.space4 * 2
+            height: formatRestRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: formatRestRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    id: formatRestDemo
+                    containerLabels: ["保持原样", "MP4", "MKV"]
+                    codecLabels: ["跟随源", "H.264", "H.265"]
+                    containerIndex: 0
+                    codecIndex: 0
+                    summary: "保持原样"
+                }
+            }
+        }
+
+        Strip {
+            width: formatSelectedRow.implicitWidth + Theme.space4 * 2
+            height: formatSelectedRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: formatSelectedRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    id: formatSelectedDemo
+                    containerLabels: ["保持原样", "MP4", "MKV"]
+                    codecLabels: ["跟随源", "H.264", "H.265"]
+                    containerIndex: 1
+                    codecIndex: 2
+                    summary: "MP4 · H.265"
+                }
+            }
+        }
+
+        Strip {
+            width: formatDisabledRow.implicitWidth + Theme.space4 * 2
+            height: formatDisabledRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: formatDisabledRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    id: formatDisabledDemo
+                    containerLabels: ["保持原样", "MP4", "MKV"]
+                    codecLabels: ["跟随源", "H.264", "H.265"]
+                    containerIndex: 1
+                    codecIndex: 2
+                    summary: "MP4 · H.265"
+                    disabledReason: "缺少 ffmpeg"
+                }
+            }
+        }
+
+        Strip {
+            width: 680
+            height: Theme.entryRowHeight + Theme.space3 * 2
+
+            EntryRow {
+                anchors.centerIn: parent
+                width: 640
+                downloadState: "waitingConvert"
+                title: "等待转换的条目"
+                author: "作者"
+                backendName: "yt-dlp"
+            }
+        }
+
+        Strip {
+            width: 680
+            height: Theme.entryRowHeight + Theme.space3 * 2
+
+            EntryRow {
+                anchors.centerIn: parent
+                width: 640
+                downloadState: "converting"
+                progress: 0.42
+                title: "转换中的条目"
+                author: "作者"
+                backendName: "yt-dlp"
+            }
+        }
+
+        Strip {
+            width: 680
+            height: Theme.entryRowHeight + Theme.space3 * 2
+
+            EntryRow {
+                anchors.centerIn: parent
+                width: 640
+                downloadState: "converting"
+                progress: -1
+                title: "探不到时长的条目"
+                author: "作者"
+                backendName: "yt-dlp"
+            }
+        }
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -1126,6 +1255,19 @@ TestCase {
             pathRestDemo.menu.close()
             wait(300)
 
+            // 票 22：格式盒子三态与转换行整列；子菜单弹出层单独抓整窗
+            //（父 Menu 开着、子 Menu 也开着，两级一起才看得出形状）。
+            grabItem(ticket22Demos, "ticket22-controls-" + schemes[s].name + ".png")
+
+            formatRestDemo.menu.open()
+            wait(500)
+            formatRestDemo.menu.itemAt(0).subMenu.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem, "ticket22-menu-" + schemes[s].name + ".png")
+            formatRestDemo.menu.itemAt(0).subMenu.close()
+            formatRestDemo.menu.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1145,11 +1287,11 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 34  // 每主题十七张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 38  // 每主题十九张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
-                           // 票 19 保存位置菜单弹出层、列位对齐样张
+                           // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

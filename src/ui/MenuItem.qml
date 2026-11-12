@@ -21,13 +21,20 @@ Basic.MenuItem {
     // 可勾选的项给勾留出一格左边距：勾画在这段里，文字从它之后起，
     // 于是一组里勾与不勾的项文字左边界对齐。
     leftPadding: Theme.space2 + (control.checkable ? Theme.indicatorSize : 0)
-    rightPadding: Theme.space2
+    // 带子菜单的项（票 22）给右箭头留一格：文字在箭头左边省略，不压到箭头上。
+    // 认 subMenu 不认 menu：menu 是「装着这一项的那个菜单」，每一项都有；
+    // subMenu 才是「这一项展开的子菜单」（Menu 的 contentData 收到子 Menu 时挂上）。
+    rightPadding: Theme.space2 + (control.subMenu ? Theme.indicatorSize + Theme.space1 : 0)
     verticalPadding: Theme.space1
     spacing: Theme.space2
 
     font.pixelSize: Theme.fontSizeBody
     font.weight: Theme.fontWeightRegular
     font.contextFontMerging: true
+
+    // Basic 默认的箭头 indicator 是 palette 配色的 png（与 Theme 两套来源），且与下面
+    // 自补的 E76C 箭头叠成双箭头（票 22 真窗口抓到）：置空，箭头只走 background 里那枚。
+    arrow: Item {}
 
     contentItem: Text {
         text: control.text
@@ -78,5 +85,19 @@ Basic.MenuItem {
         }
 
         readonly property alias overlay: menuOverlay
+
+        // 子菜单箭头（票 22）：Basic 的默认箭头 indicator 被上面的勾覆写占了，这里自己
+        // 补一个右向箭头，只在带子菜单的项上画（subMenu 非空）。
+        // 画在 background 里：contentItem 的文字按 rightPadding 让位，不会压到它。
+        Text {
+            visible: control.subMenu !== null
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.space2
+            anchors.verticalCenter: parent.verticalCenter
+            text: Theme.iconChevronRight
+            font.family: Theme.fontFamilyIcon
+            font.pixelSize: Theme.fontSizeMeta
+            color: control.enabled ? Theme.fgMuted : Theme.fgDisabled
+        }
     }
 }

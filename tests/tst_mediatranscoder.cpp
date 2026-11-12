@@ -1,0 +1,470 @@
+#include <QtTest>
+
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+
+#include <core/format.h>
+#include <core/mediatranscoder.h>
+
+using namespace octograb;
+
+// 格式转换器（票 22，ADR-0014）：判定矩阵、命令形状、进度解析是纯函数；
+// 队列那半边（串行、超时、失败保留原文件、进度百分比）起真进程跑，进程是
+// fakeffmpeg 拷出来的假 ffmpeg/ffprobe（环境变量指挥），不依赖托管 ffmpeg。
+class TstMediaTranscoder : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void keepContainerNeverConverts();
+    void matchingCodecAndContainerIsUntouched();
+    void containerOnlyDifferenceIsRemux();
+    void codecDifferenceIsTranscode();
+    void probeNamesMatchHevcNotH265();
+    void failedProbeFallsBackToTranscode();
+    void remuxCommandIsPureStreamCopy();
+    void transcodeCommandShape();
+    void audioCopyMatrix();
+    void probeCommandAsksJson();
+    void progressParsing();
+    void formatNamesRoundTrip();
+    void convertsAnythingFollowsContainer();
+    void parseProbeSkipsAttachedPicAndMapsContainer();
+    void serialQueueRunsOneAtATime();
+    void timeoutKillsJobAndQueueContinues();
+    void failureRemovesHalfProductKeepsOriginal();
+    void successReplacesOriginalAndReportsProgress();
+    void untouchedNeverStartsFfmpeg();
+    void probedContainerBeatsFileSuffix();
+    void remuxReportsProgressToo();
+    void ffmpegLossEmitsFinishedForWholeQueue();
+
+private:
+    // 假 ffmpeg/ffprobe 夹具：临时目录里拷两个名字，输入文件与日志/闸门路径都备齐。
+    struct FakeBin
+    {
+        FakeBin()
+        {
+            const QDir source(QStringLiteral(OCTOGRAB_FAKEFFMPEG_DIR));
+            QFile::copy(source.filePath(QStringLiteral("fakeffmpeg.exe")),
+                        dir.filePath(QStringLiteral("ffmpeg.exe")));
+            QFile::copy(source.filePath(QStringLiteral("fakeffmpeg.exe")),
+                        dir.filePath(QStringLiteral("ffprobe.exe")));
+        }
+
+        QString ffmpegPath() const { return dir.filePath(QStringLiteral("ffmpeg.exe")); }
+        QString plant(const QString &name)
+        {
+            const QString path = dir.filePath(name);
+            QFile file(path);
+            file.open(QIODevice::WriteOnly);
+            file.write("source bytes");
+            file.close();
+            return path;
+        }
+        QString logPath() const { return dir.filePath(QStringLiteral("ffmpeg.log")); }
+        QString gatePath() const { return dir.filePath(QStringLiteral("gate")); }
+        QString readLog() const
+        {
+            QFile file(logPath());
+            file.open(QIODevice::ReadOnly);
+            return QString::fromUtf8(file.readAll());
+        }
+
+        QTemporaryDir dir;
+    };
+
+    static ConversionJob job(const QString &input, const FormatSelection &format)
+    {
+        return ConversionJob{input, QStringLiteral("youtube"), QStringLiteral("id"), format};
+    }
+    static void setProbeJson(const QByteArray &json) { qputenv("OCTOGRAB_FAKEPROBE_JSON", json); }
+    static QByteArray probeJson(const QByteArray &videoCodec,
+                                const QByteArray &formatName,
+                                bool attachedPicFirst = false)
+    {
+        QByteArray streams = "\"streams\":[";
+        if (attachedPicFirst)
+            streams += "{\"codec_type\":\"video\",\"codec_name\":\"mjpeg\","
+                       "\"disposition\":{\"attached_pic\":1}},";
+        streams += "{\"codec_type\":\"video\",\"codec_name\":\"" + videoCodec + "\"},"
+                   "{\"codec_type\":\"audio\",\"codec_name\":\"aac\"}";
+        return "{" + streams + "],\"format\":{\"duration\":\"10.0\",\"format_name\":\""
+               + formatName + "\"}}";
+    }
+};
+
+void TstMediaTranscoder::keepContainerNeverConverts()
+{
+    FormatSelection format;
+    format.codec = VideoCodec::H264;
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), format),
+             ConversionMode::Untouched);
+}
+
+void TstMediaTranscoder::matchingCodecAndContainerIsUntouched()
+{
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), format),
+             ConversionMode::Untouched);
+    // 跟随源 + 封装已符：也不动。
+    const FormatSelection source{ContainerFormat::Mkv, VideoCodec::Source};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("av1"), QStringLiteral("mkv"), source),
+             ConversionMode::Untouched);
+}
+
+void TstMediaTranscoder::containerOnlyDifferenceIsRemux()
+{
+    // 编码已符（或跟随源）、封装不符 → 流复制转封装。
+    const FormatSelection h264{ContainerFormat::Mkv, VideoCodec::H264};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), h264),
+             ConversionMode::Remux);
+    const FormatSelection source{ContainerFormat::Mp4, VideoCodec::Source};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("vp9"), QStringLiteral("webm"), source),
+             ConversionMode::Remux);
+}
+
+void TstMediaTranscoder::codecDifferenceIsTranscode()
+{
+    const FormatSelection h265{ContainerFormat::Mp4, VideoCodec::H265};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), h265),
+             ConversionMode::Transcode);
+    // 封装也不符时编码不符照样转码（不是转封装）。
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mkv"), h265),
+             ConversionMode::Transcode);
+}
+
+void TstMediaTranscoder::probeNamesMatchHevcNotH265()
+{
+    // ffprobe 报 hevc 而不是 h265：目标 H.265 要认得探针名，否则白转一道。
+    const FormatSelection h265{ContainerFormat::Mp4, VideoCodec::H265};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("hevc"), QStringLiteral("mp4"), h265),
+             ConversionMode::Untouched);
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h265"), QStringLiteral("mp4"), h265),
+             ConversionMode::Transcode);
+}
+
+void TstMediaTranscoder::failedProbeFallsBackToTranscode()
+{
+    // 探针失败 → 源编码空串：不匹配任何目标编码，落转码（保守路）。
+    const FormatSelection h264{ContainerFormat::Mp4, VideoCodec::H264};
+    QCOMPARE(MediaTranscoder::modeFor(QString(), QStringLiteral("mp4"), h264),
+             ConversionMode::Transcode);
+    // 跟随源例外：本来就只转封装，探针失败也照转（转不了再走失败路）。
+    const FormatSelection source{ContainerFormat::Mkv, VideoCodec::Source};
+    QCOMPARE(MediaTranscoder::modeFor(QString(), QStringLiteral("mp4"), source),
+             ConversionMode::Remux);
+}
+
+void TstMediaTranscoder::remuxCommandIsPureStreamCopy()
+{
+    const QStringList args =
+        MediaTranscoder::remuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.mkv"));
+    QCOMPARE(args.first(), QStringLiteral("-nostdin"));
+    QVERIFY(args.contains(QStringLiteral("-y")));
+    const int copy = args.indexOf(QStringLiteral("-c"));
+    QVERIFY(copy >= 0);
+    QCOMPARE(args.at(copy + 1), QStringLiteral("copy"));
+    // 转封装也报百分比（行显「转换中 x%」，与转码同一条进度路）。
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-progress")) + 1), QStringLiteral("pipe:1"));
+    QCOMPARE(args.last(), QStringLiteral("out.mkv"));
+    QVERIFY(args.indexOf(QStringLiteral("in.mp4")) >= 0);
+}
+
+void TstMediaTranscoder::transcodeCommandShape()
+{
+    const QStringList x264 = MediaTranscoder::transcodeArguments(
+        QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), VideoCodec::H264, true);
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-c:v")) + 1), QStringLiteral("libx264"));
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-crf")) + 1), QStringLiteral("18"));
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-preset")) + 1), QStringLiteral("medium"));
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-pix_fmt")) + 1), QStringLiteral("yuv420p"));
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-progress")) + 1), QStringLiteral("pipe:1"));
+    QCOMPARE(x264.at(x264.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("copy"));
+    QCOMPARE(x264.last(), QStringLiteral("out.mp4"));
+
+    const QStringList x265 = MediaTranscoder::transcodeArguments(
+        QStringLiteral("in.mp4"), QStringLiteral("out.mkv"), VideoCodec::H265, false);
+    QCOMPARE(x265.at(x265.indexOf(QStringLiteral("-c:v")) + 1), QStringLiteral("libx265"));
+    QCOMPARE(x265.at(x265.indexOf(QStringLiteral("-crf")) + 1), QStringLiteral("23"));
+    QCOMPARE(x265.at(x265.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("aac"));
+    QCOMPARE(x265.at(x265.indexOf(QStringLiteral("-b:a")) + 1), QStringLiteral("192k"));
+}
+
+void TstMediaTranscoder::audioCopyMatrix()
+{
+    // MKV 几乎全收。
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mkv, QStringLiteral("vorbis")));
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mkv, QStringLiteral("aac")));
+    // MP4 只收常见几种。
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QStringLiteral("aac")));
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QStringLiteral("mp3")));
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QStringLiteral("opus")));
+    QVERIFY(!MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QStringLiteral("vorbis")));
+    QVERIFY(!MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QStringLiteral("wmav2")));
+    // 没有音频流：copy 无害。
+    QVERIFY(MediaTranscoder::audioCopyable(ContainerFormat::Mp4, QString()));
+}
+
+void TstMediaTranscoder::probeCommandAsksJson()
+{
+    const QStringList args = MediaTranscoder::probeArguments(QStringLiteral("in.mp4"));
+    QCOMPARE(args.first(), QStringLiteral("-v"));
+    QVERIFY(args.contains(QStringLiteral("json")));
+    QVERIFY(args.contains(
+        QStringLiteral("stream=codec_type,codec_name,disposition:format=duration,format_name")));
+    QCOMPARE(args.last(), QStringLiteral("in.mp4"));
+}
+
+void TstMediaTranscoder::progressParsing()
+{
+    const QByteArray block = "frame=123\nfps=30\nout_time_us=4100000\nprogress=continue";
+    QCOMPARE(MediaTranscoder::parseProgressUs(block), qint64{4100000});
+    QCOMPARE(MediaTranscoder::parseProgressUs(QByteArray("frame=1\nprogress=continue")),
+             qint64{-1});
+    QCOMPARE(MediaTranscoder::parseProgressUs(QByteArray("out_time_us=abc\nprogress=end")),
+             qint64{-1});
+    // 最后一块没有换行收尾也认。
+    QCOMPARE(MediaTranscoder::parseProgressUs(QByteArray("out_time_us=999")), qint64{999});
+}
+
+void TstMediaTranscoder::formatNamesRoundTrip()
+{
+    // 存名字不存下标（照 tier.h 先例）：名字 ↔ 枚举两个方向都认得，认不出的不猜。
+    for (const ContainerFormat container :
+         {ContainerFormat::Keep, ContainerFormat::Mp4, ContainerFormat::Mkv}) {
+        QCOMPARE(containerFormatForName(containerFormatName(container)), container);
+    }
+    for (const VideoCodec codec : {VideoCodec::Source, VideoCodec::H264, VideoCodec::H265}) {
+        QCOMPARE(videoCodecForName(videoCodecName(codec)), codec);
+    }
+    QVERIFY(!containerFormatForName(QStringLiteral("webm")).has_value());
+    QVERIFY(!videoCodecForName(QStringLiteral("av1")).has_value());
+    QCOMPARE(containerSuffix(ContainerFormat::Mp4), QStringLiteral("mp4"));
+    QCOMPARE(containerSuffix(ContainerFormat::Mkv), QStringLiteral("mkv"));
+    QCOMPARE(codecProbeName(VideoCodec::H265), QStringLiteral("hevc"));
+}
+
+void TstMediaTranscoder::convertsAnythingFollowsContainer()
+{
+    QVERIFY(!convertsAnything(FormatSelection{}));
+    FormatSelection codecOnly;
+    codecOnly.codec = VideoCodec::H265;
+    QVERIFY(!convertsAnything(codecOnly));
+    QVERIFY(convertsAnything(FormatSelection{ContainerFormat::Mp4, VideoCodec::Source}));
+}
+
+void TstMediaTranscoder::parseProbeSkipsAttachedPicAndMapsContainer()
+{
+    // 内嵌封面（attached_pic 的 mjpeg 流）排在真视频流前面也不能认它当源编码。
+    const MediaTranscoder::ProbeInfo info =
+        MediaTranscoder::parseProbe(probeJson("h264", "matroska", true));
+    QCOMPARE(info.videoCodec, QStringLiteral("h264"));
+    QCOMPARE(info.audioCodec, QStringLiteral("aac"));
+    QCOMPARE(info.containerSuffix, QStringLiteral("mkv"));
+    QCOMPARE(info.durationSeconds, 10.0);
+    // mov 与 mp4 同质；认不出的名字原样返回（与目标后缀比不上自然判不符）。
+    QCOMPARE(MediaTranscoder::parseProbe(probeJson("h264", "mov")).containerSuffix,
+             QStringLiteral("mp4"));
+    QCOMPARE(MediaTranscoder::parseProbe(probeJson("h264", "avi")).containerSuffix,
+             QStringLiteral("avi"));
+}
+
+void TstMediaTranscoder::serialQueueRunsOneAtATime()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "gate");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    qputenv("OCTOGRAB_FAKEFFMPEG_GATE", bin.gatePath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString a = bin.plant(QStringLiteral("a.mp4"));
+    const QString b = bin.plant(QStringLiteral("b.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    const FormatSelection format{ContainerFormat::Mkv, VideoCodec::H264};
+    transcoder.enqueue(job(a, format));
+    transcoder.enqueue(job(b, format));
+
+    // 第一条在飞（gate 挡着）时第二条不许起进程。
+    QTRY_VERIFY(bin.readLog().contains(a));
+    QVERIFY(!bin.readLog().contains(b));
+    QFile gate(bin.gatePath());
+    QVERIFY(gate.open(QIODevice::WriteOnly));
+    gate.close();
+    QTRY_COMPARE(finished.size(), 2);
+    QVERIFY(finished.at(0).at(2).toBool());
+    QVERIFY(finished.at(1).at(2).toBool());
+    const QString log = bin.readLog();
+    QVERIFY(log.indexOf(a) < log.indexOf(b));
+}
+
+void TstMediaTranscoder::timeoutKillsJobAndQueueContinues()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "hang");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString input = bin.plant(QStringLiteral("slow.mp4"));
+
+    MediaTranscoder transcoder(nullptr, 300);
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    transcoder.enqueue(job(input, FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), false);
+    QCOMPARE(finished.at(0).at(1).toString(), input);
+    QVERIFY(QFileInfo::exists(input));
+    QVERIFY(!QFileInfo::exists(input + QStringLiteral(".conv.mp4")));
+
+    // 超时不挡后面：下一条照常跑完。
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    const QString next = bin.plant(QStringLiteral("next.mp4"));
+    transcoder.enqueue(job(next, FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}));
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(1).at(2).toBool(), true);
+}
+
+void TstMediaTranscoder::failureRemovesHalfProductKeepsOriginal()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "fail");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString input = bin.plant(QStringLiteral("bad.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    transcoder.enqueue(job(input, FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), false);
+    QCOMPARE(finished.at(0).at(1).toString(), input);
+    QVERIFY(QFileInfo::exists(input));
+    QVERIFY(!QFileInfo::exists(input + QStringLiteral(".conv.mp4")));
+}
+
+void TstMediaTranscoder::successReplacesOriginalAndReportsProgress()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString input = bin.plant(QStringLiteral("good.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    QSignalSpy progressed(&transcoder, &MediaTranscoder::progressed);
+    transcoder.enqueue(job(input, FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), true);
+    const QString output = input + QStringLiteral(".conv.mp4");
+    QCOMPARE(finished.at(0).at(1).toString(), output);
+    QVERIFY(QFileInfo::exists(output));
+    QVERIFY(!QFileInfo::exists(input));
+    // 探针时长 10s、假 ffmpeg 报 5s → 50%。
+    bool sawHalf = false;
+    for (const QList<QVariant> &call : progressed)
+        sawHalf |= call.at(2).toInt() == 50;
+    QVERIFY(sawHalf);
+}
+
+void TstMediaTranscoder::untouchedNeverStartsFfmpeg()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    // 内嵌封面排前面：源编码仍该认 h264，判不动，ffmpeg 一次都不起。
+    setProbeJson(probeJson("h264", "mp4", true));
+    const QString input = bin.plant(QStringLiteral("already.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    transcoder.enqueue(job(input, FormatSelection{ContainerFormat::Mp4, VideoCodec::H264}));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), true);
+    QCOMPARE(finished.at(0).at(1).toString(), input);
+    QVERIFY(QFileInfo::exists(input));
+    QVERIFY(!QFileInfo::exists(bin.logPath()));
+}
+
+void TstMediaTranscoder::probedContainerBeatsFileSuffix()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    // 扩展名 mp4 但探针说 matroska：目标 mkv + 编码已符 → 不动（按扩展名会白转封装）。
+    setProbeJson(probeJson("h264", "matroska"));
+    const QString mislabeled = bin.plant(QStringLiteral("mislabeled.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    transcoder.enqueue(job(mislabeled, FormatSelection{ContainerFormat::Mkv, VideoCodec::H264}));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(1).toString(), mislabeled);
+    QVERIFY(!QFileInfo::exists(bin.logPath()));
+
+    // 反过来：扩展名 mkv 但探针说 mov → 封装不符，转封装真起进程。
+    setProbeJson(probeJson("h264", "mov"));
+    const QString other = bin.plant(QStringLiteral("other.mkv"));
+    transcoder.enqueue(job(other, FormatSelection{ContainerFormat::Mkv, VideoCodec::H264}));
+    QTRY_COMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(1).at(2).toBool(), true);
+    QVERIFY(bin.readLog().contains(QStringLiteral("-c copy")));
+}
+
+void TstMediaTranscoder::remuxReportsProgressToo()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString input = bin.plant(QStringLiteral("remux.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    QSignalSpy progressed(&transcoder, &MediaTranscoder::progressed);
+    transcoder.enqueue(job(input, FormatSelection{ContainerFormat::Mkv, VideoCodec::H264}));
+    QTRY_COMPARE(finished.size(), 1);
+    QVERIFY(bin.readLog().contains(QStringLiteral("-progress pipe:1")));
+    bool sawHalf = false;
+    for (const QList<QVariant> &call : progressed)
+        sawHalf |= call.at(2).toInt() == 50;
+    QVERIFY(sawHalf);
+}
+
+void TstMediaTranscoder::ffmpegLossEmitsFinishedForWholeQueue()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "gate");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    qputenv("OCTOGRAB_FAKEFFMPEG_GATE", bin.gatePath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString a = bin.plant(QStringLiteral("a.mp4"));
+    const QString b = bin.plant(QStringLiteral("b.mp4"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    const FormatSelection format{ContainerFormat::Mkv, VideoCodec::H264};
+    transcoder.enqueue(job(a, format));
+    transcoder.enqueue(job(b, format));
+    QTRY_VERIFY(bin.readLog().contains(a));
+
+    // 同步收尾：在飞 + 排队各一条 finished(失败)，原文件都还在。
+    QVERIFY(transcoder.setFfmpegPath(QString()));
+    QCOMPARE(finished.size(), 2);
+    QCOMPARE(finished.at(0).at(2).toBool(), false);
+    QCOMPARE(finished.at(1).at(2).toBool(), false);
+    QVERIFY(QFileInfo::exists(a));
+    QVERIFY(QFileInfo::exists(b));
+}
+
+QTEST_GUILESS_MAIN(TstMediaTranscoder)
+#include "tst_mediatranscoder.moc"

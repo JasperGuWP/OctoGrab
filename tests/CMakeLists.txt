@@ -28,6 +28,32 @@ target_link_libraries(tst_coverfetcher PRIVATE
     octograb_core
 )
 
+# 格式转换器（票 22，ADR-0014）：判定矩阵与命令形状是纯函数；队列那半边（串行、
+# 超时、失败保留原文件、进度）起真进程跑——进程是 fakeffmpeg 拷出来的假 ffmpeg/ffprobe，
+# 不依赖本机装没装托管 ffmpeg。
+qt_add_executable(tst_mediatranscoder
+    tst_mediatranscoder.cpp
+)
+
+target_link_libraries(tst_mediatranscoder PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
+# 假 ffmpeg/ffprobe：一个可执行拷两个名字认角色，环境变量指挥行为（见 fakeffmpeg/main.cpp）。
+qt_add_executable(fakeffmpeg
+    fakeffmpeg/main.cpp
+)
+
+target_link_libraries(fakeffmpeg PRIVATE
+    Qt6::Core
+)
+
+add_dependencies(tst_mediatranscoder fakeffmpeg)
+target_compile_definitions(tst_mediatranscoder PRIVATE
+    OCTOGRAB_FAKEFFMPEG_DIR="$<TARGET_FILE_DIR:fakeffmpeg>"
+)
+
 # 录制 fixture 就地读取，不复制到构建目录：复制品会与仓库里的原件悄悄跑偏。
 target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
@@ -88,6 +114,8 @@ qt_add_executable(tst_entrylist
     ${CMAKE_SOURCE_DIR}/src/app/entrylistmodel.h
     ${CMAKE_SOURCE_DIR}/src/app/tierchoices.cpp
     ${CMAKE_SOURCE_DIR}/src/app/tierchoices.h
+    ${CMAKE_SOURCE_DIR}/src/app/formatchoices.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/formatchoices.h
 )
 
 target_include_directories(tst_entrylist PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
@@ -168,7 +196,7 @@ target_link_libraries(tst_uifont PRIVATE
     Qt6::Gui
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

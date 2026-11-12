@@ -1,0 +1,193 @@
+import QtQuick
+import QtQuick.Templates as T
+import QtQuick.Window
+
+// 工具条「格式」下拉（票 22，ADR-0014）：标准底盒子与类型/档位两颗下拉同款
+//（buttonDefaultBg + 1px buttonDefaultBorder + radiusMd，悬停底纹），盒面显示当前选择
+// 摘要（「保持原样」/「MP4 · H.265」）+ 常驻下拉箭头，点击 / Enter / 空格就地展开菜单，
+// 菜单里两个子菜单：封装格式 ▸ / 编码格式 ▸（参考 4K Video Downloader 的形状，用户定案）。
+// 容器=保持原样时编码子菜单灰掉（没有目标容器，编码无从附着）；ffmpeg 缺失或类型=音频
+// 时整个盒子灰掉，tooltip 说原因（disabledReason 由会话叠好递进来）。
+//
+// 与 TierSelect 同一个分工：labels / 选中下标 / 摘要从外面喂，选择以信号递出去，
+// 这一层不认识会话也不认识后端——样张页喂假数据就能画。
+T.AbstractButton {
+    id: control
+
+    property var containerLabels: []
+    property var codecLabels: []
+    property int containerIndex: 0
+    property int codecIndex: 0
+    property string summary: ""
+    // 非空 = 盒子灰掉，tooltip 显示这句原因（与档位灰掉项的原因同一个模式）。
+    property string disabledReason: ""
+
+    // 灰掉语义走 interactive 而不是 enabled：disabled 项整棵子树收不到悬停事件
+    // （显式 enabled 的子层也逃不掉，实测），原因 tooltip 就永远出不来。盒子保持
+    // enabled，外观/点击/焦点全跟 interactive 走，悬停与 tooltip 才活得下来。
+    readonly property bool interactive: disabledReason.length === 0
+
+    signal containerChosen(int index)
+    signal codecChosen(int index)
+
+    readonly property alias summaryLabel: summaryText
+    readonly property alias chevron: chevronGlyph
+    readonly property alias menu: formatMenu
+    readonly property alias hintTooltip: hint
+
+    text: summary
+    focusPolicy: interactive ? Qt.StrongFocus : Qt.NoFocus
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
+    implicitHeight: Theme.controlHeight
+    leftPadding: Theme.space2
+    rightPadding: Theme.space2
+    verticalPadding: 0
+
+    onClicked: if (interactive) formatMenu.open()
+
+    // AbstractButton 只认空格不认回车（票 19 真窗口实测），契约承诺 Enter/空格都打开。
+    Keys.onReturnPressed: clicked()
+    Keys.onEnterPressed: clicked()
+
+    // contentItem 声明在 background 之前：Control 不按 z 排它的两部分（与 SaveLocationPath 同一条坑）。
+    contentItem: Row {
+        spacing: Theme.space1
+
+        Text {
+            id: summaryText
+
+            // Row 不自动拉伸：摘要宽 = 内容区宽 - 箭头 - 间距，省略才有的放矢。
+            width: parent.width - chevronGlyph.width - parent.spacing
+            height: control.height
+            text: control.text
+            color: control.interactive ? Theme.buttonDefaultFg : Theme.fgDisabled
+            font.pixelSize: Theme.fontSizeBody
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            elide: Text.ElideRight
+            verticalAlignment: Text.AlignVCenter
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightBody
+        }
+
+        Text {
+            id: chevronGlyph
+
+            height: control.height
+            text: Theme.iconChevronDown
+            color: control.interactive ? Theme.fgMuted : Theme.fgDisabled
+            font.family: Theme.fontFamilyIcon
+            font.pixelSize: Theme.fontSizeMeta
+            verticalAlignment: Text.AlignVCenter
+        }
+    }
+
+    // 与 ComboBox 同一套标准底取值：旁边两颗下拉长什么样，这颗就长什么样。
+    background: ControlSurface {
+        implicitWidth: Theme.controlImplicitWidth
+        implicitHeight: Theme.controlHeight
+        cornerRadius: Theme.radiusMd
+        fill: Theme.buttonDefaultBg
+        fillHover: Theme.buttonDefaultBgHover
+        fillActive: Theme.buttonDefaultBgActive
+        edge: Theme.buttonDefaultBorder
+        hovered: control.hovered && control.interactive
+        pressed: control.down
+        interactive: control.interactive
+        focused: control.visualFocus
+    }
+
+    HoverHandler {
+        cursorShape: control.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
+
+    // 弹层照 ComboBox 弹层契约（票 19 定案，SaveLocationPath 同款）：宽度铺满盒子、
+    // 左对齐、贴不下翻到上方、上下边距 space2、打开时第一项带默认高亮。
+    Menu {
+        id: formatMenu
+
+        readonly property real controlBottomInWindow: control.Window
+            ? control.mapToItem(control.Window.contentItem, 0, control.height).y : 0
+        readonly property bool fitsBelow: !control.Window
+            || controlBottomInWindow + Theme.space1 + height
+               <= control.Window.height - bottomMargin
+
+        width: control.width
+        x: 0
+        y: fitsBelow ? control.height + Theme.space1 : -height - Theme.space1
+        overlap: 0
+        topMargin: Theme.space2
+        bottomMargin: Theme.space2
+
+        onAboutToShow: currentIndex = 0
+
+        // 子菜单是父 Menu 的直接子项（Popup 不是 QQuickItem，Menu 的 contentData 收到
+        // 另一个 Menu 时会用 delegate 包一个 MenuItem 并把 subMenu 挂上去）；父项的文字
+        // 取自子菜单的 title，亮灰跟随子菜单的 enabled。不能把 Menu 写在 MenuItem 里面。
+        Menu {
+            title: qsTr("封装格式")
+
+            Repeater {
+                model: control.containerLabels
+
+                MenuItem {
+                    required property int index
+                    required property var modelData
+
+                    text: modelData
+                    checkable: true
+                    checked: control.containerIndex === index
+                    // 左边距走 MenuItem 默认（给勾留一格），不覆写——覆写成 space3
+                    // 会把勾的槽位挤掉，勾画到文字底下（票 22 样张人审抓到）。
+                    onTriggered: control.containerChosen(index)
+                }
+            }
+        }
+
+        Menu {
+            title: qsTr("编码格式")
+            // 容器=保持原样（下标 0）时编码无从附着，整条灰掉（票 22 定案）。
+            enabled: control.containerIndex !== 0
+
+            Repeater {
+                model: control.codecLabels
+
+                MenuItem {
+                    required property int index
+                    required property var modelData
+
+                    text: modelData
+                    checkable: true
+                    checked: control.codecIndex === index
+                    onTriggered: control.codecChosen(index)
+                }
+            }
+        }
+    }
+
+    ToolTip {
+        id: hint
+
+        text: control.interactive ? qsTr("点击打开格式菜单") : control.disabledReason
+        x: 0
+        y: control.height + Theme.space1
+    }
+
+    // 悬停半秒才出提示（平台惯例 500ms，与 SaveLocationPath 同款）。
+    Timer {
+        id: hintDelay
+
+        interval: 500
+        onTriggered: hint.visible = true
+    }
+
+    onHoveredChanged: {
+        if (hovered) {
+            hintDelay.restart()
+        } else {
+            hintDelay.stop()
+            hint.visible = false
+        }
+    }
+}

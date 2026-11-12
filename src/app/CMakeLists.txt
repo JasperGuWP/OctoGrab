@@ -22,8 +22,8 @@ qt_add_qml_module(octograb
         QtQuick.Dialogs
 )
 
-# EntryListModel、BackendStatusModel 与 tierchoices 不带任何 QML 宏，只依赖 QtCore，
-# 所以 tests/ 下的测试能把这些 .cpp 直接编进去，在无 GUI 的环境里跑。
+# EntryListModel、BackendStatusModel 与 tierchoices/formatchoices 不带任何 QML 宏，
+# 只依赖 QtCore，所以 tests/ 下的测试能把这些 .cpp 直接编进去，在无 GUI 的环境里跑。
 target_sources(octograb PRIVATE
     backendstatusmodel.h
     backendstatusmodel.cpp
@@ -33,6 +33,8 @@ target_sources(octograb PRIVATE
     fontsetup.cpp
     tierchoices.h
     tierchoices.cpp
+    formatchoices.h
+    formatchoices.cpp
 )
 
 target_link_libraries(octograb PRIVATE

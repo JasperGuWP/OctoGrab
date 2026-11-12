@@ -45,6 +45,59 @@ TestCase {
     }
     SaveLocationPath { id: savePath; session: fakeSession; width: 300 }
 
+    // 票 22 的两个新形状：FormatSelect（格式下拉，两维子菜单）与 MenuItem 的子菜单箭头。
+    // 喂假数据就能画（与 TierSelect 同一个分工：labels/下标从外面来，选择以信号递出去）。
+    FormatSelect {
+        id: formatSelect
+        containerLabels: ["保持原样", "MP4", "MKV"]
+        codecLabels: ["跟随源", "H.264", "H.265"]
+        containerIndex: 0
+        codecIndex: 0
+        summary: "保持原样"
+    }
+    // 子菜单夹具：子 Menu 是父 Menu 的直接子项（contentData 会用 delegate 包一个
+    // MenuItem 并挂 subMenu），父项文字取自子菜单 title。
+    Menu {
+        id: submenuHost
+        Menu {
+            title: "封装格式"
+            MenuItem { text: "MP4"; checkable: true; checked: true }
+        }
+    }
+    SignalSpy {
+        id: containerChoiceSpy
+        target: formatSelect
+        signalName: "containerChosen"
+    }
+
+    // 转换两态的行（票 22）：等待转换 / 转换中 x% / 转换中…（探不到时长）。
+    EntryRow {
+        id: convertRowWaiting
+        y: Theme.entryRowHeight * 3
+        width: 900
+        downloadState: "waitingConvert"
+        title: "等待转换的条目"
+        author: "作者"
+    }
+    EntryRow {
+        id: convertRowPercent
+        y: Theme.entryRowHeight * 4
+        width: 900
+        downloadState: "converting"
+        progress: 0.42
+        title: "转换中的条目"
+        author: "作者"
+    }
+    EntryRow {
+        id: convertRowIndeterminate
+        y: Theme.entryRowHeight * 5
+        width: 900
+        downloadState: "converting"
+        progress: -1
+        title: "探不到时长的条目"
+        author: "作者"
+    }
+
     // 列位对齐（2026-11-12 真窗口复审）：徽章簇钉在行右端，出处列若取自然宽会被
     // 后端名长短推着走，已处理徽章与数值列逐行漂移。三条不同后端的库行同宽同左边界，
     // 列位必须逐一对上；中间那条数值列整段为空（缺字段整段省略），占位也不许缩。
@@ -563,6 +616,7 @@ TestCase {
     // 谁改码点谁先改 ui.md 的表；字形对不对仍归样张人审（gallery/preview.qml）。
     function test_icon_codepoints_match_contract() {
         compare(Theme.iconChevronDown, "\ue70d")
+        compare(Theme.iconChevronRight, "\ue76c", "子菜单右箭头 E76C（票 22），字形经样张人审")
         compare(Theme.iconCheck, "\ue73e")
         compare(Theme.iconPlay, "\ue768")
         compare(Theme.iconDelete, "\ue74d")
@@ -706,5 +760,181 @@ TestCase {
         }
         verify(alignBadgeWorst.implicitWidth <= Theme.provenanceColumnWidth,
                "最长后端名 + 覆盖箭头 + 水印徽章装不进出处列宽")
+    }
+
+    // ---- 票 22：格式下拉与子菜单箭头 ----
+
+    // 按文字找可见的 Text（行内状态文案没有 alias，按内容认不靠子项下标）。
+    function findText(item, str) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            if (c.text !== undefined && c.text === str && c.visible)
+                return c
+            var deep = findText(c, str)
+            if (deep)
+                return deep
+        }
+        return null
+    }
+
+    // 按字形找 Text（子菜单箭头藏在 background 里，不靠子项下标）。
+    function findGlyph(item, glyph) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            if (c.text !== undefined && c.text === glyph)
+                return c
+            var deep = findGlyph(c, glyph)
+            if (deep)
+                return deep
+        }
+        return null
+    }
+
+    // 盒子与旁边两颗下拉同款标准底（ui.md：新控件照邻居形状做，静置一眼认得）。
+    // 单条测试中途失败也不把灰掉态/开着的菜单留给下一条（连锁红）。
+    function cleanup() {
+        formatSelect.disabledReason = ""
+        formatSelect.menu.close()
+        submenuHost.close()
+    }
+
+    function test_format_select_box_shape() {
+        compare(formatSelect.implicitHeight, Theme.controlHeight)
+        compare(formatSelect.implicitWidth, Theme.controlImplicitWidth)
+        verify(formatSelect.activeFocusOnTab, "格式盒子必须能 Tab 聚焦")
+
+        var surface = formatSelect.background
+        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg))
+        verify(Qt.colorEqual(surface.border.color, Theme.buttonDefaultBorder))
+        compare(surface.border.width, Theme.borderWidth)
+        compare(surface.radius, Theme.radiusMd)
+
+        compare(formatSelect.summaryLabel.text, "保持原样")
+        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.buttonDefaultFg))
+        compare(formatSelect.chevron.text, Theme.iconChevronDown)
+        verify(formatSelect.chevron.visible, "下拉箭头必须常驻")
+        verify(Qt.colorEqual(formatSelect.chevron.color, Theme.fgMuted))
+
+        formatSelect.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return formatSelect.visualFocus })
+        tryVerify(function () { return surface.ring.opacity === 1 })
+        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.buttonDefaultFg),
+               "聚焦走焦点环，不改字色")
+        formatSelect.focus = false
+        tryVerify(function () { return !formatSelect.visualFocus })
+    }
+
+    // 点击开就地菜单，两个子菜单（封装 ▸ / 编码 ▸），当前项打勾；
+    // 弹层照 ComboBox 弹层契约（宽度铺满盒子、第一项默认高亮，票 19 定案）。
+    function test_format_select_opens_menu_with_submenus() {
+        var menu = formatSelect.menu
+        compare(menu.width, formatSelect.width)
+        compare(menu.x, 0)
+        compare(menu.overlap, 0)
+        compare(menu.topMargin, Theme.space2)
+        compare(menu.bottomMargin, Theme.space2)
+
+        formatSelect.clicked()
+        tryVerify(function () { return menu.visible })
+        compare(menu.count, 2)
+        compare(menu.currentIndex, 0, "打开时第一项默认高亮")
+        verify(menu.itemAt(0).highlighted)
+
+        // 两个子菜单父项都带 subMenu（Menu 的 contentData 收到子 Menu 时挂上）。
+        var containerItem = menu.itemAt(0)
+        var codecItem = menu.itemAt(1)
+        verify(containerItem.subMenu !== null, "封装格式必须带子菜单")
+        verify(codecItem.subMenu !== null, "编码格式必须带子菜单")
+        compare(containerItem.text, "封装格式", "父项文字取自子菜单 title")
+        compare(containerItem.subMenu.count, 3)
+        compare(codecItem.subMenu.count, 3)
+        // 当前项打勾：containerIndex=0 → 子菜单第一项 checked。
+        verify(containerItem.subMenu.itemAt(0).checkable)
+        verify(containerItem.subMenu.itemAt(0).checked)
+        verify(!containerItem.subMenu.itemAt(1).checked)
+        // 勾的槽位不许被覆写挤掉（票 22 样张人审抓到：leftPadding=space3 把勾画到文字底下）。
+        compare(containerItem.subMenu.itemAt(0).leftPadding,
+                Theme.space2 + Theme.indicatorSize)
+        // 容器=保持原样时编码子菜单灰掉（没有目标容器，编码无从附着）。
+        verify(!codecItem.enabled, "保持原样时编码子菜单必须灰掉")
+
+        // 选了目标容器，编码子菜单亮回来。
+        formatSelect.containerIndex = 1
+        tryVerify(function () { return codecItem.enabled })
+        formatSelect.containerIndex = 0
+        menu.close()
+        tryVerify(function () { return !menu.visible })
+    }
+
+    // 子菜单项点下去把下标递出来（选择归会话，控件只发信号）。
+    function test_format_select_submenu_emits_choice() {
+        containerChoiceSpy.clear()
+        formatSelect.clicked()
+        tryVerify(function () { return formatSelect.menu.visible })
+        var containerMenu = formatSelect.menu.itemAt(0).subMenu
+        containerMenu.itemAt(2).triggered()
+        compare(containerChoiceSpy.count, 1)
+        compare(containerChoiceSpy.signalArguments[0][0], 2)
+        formatSelect.menu.close()
+    }
+
+    // 灰掉态：disabledReason 非空 → 盒子点不开、字走 fg.disabled（与档位灰掉项同一档用色）。
+    // 灰掉走 interactive 不走 enabled（enabled 假会连悬停一起杀，tooltip 出不来）。
+    function test_format_select_disabled_state() {
+        formatSelect.disabledReason = "缺少 ffmpeg"
+        tryVerify(function () { return !formatSelect.interactive })
+        verify(formatSelect.enabled, "盒子保持 enabled，悬停与 tooltip 才活得下来")
+        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.fgDisabled))
+        verify(Qt.colorEqual(formatSelect.chevron.color, Theme.fgDisabled))
+        formatSelect.clicked()
+        verify(!formatSelect.menu.visible, "灰掉盒子点不开菜单")
+        formatSelect.disabledReason = ""
+        tryVerify(function () { return formatSelect.interactive })
+    }
+
+    // 灰掉盒子的原因 tooltip：文案与灰掉语义机器验；悬停送达那半留真窗口真鼠标
+    // （本环境合成 hover 不送达活跃窗口以外的窗口，样张页「hover 未送达」警告同因）。
+    function test_format_select_disabled_tooltip_shows_reason() {
+        formatSelect.disabledReason = "音频不参与转换"
+        tryVerify(function () { return !formatSelect.interactive })
+        verify(formatSelect.enabled, "盒子保持 enabled，悬停与 tooltip 才活得下来")
+        compare(formatSelect.hintTooltip.text, "音频不参与转换")
+        formatSelect.disabledReason = ""
+        tryVerify(function () { return formatSelect.interactive })
+        compare(formatSelect.hintTooltip.text, "点击打开格式菜单")
+    }
+
+    // 子菜单箭头（票 22）：带 subMenu 的项才画右箭头，普通项（票 04 出处菜单）零回归。
+    function test_menu_item_submenu_arrow() {
+        // 菜单不开，项的祖先不上屏，visible 读回的是有效可见性（恒假）——先开。
+        submenuHost.open()
+        tryVerify(function () { return submenuHost.visible })
+        var parentItem = submenuHost.itemAt(0)
+        verify(parentItem.subMenu !== null)
+        var arrow = findGlyph(parentItem, Theme.iconChevronRight)
+        verify(arrow !== null, "带子菜单的项必须有右箭头")
+        verify(arrow.visible)
+        verify(Qt.colorEqual(arrow.color, Theme.fgMuted))
+        // 箭头占一格右边距：文字不压到箭头上。
+        compare(parentItem.rightPadding,
+                Theme.space2 + Theme.indicatorSize + Theme.space1)
+        submenuHost.close()
+
+        // 出处菜单那三种项都没有子菜单，箭头不出现，右边距也不变。
+        verify(menuItemRest.subMenu === null)
+        verify(findGlyph(menuItemRest, Theme.iconChevronRight) === null
+               || !findGlyph(menuItemRest, Theme.iconChevronRight).visible)
+        compare(menuItemRest.rightPadding, Theme.space2)
+        compare(menuItemChecked.rightPadding, Theme.space2)
+    }
+
+    // 转换两态的行内文案（票 22）：等待转换 / 转换中 x% / 转换中…，下载按钮让位。
+    function test_entry_row_conversion_states() {
+        verify(findText(convertRowWaiting, "等待转换") !== null, "等待转换态要显「等待转换」")
+        verify(findText(convertRowPercent, "转换中 42%") !== null, "转换中态要显百分比")
+        verify(findText(convertRowIndeterminate, "转换中…") !== null, "探不到时长只显「转换中…」")
+        // 三态都不再显下载按钮（与下载中同一条理由：已经在路上了）。
+        verify(findText(convertRowWaiting, "下载") === null)
+        verify(findText(convertRowPercent, "下载") === null)
     }
 }

@@ -174,7 +174,7 @@ Window {
             }
         }
 
-        // ---- 工具条：类型 / 档位 / 保存位置 ----
+        // ---- 工具条：类型 / 档位 / 格式 / 保存位置 ----
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
@@ -219,6 +219,24 @@ Window {
                     reasons: app.qualityReasons
                     selected: app.qualityTierIndex
                     onChosen: function (index) { app.setQualityTier(index) }
+                }
+
+                // 格式下拉（票 22，ADR-0014）：封装与编码两维，默认保持原样。
+                // 选择归会话持有（与档位同一个分工），灰掉原因由会话叠好递进来。
+                MetaLabel {
+                    text: qsTr("格式")
+                    Layout.leftMargin: Theme.space3
+                }
+
+                FormatSelect {
+                    containerLabels: app.formatContainerLabels
+                    codecLabels: app.formatCodecLabels
+                    containerIndex: app.formatContainerIndex
+                    codecIndex: app.formatCodecIndex
+                    summary: app.formatSummary
+                    disabledReason: app.formatEnabled ? "" : app.formatReason
+                    onContainerChosen: function (index) { app.setFormatContainer(index) }
+                    onCodecChosen: function (index) { app.setFormatCodec(index) }
                 }
 
                 // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，

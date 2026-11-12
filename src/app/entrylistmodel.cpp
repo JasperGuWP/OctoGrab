@@ -242,7 +242,8 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
 bool EntryListModel::isSelectable(const Row &row)
 {
     return row.downloadState != stateLibrary && row.downloadState != stateQueued
-           && row.downloadState != stateDownloading;
+           && row.downloadState != stateDownloading
+           && row.downloadState != stateWaitingConvert && row.downloadState != stateConverting;
 }
 
 bool EntryListModel::offersSelection(const Row &row) const
@@ -312,9 +313,12 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
         if (key.isEmpty() || carried.contains(key)) {
             // 排队与下载中的行即使这一次两份输入里都没有也要留着：用户中途粘了新链接会把
             // 解析结果换掉，而这些行的进度事件还在来，删了行进度就没地方显示。
+            // 转换两态同理（票 22）：产物还在转换队列里，事件还会来。
             // 已经被 retireRow() 收掉的那一行除外：它的下载结束了，没有进度还会来。
             if (!old.retired
-                && (old.downloadState == stateQueued || old.downloadState == stateDownloading))
+                && (old.downloadState == stateQueued || old.downloadState == stateDownloading
+                    || old.downloadState == stateWaitingConvert
+                    || old.downloadState == stateConverting))
                 activeRows.append(old);
             continue;
         }
@@ -691,6 +695,55 @@ void EntryListModel::applyFailure(const DownloadFailure &failure)
         emit dataChanged(changed, changed);
     }
     // 下载中 → 失败这一跨让行重新可勾（批量重试），同 applyProgress 的理由补一发。
+    if (selectableFlipped)
+        emit selectionChanged();
+}
+
+void EntryListModel::applyConversionQueued(const QString &platform, const QString &contentId)
+{
+    applyConversionState(platform, contentId, stateWaitingConvert, -1.0, true);
+}
+
+void EntryListModel::applyConversionProgress(const QString &platform,
+                                             const QString &contentId,
+                                             int percent)
+{
+    // 转换不显速度（转码速度波动大，显了误导）：这一格换成「转换中 x%」，由界面拼。
+    applyConversionState(platform,
+                         contentId,
+                         stateConverting,
+                         percent >= 0 ? qBound(0.0, percent / 100.0, 1.0) : -1.0,
+                         false);
+}
+
+void EntryListModel::applyConversionState(const QString &platform,
+                                          const QString &contentId,
+                                          const QString &state,
+                                          double progress,
+                                          bool clearFailureReason)
+{
+    const int source = sourceRowFor(platform, contentId);
+    if (source < 0)
+        return;
+
+    Row &target = m_rows[source];
+    // 已入库的行不再接受转换状态（与 applyProgress 同一条理由：迟到的事件不该动库行）。
+    if (target.downloadState == stateLibrary)
+        return;
+
+    const bool wasSelectable = isSelectable(target);
+    target.downloadState = state;
+    target.progress = progress;
+    target.speedText.clear();
+    if (clearFailureReason)
+        target.failureReason.clear();
+    const bool selectableFlipped = isSelectable(target) != wasSelectable;
+
+    const int row = visibleRowFor(source);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
     if (selectableFlipped)
         emit selectionChanged();
 }

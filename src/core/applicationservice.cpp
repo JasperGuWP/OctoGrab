@@ -22,12 +22,14 @@ constexpr int kMaxConcurrentDownloads = 3;
 ApplicationService::ApplicationService(MediaLibrary library,
                                        HttpTransfer *coverTransfer,
                                        const QString &coverCacheDirectory,
+                                       MediaTranscoder *transcoder,
                                        QObject *parent)
     : QObject(parent),
       m_library(std::move(library)),
       m_covers(coverCacheDirectory.isEmpty() ? defaultCoverCacheDirectory() : coverCacheDirectory,
                coverTransfer,
-               this)
+               this),
+      m_transcoder(transcoder ? transcoder : &m_transcoderOwned)
 {
     // 启动即重建：库目录是唯一事实来源，内存索引只是它的缓存，所以每次起来都从目录扫一遍，
     // 不继承上一次进程留下的任何状态。放在构造函数里而不是留给调用方，是因为忘掉这一步的
@@ -69,6 +71,42 @@ ApplicationService::ApplicationService(MediaLibrary library,
                 }
                 if (changed)
                     emit resolvedEntriesChanged();
+            });
+
+    // 转换进度直接转发给界面（行显「转换中 x%」）。直投的载体行键与产物键不同
+    // （产物各有各的内容 ID），转换期间唯一可见的行是载体行——进度镜像一份给它，
+    // 不然整段转换期载体行冻在「下载中」的旧进度上（票 22 定案⑥）。
+    connect(m_transcoder,
+            &MediaTranscoder::progressed,
+            this,
+            [this](const QString &platform, const QString &contentId, int percent) {
+                emit conversionProgressed(platform, contentId, percent);
+                for (auto it = m_pendingConversions.cbegin(); it != m_pendingConversions.cend();
+                     ++it) {
+                    if (it.value().entry.platform != platform
+                        || it.value().entry.contentId != contentId)
+                        continue;
+                    const PendingRun run = m_pendingRuns.value(it.value().runId);
+                    if (run.carrierRow
+                        && (run.platform != platform || run.contentId != contentId))
+                        emit conversionProgressed(run.platform, run.contentId, percent);
+                    break;
+                }
+            });
+    // 转换收尾：产物落定（成功用转换产物、失败用原文件），入库走与直接入库同一条接缝。
+    // 认临时文件路径：它是任务的身份，键不在账上 = 迟到的收尾（换库目录清过账），忽略。
+    connect(m_transcoder,
+            &MediaTranscoder::finished,
+            this,
+            [this](const QString &inputPath, const QString &outputPath, bool succeeded) {
+                const auto it = m_pendingConversions.find(inputPath);
+                if (it == m_pendingConversions.end())
+                    return;
+                const PendingArtifact artifact = it.value();
+                m_pendingConversions.erase(it);
+                if (!succeeded)
+                    emit conversionFailed(false);
+                ingestArtifact(artifact.entry, outputPath, artifact.provenance, artifact.runId);
             });
 }
 
@@ -147,53 +185,29 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 // 入库的候选用产物自己带来的条目，而不是去已解析列表里找：
                 // 用户中途粘了新链接会把解析结果整个换掉，那时产物仍然要入库；
                 // 而直投的一次 run 落下整批，每条的元数据只有产物自己知道（票 17）。
-                bool ingested = false;
-                for (const DownloadArtifact &artifact : outcome.artifacts) {
-                    if (const auto entry = m_library.ingest(artifact.entry,
-                                                            artifact.stagedFilePath,
-                                                            outcome.provenance)) {
-                        ingested = true;
-                        // 入库不挡预览图（票 20/21）：条目先登记、行先出现（骨架），
-                        // 临时区有封面就转正、没有就抽首帧，落盘后再刷新那一行。
-                        queueThumbnailFor(*entry);
-                    } else {
-                        qWarning() << "产物没能入库:" << artifact.stagedFilePath;
-                    }
-                }
-
-                // 直投的载体行在 run 结束时消失（票 17，ADR-0010）：产物各有各的内容 ID，
-                // 没有一个是载体行自己的，所以它不会被任何库行吸收（票 05 的吸收靠去重键相同），
-                // 留着就是一条永远停在「待下载」的僵尸行。常规后端的产物就是那一条本身，
-                // 键对得上，行照旧留着并被库行吸收——那条规则一个字都不改。
                 //
-                // 产物一个都没入库时不收：那次 run 对用户来说等于没发生，行留着才能就地重试；
-                // 只有一条 qWarning 而把行收掉，用户看到的是它凭空消失。
-                const bool carrierRow = !outcome.artifactsIncludeTheRequest();
-                const bool dropped = carrierRow
-                                     && (ingested || outcome.artifacts.isEmpty())
-                                     && dropResolvedEntry(outcome.platform, outcome.contentId);
-
-                // 排在 resolvedEntriesChanged 之前：界面那一层要先把这一行标记成「已收尾」，
-                // 再按新的条目列表重排——它的模型会留住「还在飞」的行，顺序反了那一行就成了
-                // 永远停在「排队中…」的僵尸行。
-                if (dropped)
-                    emit resolvedEntryRetired(outcome.platform, outcome.contentId);
-
-                // 一次收尾只发一次通知：ingest 与载体行消失是同一个用户看得见的事实
-                //（「这一批进库了，那一行没了」），分两发会让列表重排两遍。
-                if (ingested)
-                    markProcessed();
-                if (ingested || dropped)
-                    emit resolvedEntriesChanged();
-                if (ingested)
-                    emit libraryChanged();
+                // 票 22（ADR-0014）：产物可能先经转换再入库，所以载体行退役与通知不在这里发，
+                // 记一笔 run 账，最后一条产物落定时由 finalizeRun 收尾（时序与票 17 原样一致）。
+                const int runId = newRun(outcome.platform,
+                                         outcome.contentId,
+                                         !outcome.artifactsIncludeTheRequest(),
+                                         outcome.artifacts.size());
+                for (const DownloadArtifact &artifact : outcome.artifacts)
+                    beginIngest(artifact.entry,
+                                artifact.stagedFilePath,
+                                outcome.provenance,
+                                runId,
+                                attempt->format);
+                if (outcome.artifacts.isEmpty())
+                    finalizeRun(runId);
 
                 // 一个产物都没有、后端却说这不是失败：那句话由适配器翻译好，
                 // 界面上是 info 级（票 17，ui.md 状态与反馈 9）——它不需要用户修复任何东西。
                 if (outcome.artifacts.isEmpty() && !outcome.emptyRunNotice.isEmpty())
                     emit downloadProducedNothing(outcome.emptyRunNotice);
 
-                // 腾出来的名额给队列里的下一条。入库成不成都要接着跑：
+                // 腾出来的名额给队列里的下一条。下载名额不等转换（票 22：下载是网络瓶颈、
+                // 转码是 CPU 瓶颈，分开互不拖累）。入库成不成都要接着跑：
                 // 一条产物取不到就把整批卡死，用户看到的是「剩下的一直在排队」。
                 pumpQueue();
             });
@@ -209,7 +223,7 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
 
                 if (BackendAdapter *fallback = genericFallback(adapter, attempt->entry.sourceUrl)) {
                     // 回退占用的是同一个名额：它还是这一条的同一次下载，不额外排队。
-                    m_running.append(Attempt{fallback, attempt->entry, attempt->tier});
+                    m_running.append(Attempt{fallback, attempt->entry, attempt->tier, attempt->format});
                     fallback->download(attempt->entry, attempt->tier);
                     return;
                 }
@@ -242,19 +256,15 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
                 }
 
                 // 条目候选是适配器从产物本身认出来的（没有解析那一步），所以这里不再去
-                // 已解析的列表里找它，直接入库。入库失败只留一条日志：文件还在临时区里，
-                // 下一次启动会重扫一遍再给一次机会，比在界面上刷一条"入库失败"更有用。
-                const auto ingested = m_library.ingest(artifact.entry,
-                                                       artifact.stagedFilePath,
-                                                       artifact.provenance);
-                if (!ingested) {
-                    qWarning() << "微信产物没能入库:" << artifact.stagedFilePath;
-                    return;
-                }
-                // 微信视频号产物天然无封面（票 20/21）：入库后异步抽首帧，不挡入库。
-                queueThumbnailFor(*ingested);
-                recomputeProcessed();
-                emit libraryChanged();
+                // 已解析的列表里找它。入库走与 URL 下载同一条接缝（票 22）：要转换的先进
+                // 转换队列，格式取当前全局选择（微信路没有「收下」那一刻，产物到达即快照）。
+                // 入库失败只留一条日志：文件还在临时区里，下一次启动会重扫一遍再给一次机会。
+                const int runId = newRun(artifact.entry.platform, artifact.entry.contentId, false, 1);
+                beginIngest(artifact.entry,
+                            artifact.stagedFilePath,
+                            artifact.provenance,
+                            runId,
+                            m_format);
             });
 }
 
@@ -351,6 +361,7 @@ void ApplicationService::setLibraryDirectory(const QString &directory)
     m_library.setDirectory(directory);
     m_library.rebuild();
     // 旧库的抽帧队列说的已经是上一个目录：丢弃，对新库的缺图行重跑一轮补齐（票 20）。
+    // 转换队列不清（票 22）：任务认的是临时区文件路径，与库目录无关，转完照常入新库。
     m_thumbnails.clear();
     backfillThumbnails();
     recomputeProcessed();
@@ -363,6 +374,32 @@ void ApplicationService::setFfmpegPath(const QString &path)
     // 这是 rebuild 之后的独立一步，只新增 jpg，不改任何媒体文件与 sidecar（票 03 规矩不破）。
     if (m_thumbnails.setFfmpegPath(path) && !path.isEmpty())
         backfillThumbnails();
+
+    // 转换器（票 22）：从有到缺时排队与在飞的任务都走失败路——原文件照常入库 + notice。
+    // 账必须先摘再递空路径：真转换器的 cancelAll 会同步发 finished(失败)，账还在的话
+    // 收尾lambda会按「转换失败」认掉这些任务，「ffmpeg 缺失」那句 notice 就永远出不来。
+    // 摘完账迟到的 finished 认不到键就忽略，不会入库两次。
+    if (path.isEmpty() && !m_pendingConversions.isEmpty()) {
+        const QHash<QString, PendingArtifact> pending = std::move(m_pendingConversions);
+        m_pendingConversions.clear();
+        for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+            emit conversionFailed(true);
+            ingestArtifact(it.value().entry, it.key(), it.value().provenance, it.value().runId);
+        }
+    }
+    m_transcoder->setFfmpegPath(path);
+}
+
+void ApplicationService::setFormatSelection(const FormatSelection &format)
+{
+    m_format = format;
+}
+
+TierSupport ApplicationService::formatSupport() const
+{
+    if (!m_transcoder->hasFfmpeg())
+        return TierSupport::unsupported(QStringLiteral("缺少 ffmpeg"));
+    return {};
 }
 
 void ApplicationService::backfillThumbnails()
@@ -399,6 +436,93 @@ bool ApplicationService::placeLibraryCover(const QString &coverPath, const QStri
     if (!QFileInfo::exists(destination))
         return false;
     return m_library.setLocalThumbnailPath(libraryPath, destination);
+}
+
+int ApplicationService::newRun(const QString &platform,
+                               const QString &contentId,
+                               bool carrierRow,
+                               int total)
+{
+    const int runId = m_nextRunId++;
+    m_pendingRuns.insert(runId, PendingRun{platform, contentId, carrierRow, total, total, false});
+    return runId;
+}
+
+void ApplicationService::beginIngest(const MediaEntry &entry,
+                                     const QString &stagedFilePath,
+                                     const Provenance &provenance,
+                                     int runId,
+                                     const FormatSelection &format)
+{
+    // 要转换的只有「视频 + 选了目标封装 + ffmpeg 在」这一种组合（票 22，ADR-0014）。
+    // 音频不参与；保持原样不动；ffmpeg 缺失走失败路——原文件照常入库 + notice，
+    // 下载本身是成功的，不能因为转换不了把整条下载标成失败态。
+    if (entry.mediaType == MediaType::Video && convertsAnything(format)) {
+        if (m_transcoder->hasFfmpeg()) {
+            m_pendingConversions.insert(stagedFilePath,
+                                        PendingArtifact{entry, provenance, runId});
+            emit conversionQueued(entry.platform, entry.contentId);
+            // 直投载体行镜像（与进度同一条理由）：排队态也要落在唯一可见的那行上。
+            const PendingRun run = m_pendingRuns.value(runId);
+            if (run.carrierRow
+                && (run.platform != entry.platform || run.contentId != entry.contentId))
+                emit conversionQueued(run.platform, run.contentId);
+            m_transcoder->enqueue(ConversionJob{stagedFilePath,
+                                                entry.platform,
+                                                entry.contentId,
+                                                format});
+            return;
+        }
+        emit conversionFailed(true);
+    }
+    ingestArtifact(entry, stagedFilePath, provenance, runId);
+}
+
+void ApplicationService::ingestArtifact(const MediaEntry &entry,
+                                        const QString &stagedFilePath,
+                                        const Provenance &provenance,
+                                        int runId)
+{
+    // 入库不挡预览图（票 20/21）：条目先登记、行先出现（骨架），
+    // 临时区有封面就转正、没有就抽首帧，落盘后再刷新那一行。
+    if (const auto ingested = m_library.ingest(entry, stagedFilePath, provenance)) {
+        queueThumbnailFor(*ingested);
+        m_pendingRuns[runId].anyIngested = true;
+    } else {
+        qWarning() << "产物没能入库:" << stagedFilePath;
+    }
+    if (--m_pendingRuns[runId].pending == 0)
+        finalizeRun(runId);
+}
+
+void ApplicationService::finalizeRun(int runId)
+{
+    const PendingRun run = m_pendingRuns.take(runId);
+
+    // 直投的载体行在 run 结束时消失（票 17，ADR-0010）：产物各有各的内容 ID，
+    // 没有一个是载体行自己的，所以它不会被任何库行吸收（票 05 的吸收靠去重键相同），
+    // 留着就是一条永远停在「待下载」的僵尸行。常规后端的产物就是那一条本身，
+    // 键对得上，行照旧留着并被库行吸收——那条规则一个字都不改。
+    //
+    // 产物一个都没入库时不收：那次 run 对用户来说等于没发生，行留着才能就地重试；
+    // 只有一条 qWarning 而把行收掉，用户看到的是它凭空消失。
+    const bool dropped = run.carrierRow && (run.anyIngested || run.total == 0)
+                         && dropResolvedEntry(run.platform, run.contentId);
+
+    // 排在 resolvedEntriesChanged 之前：界面那一层要先把这一行标记成「已收尾」，
+    // 再按新的条目列表重排——它的模型会留住「还在飞」的行，顺序反了那一行就成了
+    // 永远停在「排队中…」的僵尸行。
+    if (dropped)
+        emit resolvedEntryRetired(run.platform, run.contentId);
+
+    // 一次收尾只发一次通知：ingest 与载体行消失是同一个用户看得见的事实
+    //（「这一批进库了，那一行没了」），分两发会让列表重排两遍。
+    if (run.anyIngested)
+        markProcessed();
+    if (run.anyIngested || dropped)
+        emit resolvedEntriesChanged();
+    if (run.anyIngested)
+        emit libraryChanged();
 }
 
 void ApplicationService::backendsChanged()
@@ -443,19 +567,21 @@ BackendAdapter *ApplicationService::resolveAdapterFor(const QUrl &url) const
 
 bool ApplicationService::download(const MediaEntry &entry,
                                   const TierSelection &tier,
-                                  std::optional<BackendId> backend)
+                                  std::optional<BackendId> backend,
+                                  const FormatSelection &format)
 {
     // 单条就是批量里的一条：走同一条路，队列与覆盖的处理才不会分成两套。
-    return !downloadBatch({DownloadRequest{entry, backend}}, tier).isEmpty();
+    return !downloadBatch({DownloadRequest{entry, backend}}, tier, format).isEmpty();
 }
 
 QList<DownloadRequest> ApplicationService::downloadBatch(const QList<DownloadRequest> &requests,
-                                                        const TierSelection &tier)
+                                                        const TierSelection &tier,
+                                                        const FormatSelection &format)
 {
     QList<DownloadRequest> accepted;
     for (const DownloadRequest &request : requests) {
         if (BackendAdapter *adapter = adapterForEntry(request.entry, request.backend)) {
-            m_queued.append(Attempt{adapter, request.entry, tier});
+            m_queued.append(Attempt{adapter, request.entry, tier, format});
             accepted.append(request);
         }
     }

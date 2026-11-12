@@ -2,13 +2,16 @@
 
 #include <optional>
 
+#include <QHash>
 #include <QList>
 #include <QObject>
 #include <QUrl>
 
 #include <core/backendadapter.h>
 #include <core/coverfetcher.h>
+#include <core/format.h>
 #include <core/medialibrary.h>
+#include <core/mediatranscoder.h>
 #include <core/router.h>
 #include <core/routedentry.h>
 #include <core/thumbnailextractor.h>
@@ -25,6 +28,7 @@ public:
     explicit ApplicationService(MediaLibrary library,
                                 HttpTransfer *coverTransfer = nullptr,
                                 const QString &coverCacheDirectory = {},
+                                MediaTranscoder *transcoder = nullptr,
                                 QObject *parent = nullptr);
 
     // 适配器注入点。
@@ -85,7 +89,15 @@ public:
     // 托管 ffmpeg 的可执行文件（票 20，ADR-0012）：首帧抽帧只认这一份，空串 = 缺失。
     // 路径从缺到有的那一刻对存量缺图库行跑一轮补齐（rebuild 之后的独立一步，只新增 jpg）；
     // 缺失时静默跳过，ffmpeg 到位后自然自愈。
+    // 票 22（ADR-0014）起也递给转换器：从有到缺时排队中的转换任务走失败路（原文件入库）。
     void setFfmpegPath(const QString &path);
+
+    // 格式选择（票 22，ADR-0014）：全局当前选择，微信路产物入库时快照它；
+    // URL 下载路在收下时快照（downloadBatch 的参数），后改不影响在飞与排队。
+    void setFormatSelection(const FormatSelection &format);
+    // 格式盒子可用性：ffmpeg 缺失时不可用 + 原因短语（照 TierSupport 先例）。
+    // 类型=音频那条原因由界面层叠（会话才知道当前类型），这里只管 ffmpeg。
+    TierSupport formatSupport() const;
 
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
@@ -94,14 +106,17 @@ public:
     // 解析窗在解析一开始就开（ADR-0011），等结果到达再决定就晚了。没有适配器接这条链接时返回 false。
     bool resolveIsDirectInjection(const QUrl &url) const;
     // backend 是用户覆盖（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。
+    // format 是收下那一刻的格式快照（票 22）：不给 = 保持原样，现有调用一字不变。
     bool download(const MediaEntry &entry,
                   const TierSelection &tier,
-                  std::optional<BackendId> backend = std::nullopt);
+                  std::optional<BackendId> backend = std::nullopt,
+                  const FormatSelection &format = {});
     // 批量（spec 故事 8）：一次用户动作收下勾选的那些条目，返回真收下的那几项
     //（没有后端接的被丢掉，不在返回值里——调用方要据此把行标成排队态，标错了就是僵尸行）。
     // 收下不等于起了进程：见 m_queued 的说明。
     QList<DownloadRequest> downloadBatch(const QList<DownloadRequest> &requests,
-                                         const TierSelection &tier);
+                                         const TierSelection &tier,
+                                         const FormatSelection &format = {});
     // 删除条目：库路径在库里唯一，就拿它认条目（界面递行号的话，模型一重排行号就指错人）。
     // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
     bool removeFromLibrary(const QString &libraryPath);
@@ -124,15 +139,40 @@ signals:
     // 界面据此把那一行标记成已收尾——它的模型本来会留住「还在飞」的行。
     // 一定排在 resolvedEntriesChanged 之前发。
     void resolvedEntryRetired(const QString &platform, const QString &contentId);
+    // 转换三态（票 22，ADR-0014）：产物进了转换队列（行显「等待转换」）、
+    // 转换进度（percent 0–99，-1 = 刚开始或探不到时长）、转换失败（行内 notice 由界面层说）。
+    // ffmpegMissing 分开两种话术：「ffmpeg 缺失」与「转换失败」，都保留原文件入库。
+    void conversionQueued(const QString &platform, const QString &contentId);
+    void conversionProgressed(const QString &platform, const QString &contentId, int percent);
+    void conversionFailed(bool ffmpegMissing);
 
 private:
     // 一次下载尝试：收下之后先在队列里等名额，起到进程上就在 m_running 里。
     // 回退要拿同一个档位再跑一次通用后端，而失败事件里不带档位，所以档位记在这里。
     // 是列表不是单个值：用户连点两行的下载，同一时刻就有两次在飞。
+    // format 是收下那一刻的快照（票 22）：回退也用它，后改选择不影响在飞与排队。
     struct Attempt {
         BackendAdapter *adapter;
         MediaEntry entry;
         TierSelection tier;
+        FormatSelection format;
+    };
+
+    // 一次 run 的入库账（票 22）：产物可能先经转换再入库，载体行退役与通知要等
+    // 最后一条产物落定才发。pending 是还没入库的产物数，落定一条减一，归零收尾。
+    struct PendingRun {
+        QString platform;
+        QString contentId;
+        bool carrierRow = false;
+        int total = 0;
+        int pending = 0;
+        bool anyIngested = false;
+    };
+    // 一个在转换队列里的产物：认临时文件路径（唯一），收尾时拿它找回条目与 run。
+    struct PendingArtifact {
+        MediaEntry entry;
+        Provenance provenance;
+        int runId = 0;
     };
 
     // 路由顺序：路由表选定的那个在前，其余能接这条链接的按注册顺序跟在后面。
@@ -170,6 +210,21 @@ private:
     // 把一张封面写成库条目的同主名 jpg（覆盖旧图）并登记到索引。失败返回 false。
     bool placeLibraryCover(const QString &coverPath, const QString &libraryPath);
 
+    // 入库接缝（票 22，ADR-0014）：三条后端路的产物都从这里进库。要转换的先进转换队列
+    // （行显等待转换），转换收尾再入库；不要转换的（保持原样/音频/ffmpeg 缺失）直接入库。
+    int newRun(const QString &platform, const QString &contentId, bool carrierRow, int total);
+    void beginIngest(const MediaEntry &entry,
+                     const QString &stagedFilePath,
+                     const Provenance &provenance,
+                     int runId,
+                     const FormatSelection &format);
+    void ingestArtifact(const MediaEntry &entry,
+                        const QString &stagedFilePath,
+                        const Provenance &provenance,
+                        int runId);
+    // 最后一条产物落定：载体行退役 + 已处理标记 + 通知，一次收尾只发一次（票 17 的时序原样继承）。
+    void finalizeRun(int runId);
+
     std::optional<Attempt> takeRunning(BackendAdapter *adapter,
                                        const QString &platform,
                                        const QString &contentId);
@@ -189,6 +244,14 @@ private:
     // 封面抓取（票 21，ADR-0013）：解析结果到达即抓、住临时区，入库转正 / 在库覆盖。
     // coverTransfer 为空时整体缺席（测试默认路不触发任何网络）。
     CoverFetcher m_covers;
+    // 格式转换（票 22，ADR-0014）：入库前转换，串行队列。注入点为空时用自带的那份；
+    // 测试注假件同步发 finished，不起真进程也能验入库接缝。
+    MediaTranscoder m_transcoderOwned;
+    MediaTranscoder *m_transcoder;
+    FormatSelection m_format;
+    QHash<QString, PendingArtifact> m_pendingConversions;
+    QHash<int, PendingRun> m_pendingRuns;
+    int m_nextRunId = 1;
 };
 
 } // namespace octograb

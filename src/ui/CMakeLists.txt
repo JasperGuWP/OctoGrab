@@ -43,7 +43,8 @@ qt_add_qml_module(octograb_ui
         # 票 07 建 BackendStatusCard（版本 / 可用性 / 登录态 / 修复入口），
         # 票 08 建 ProxyChip（代理运行状态的常驻芯片）并给 BackendStatusCard 加起停那一行，
         # 票 18 建 ResolveWindow（解析窗：批次的唯一住所）与 ResolveChip（「待挑选 N 条」重开芯片），
-        # 票 19 建 SaveLocationPath（工具条可点的保存位置路径）并首建基础层 ToolTip。
+        # 票 19 建 SaveLocationPath（工具条可点的保存位置路径）并首建基础层 ToolTip，
+        # 票 22 建 FormatSelect（格式下拉：封装/编码两维子菜单）并给 MenuItem 补子菜单箭头。
         Thumbnail.qml
         ProvenanceBadge.qml
         EntryRow.qml
@@ -55,6 +56,7 @@ qt_add_qml_module(octograb_ui
         ResolveWindow.qml
         ResolveChip.qml
         SaveLocationPath.qml
+        FormatSelect.qml
 )
 
 # 纯 QML 模块：控件基线（QtQuick.Controls.Basic）是运行时按模块名加载的，

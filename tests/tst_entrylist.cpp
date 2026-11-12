@@ -10,6 +10,7 @@
 
 #include "entrylistmodel.h"
 #include "tierchoices.h"
+#include "formatchoices.h"
 
 using namespace octograb;
 
@@ -197,6 +198,15 @@ private slots:
     void thumbnailUsesRemoteWhenNoLocalCover();
     void thumbnailFallsBackToTheLocalFirstFrame();
     void thumbnailStaysEmptyWithoutRemoteOrLocal();
+
+    // 票 22（ADR-0014）：转换两态（等待转换 / 转换中 x%）与格式显示名表。
+    void conversionQueuedPutsRowInWaitingState();
+    void conversionProgressShowsPercentWithoutSpeed();
+    void conversionWithoutDurationStaysIndeterminate();
+    void convertingRowSurvivesANewResolve();
+    void conversionOnALibraryRowIsIgnored();
+    void ingestClearsTheConvertingState();
+    void formatLabelsIndicesAndSummaryAgree();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -1774,6 +1784,119 @@ void TstEntryList::thumbnailStaysEmptyWithoutRemoteOrLocal()
     EntryListModel pending;
     pending.sync({entry(QStringLiteral("v4"), QStringLiteral("未入库"))}, {});
     QVERIFY(roleAt(pending, 0, EntryListModel::ThumbnailUrlRole).toUrl().isEmpty());
+}
+
+// ---- 票 22：转换两态与格式显示名表 ----
+
+void TstEntryList::conversionQueuedPutsRowInWaitingState()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+
+    model.applyConversionQueued(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateWaitingConvert);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+    QVERIFY(roleAt(model, 0, EntryListModel::SpeedTextRole).toString().isEmpty());
+    // 转换中的行不可勾（与下载中同一条理由：已经在这一次批量里了）。
+    QVERIFY(!selectableAt(model, 0));
+}
+
+void TstEntryList::conversionProgressShowsPercentWithoutSpeed()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+
+    model.applyConversionProgress(kPlatform, QStringLiteral("abc"), 42);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateConverting);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), 0.42);
+    // 转码速度波动大，不显速度：这一格由界面拼「转换中 x%」。
+    QVERIFY(roleAt(model, 0, EntryListModel::SpeedTextRole).toString().isEmpty());
+}
+
+void TstEntryList::conversionWithoutDurationStaysIndeterminate()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+
+    // -1 = 刚开始或探不到时长：转换中态但没有百分比。
+    model.applyConversionProgress(kPlatform, QStringLiteral("abc"), -1);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateConverting);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+}
+
+void TstEntryList::convertingRowSurvivesANewResolve()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyConversionProgress(kPlatform, QStringLiteral("abc"), 42);
+
+    // 用户中途粘了新链接：转换中的行照旧留着（进度事件还在来）。
+    model.sync({entry(QStringLiteral("new"), QStringLiteral("新批次"))}, {});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateConverting);
+}
+
+void TstEntryList::conversionOnALibraryRowIsIgnored()
+{
+    EntryListModel model;
+    model.sync({}, {ingested(entry(QStringLiteral("abc"), QStringLiteral("标题")))});
+
+    model.applyConversionQueued(kPlatform, QStringLiteral("abc"));
+    model.applyConversionProgress(kPlatform, QStringLiteral("abc"), 42);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+}
+
+void TstEntryList::ingestClearsTheConvertingState()
+{
+    EntryListModel model;
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("标题"));
+    model.sync({candidate}, {});
+    model.applyConversionProgress(kPlatform, QStringLiteral("abc"), 42);
+
+    // 入库那一刻由库行接手（与下载中 → 库同一条吸收路）。
+    model.sync({}, {ingested(candidate)});
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+}
+
+void TstEntryList::formatLabelsIndicesAndSummaryAgree()
+{
+    // 表要能双向走（与档位表同一条理由）：下标 ↔ 枚举 ↔ 显示名出自同一张表。
+    const QStringList containers = containerFormatLabels();
+    QCOMPARE(containers.size(), 3);
+    QCOMPARE(containers.at(0), QStringLiteral("保持原样"));
+    for (int index = 0; index < containers.size(); ++index) {
+        const auto container = containerFormatAt(index);
+        QVERIFY(container.has_value());
+        QCOMPARE(containerFormatIndexFor(*container), index);
+        QCOMPARE(containerFormatLabel(*container), containers.at(index));
+    }
+    const QStringList codecs = videoCodecLabels();
+    QCOMPARE(codecs.size(), 3);
+    QCOMPARE(codecs.at(0), QStringLiteral("跟随源"));
+    for (int index = 0; index < codecs.size(); ++index) {
+        const auto codec = videoCodecAt(index);
+        QVERIFY(codec.has_value());
+        QCOMPARE(videoCodecIndexFor(*codec), index);
+        QCOMPARE(videoCodecLabel(*codec), codecs.at(index));
+    }
+    QVERIFY(!containerFormatAt(3).has_value());
+    QVERIFY(!videoCodecAt(-1).has_value());
+
+    // 盒面摘要：保持原样只有四个字；选了目标就是两维拼法。
+    QCOMPARE(formatSummary(FormatSelection{}), QStringLiteral("保持原样"));
+    QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}),
+             QStringLiteral("MP4 · H.265"));
+    QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mkv, VideoCodec::Source}),
+             QStringLiteral("MKV · 跟随源"));
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

@@ -12,8 +12,8 @@ Item {
     property string sizeText
     property string resolutionText
     property url thumbnailSource
-    // 五个取值来自 EntryListModel 的 downloadState 角色：
-    // pending / queued / downloading / library / failed。
+    // 七个取值来自 EntryListModel 的 downloadState 角色：
+    // pending / queued / downloading / waitingConvert / converting / library / failed。
     property string downloadState: "pending"
     // <0 表示没有可显示的进度，缩略图下沿那条 overlay 就不画。
     property real progress: -1
@@ -41,10 +41,13 @@ Item {
 
     readonly property bool queued: downloadState === "queued"
     readonly property bool downloading: downloadState === "downloading"
+    // 转换两态（票 22）：下载收尾、产物在转换队列里排队 / 正在转换。
+    readonly property bool waitingConvert: downloadState === "waitingConvert"
+    readonly property bool converting: downloadState === "converting"
     readonly property bool inLibrary: downloadState === "library"
     readonly property bool failed: downloadState === "failed"
-    // 已经在路上（排队或下载中）：行尾那一格说的是进度，不再是一颗能点的下载按钮。
-    readonly property bool onItsWay: queued || downloading
+    // 已经在路上（排队 / 下载中 / 转换两态）：行尾那一格说的是进度，不再是一颗能点的下载按钮。
+    readonly property bool onItsWay: queued || downloading || waitingConvert || converting
     readonly property bool hovered: hoverHandler.hovered
 
     // 元数据的数值列。固定列宽、列内右对齐，两个数值列才会在行与行之间对齐。
@@ -121,7 +124,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         source: row.thumbnailSource
         durationText: row.durationText
-        progress: row.downloading ? row.progress : -1
+        progress: row.downloading || row.converting ? row.progress : -1
     }
 
     // 右侧动作区。ui.md：下载中时这一格临时换成速度文字，不同时出现两套动作。
@@ -171,7 +174,7 @@ Item {
                                : row.queued ? qsTr("排队中…") : qsTr("下载")
             height: Theme.controlHeight
             enabled: !row.queued
-            visible: !row.downloading && !row.inLibrary
+            visible: !row.downloading && !row.inLibrary && !row.waitingConvert && !row.converting
             onClicked: row.downloadClicked()
         }
 
@@ -179,8 +182,15 @@ Item {
             id: speedLabel
 
             height: Theme.controlHeight
-            text: row.speedText
-            visible: row.downloading
+            // 下载中显速度；转换两态显「等待转换」/「转换中 x%」（票 22：转码速度波动大，
+            // 不显速度/剩余，百分比来自 ffmpeg -progress；探不到时长就只显「转换中…」）。
+            text: row.downloading ? row.speedText
+                  : row.waitingConvert ? qsTr("等待转换")
+                  : row.converting ? (row.progress >= 0
+                                      ? qsTr("转换中 %1%").arg(Math.round(row.progress * 100))
+                                      : qsTr("转换中…"))
+                  : ""
+            visible: row.downloading || row.waitingConvert || row.converting
             color: Theme.fgMuted
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular

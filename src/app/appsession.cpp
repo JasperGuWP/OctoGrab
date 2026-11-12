@@ -20,6 +20,7 @@
 #include <core/ytdlpoutput.h>
 
 #include "tierchoices.h"
+#include "formatchoices.h"
 
 namespace octograb {
 
@@ -36,6 +37,10 @@ const QLatin1StringView kKeyRoutePrefix{"route/"};
 // 与 sidecar 的 mediaType、路由表的后端名同一条规则——下标一改顺序，已存的偏好就指错档。
 const QLatin1StringView kKeyTierMediaType{"tier/mediaType"};
 const QLatin1StringView kKeyTierQuality{"tier/quality"};
+// 格式选择（票 22）。与档位同一条规则：存名字不存下标。工具条是唯一入口，
+// 选择本身即默认（设置页不另设入口，ADR-0014）。
+const QLatin1StringView kKeyFormatContainer{"format/container"};
+const QLatin1StringView kKeyFormatCodec{"format/codec"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
 // 工具条上「解析后自动下载」那颗开关（票 16）。是偏好不是会话状态，所以持久化。
 const QLatin1StringView kKeyAutoDownload{"download/autoAfterResolve"};
@@ -230,6 +235,33 @@ AppSession::AppSession(QObject *parent)
             &ApplicationService::downloadProducedNothing,
             this,
             [this](const QString &notice) { setNotice(notice, QStringLiteral("accent")); });
+    // 转换三态（票 22，ADR-0014）：两个模型都接——主列表住被领走的行，解析窗住批次，
+    // 转换中的行在哪边，进度就该在哪边显示。失败是 info 级（下载本身成功了，
+    // 原文件照常入库），走 accent 不走 danger，与 downloadProducedNothing 同一档。
+    connect(&m_service,
+            &ApplicationService::conversionQueued,
+            &m_model,
+            &EntryListModel::applyConversionQueued);
+    connect(&m_service,
+            &ApplicationService::conversionQueued,
+            &m_batchModel,
+            &EntryListModel::applyConversionQueued);
+    connect(&m_service,
+            &ApplicationService::conversionProgressed,
+            &m_model,
+            &EntryListModel::applyConversionProgress);
+    connect(&m_service,
+            &ApplicationService::conversionProgressed,
+            &m_batchModel,
+            &EntryListModel::applyConversionProgress);
+    connect(&m_service,
+            &ApplicationService::conversionFailed,
+            this,
+            [this](bool ffmpegMissing) {
+                setNotice(ffmpegMissing ? QStringLiteral("ffmpeg 缺失，已保留原文件。")
+                                        : QStringLiteral("转换失败，已保留原文件。"),
+                          QStringLiteral("accent"));
+            });
 
     // 供给状态变了（下载进度、装完、查更新回来）就重算一遍接线与卡片。
     // refreshBackends 内部只在生效路径真变了时才重探版本，所以进度每来一次调它也不贵。
@@ -652,7 +684,7 @@ bool AppSession::download(int row)
         return false;
     // 用户在出处那一格换选过后端就照他选的走（覆盖）；没换选、或这一行压根没有候选
     // （已入库的条目）就交给服务层按路由表决定。
-    if (!m_service.download(*entry, m_tier, m_model.backendChoiceAt(row)))
+    if (!m_service.download(*entry, m_tier, m_model.backendChoiceAt(row), m_format))
         return false;
 
     // 排队态而不是下载态：服务层有并发上限，这一条可能还在等名额。
@@ -682,7 +714,7 @@ bool AppSession::downloadSelected()
     if (requests.isEmpty())
         return false;
 
-    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier);
+    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
     if (accepted.isEmpty()) {
         // 一条都没收下：这些链接没有后端接得了。行还挂着勾选，用户能改完再点一次。
         setNotice(QStringLiteral("这批条目一条都没能开始下载。检查它们指向的平台是否受支持。"));
@@ -700,7 +732,7 @@ bool AppSession::downloadBatchRow(int row)
     const auto entry = m_batchModel.entryAt(row);
     if (!entry)
         return false;
-    if (!m_service.download(*entry, m_tier, m_batchModel.backendChoiceAt(row)))
+    if (!m_service.download(*entry, m_tier, m_batchModel.backendChoiceAt(row), m_format))
         return false;
 
     enqueueAccepted({DownloadRequest{*entry}});
@@ -775,6 +807,8 @@ void AppSession::setMediaType(int index)
 
     m_tier.mediaType = *mediaType;
     emit tierChanged();
+    // 类型切到音频时格式盒子要灰掉（票 22：音频不参与转换），切回视频再亮回来。
+    refreshFormatSupport();
 }
 
 void AppSession::setQualityTier(int index)
@@ -787,6 +821,88 @@ void AppSession::setQualityTier(int index)
 
     m_tier.quality = *quality;
     emit tierChanged();
+}
+
+// ---- 格式选择（票 22，ADR-0014）----
+
+QStringList AppSession::formatContainerLabels() const
+{
+    return containerFormatLabels();
+}
+
+QStringList AppSession::formatCodecLabels() const
+{
+    return videoCodecLabels();
+}
+
+int AppSession::formatContainerIndex() const
+{
+    return containerFormatIndexFor(m_format.container);
+}
+
+int AppSession::formatCodecIndex() const
+{
+    return videoCodecIndexFor(m_format.codec);
+}
+
+QString AppSession::formatSummary() const
+{
+    return octograb::formatSummary(m_format);
+}
+
+bool AppSession::formatEnabled() const
+{
+    return m_formatReason.isEmpty();
+}
+
+QString AppSession::formatReason() const
+{
+    return m_formatReason;
+}
+
+void AppSession::setFormatContainer(int index)
+{
+    const auto container = containerFormatAt(index);
+    if (!container || m_format.container == *container)
+        return;
+    // 灰掉的盒子不收（与档位同一条理由：键盘那一路仍可能递上来）。
+    if (!formatEnabled())
+        return;
+
+    m_format.container = *container;
+    storeValue(QString::fromLatin1(kKeyFormatContainer), containerFormatName(*container));
+    m_service.setFormatSelection(m_format);
+    emit formatChanged();
+}
+
+void AppSession::setFormatCodec(int index)
+{
+    const auto codec = videoCodecAt(index);
+    if (!codec || m_format.codec == *codec)
+        return;
+    if (!formatEnabled())
+        return;
+
+    m_format.codec = *codec;
+    storeValue(QString::fromLatin1(kKeyFormatCodec), videoCodecName(*codec));
+    m_service.setFormatSelection(m_format);
+    emit formatChanged();
+}
+
+void AppSession::refreshFormatSupport()
+{
+    // 两条原因叠在一起：类型=音频优先（那是用户自己的选择，比缺 ffmpeg 更直接），
+    // 否则问服务层 ffmpeg 在不在。缓存比对过再发通知（照档位原因列表的先例：
+    // 批量下载期间每入库一条都会触发重算，次次发通知会让盒子白白重建）。
+    QString reason;
+    if (m_tier.mediaType == MediaType::Audio)
+        reason = QStringLiteral("音频不参与转换");
+    else
+        reason = m_service.formatSupport().reason;
+    if (reason == m_formatReason)
+        return;
+    m_formatReason = reason;
+    emit formatSupportChanged();
 }
 
 void AppSession::setDefaultMediaType(int index)
@@ -1077,6 +1193,8 @@ void AppSession::refreshBackends()
     }
     // ffmpeg 的供给状态会自己变（后台装完），不跟 yt-dlp 路径同变，所以每轮都递一遍。
     applyYtDlpPaths();
+    // 格式盒子的亮灰跟着 ffmpeg 走（票 22）：装好的那一刻盒子亮起来，与抽帧补齐同一轮。
+    refreshFormatSupport();
     // 托管副本刚装好（或升级完）时，微信那张卡上的起停那一行才亮得起来。
     m_wechat.setExecutablePath(m_provisioner.managedExecutable(BackendId::WxChannelsDownload));
     refreshBackendCards();
@@ -1254,10 +1372,23 @@ void AppSession::loadPersistedSettings()
     // 当前选择从默认值起。不发通知：构造期间还没有人绑着这些属性，
     // 而可用性那两份列表由构造函数末尾的 refreshTierSupport() 一次成形。
     m_tier = m_defaultTier;
+
+    // 格式选择（票 22）：认不出的名字不猜，留在内置默认（保持原样）上。
+    if (const auto container = containerFormatForName(
+            settings.value(QString::fromLatin1(kKeyFormatContainer)).toString()))
+        m_format.container = *container;
+    if (const auto codec = videoCodecForName(
+            settings.value(QString::fromLatin1(kKeyFormatCodec)).toString()))
+        m_format.codec = *codec;
+    m_service.setFormatSelection(m_format);
 }
 
 void AppSession::refreshTierSupport()
 {
+    // 格式盒子的可用性跟着一起刷（票 22）：解析出新批、路由表改了都走这里；
+    // ffmpeg 到位/缺失走 refreshBackends 里那一发，类型切换走 setMediaType 里那一发。
+    refreshFormatSupport();
+
     // 两个下拉的灰态与原因，与 labels 同序同长：空串 = 这一档可选。
     // 结论由服务层给（它持有路由表与适配器），原因是适配器翻译好的那一句，
     // 这一层一个字的文案都不写——与失败原因、状态卡上的 detail 同一个分工。
@@ -1356,7 +1487,7 @@ void AppSession::maybeAutoDownload()
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
     const QList<DownloadRequest> accepted =
-        m_service.downloadBatch({DownloadRequest{entries.first().entry}}, m_tier);
+        m_service.downloadBatch({DownloadRequest{entries.first().entry}}, m_tier, m_format);
     // 收不下（没有后端接）就什么都不记：行留在原处（窗口或主列表），用户还能手动下。
     if (accepted.isEmpty())
         return;

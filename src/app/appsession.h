@@ -64,6 +64,20 @@ class AppSession : public QObject
     Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex NOTIFY defaultTierChanged)
     Q_PROPERTY(int defaultQualityTierIndex READ defaultQualityTierIndex NOTIFY defaultTierChanged)
 
+    // ---- 格式选择（票 22，ADR-0014）----
+    //
+    // 工具条「格式」盒子的两维选择与盒面摘要。与档位不同：没有「默认 vs 当前」两份——
+    // 工具条是唯一入口，选择本身即默认（持久化），设置页不另设入口。
+    // 可用性两条原因：类型=音频（会话自己的选择）与 ffmpeg 缺失（服务层给），
+    // 灰掉时盒子点不开，tooltip 说原因（照档位灰掉项的先例）。
+    Q_PROPERTY(QStringList formatContainerLabels READ formatContainerLabels CONSTANT)
+    Q_PROPERTY(QStringList formatCodecLabels READ formatCodecLabels CONSTANT)
+    Q_PROPERTY(int formatContainerIndex READ formatContainerIndex NOTIFY formatChanged)
+    Q_PROPERTY(int formatCodecIndex READ formatCodecIndex NOTIFY formatChanged)
+    Q_PROPERTY(QString formatSummary READ formatSummary NOTIFY formatChanged)
+    Q_PROPERTY(bool formatEnabled READ formatEnabled NOTIFY formatSupportChanged)
+    Q_PROPERTY(QString formatReason READ formatReason NOTIFY formatSupportChanged)
+
     // 媒体库的分类 tabs 与搜索（票 03）。过滤本身发生在模型里，这一层只递下标与文本：
     // 界面认下标、核心认枚举，两者的翻译表在 EntryListModel 里，改一边不会漏另一边。
     Q_PROPERTY(QStringList categoryLabels READ categoryLabels CONSTANT)
@@ -162,6 +176,13 @@ public:
     QStringList qualityReasons() const;
     int defaultMediaTypeIndex() const;
     int defaultQualityTierIndex() const;
+    QStringList formatContainerLabels() const;
+    QStringList formatCodecLabels() const;
+    int formatContainerIndex() const;
+    int formatCodecIndex() const;
+    QString formatSummary() const;
+    bool formatEnabled() const;
+    QString formatReason() const;
     QStringList categoryLabels() const;
     int categoryIndex() const;
     QString searchText() const;
@@ -227,6 +248,10 @@ public:
     // 而"选了却兑现不了"正是票面要避免的那件事。
     Q_INVOKABLE void setMediaType(int index);
     Q_INVOKABLE void setQualityTier(int index);
+    // 工具条「格式」盒子的两个子菜单（票 22）。改完立刻持久化并递给服务层；
+    // 灰掉的盒子递上来会被拒绝（与档位同一条理由）。
+    Q_INVOKABLE void setFormatContainer(int index);
+    Q_INVOKABLE void setFormatCodec(int index);
     // 设置页那一节「默认档位」。改完立刻也在工具条上生效：用户改完看不到工具条跟着动，
     // 会以为没存上。当前上下文兑现不了它时，可用性重算会把它改回来并说明原因。
     Q_INVOKABLE void setDefaultMediaType(int index);
@@ -284,6 +309,9 @@ signals:
     void tierChanged();
     void tierSupportChanged();
     void defaultTierChanged();
+    // 格式选择变了 / 格式盒子可用性变了（票 22），与档位那两个通知同一个分法。
+    void formatChanged();
+    void formatSupportChanged();
     // 转发批次模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
     void autoDownloadChanged();
@@ -325,6 +353,8 @@ private:
     // 重算档位的可用性（票 06），并在当前选择落到灰掉的档上时把它改到能用的档。
     // 解析出新的一批、路由表改了、后端换了都要跑一次：可用性是"这批链接会走哪个后端"的函数。
     void refreshTierSupport();
+    // 重算格式盒子的可用性（票 22）：类型=音频或 ffmpeg 缺失时灰掉 + 原因。
+    void refreshFormatSupport();
     // 把默认档位取过来当作当前选择（改默认与启动时都走这一条），然后按可用性收一遍。
     void adoptDefaultTier();
 
@@ -403,6 +433,9 @@ private:
     // 下次粘 YouTube 链接就发现偏好被悄悄改了。
     TierSelection m_defaultTier;
     TierSelection m_tier;
+    // 格式选择（票 22）。只有一份：工具条是唯一入口，选择本身即默认（持久化）。
+    FormatSelection m_format;
+    QString m_formatReason;
     // 可用性变化时重算的两份原因列表（与 labels 同序）。缓存下来、比对过再发通知：
     // 批量下载期间每入库一条都会触发一次重算，次次发通知会让那两个下拉白白重建模型。
     QStringList m_mediaTypeReasons;

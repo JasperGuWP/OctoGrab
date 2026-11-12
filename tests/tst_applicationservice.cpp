@@ -204,6 +204,37 @@ private:
     QList<QUrl> m_requested;
 };
 
+// 假转换器（票 22）：enqueue 只记账不起进程，由测试挑时机发 finished/progressed，
+// 于是入库接缝与载体行退役的时序在无 GUI 测试里看得见。setFfmpegPath 默认走基类
+//（hasFfmpeg 读的是基类存的路径），基类队列恒空，cancelAll 不会多发 finished；
+// synchronousCancel 打开时照真转换器 cancelAll 的形状同步发 finished(失败)，
+// 验服务层摘账与递空路径的先后（账还在就会把「ffmpeg 缺失」认成「转换失败」）。
+class FakeTranscoder : public MediaTranscoder
+{
+public:
+    void enqueue(const ConversionJob &job) override { jobs.append(job); }
+
+    bool setFfmpegPath(const QString &path) override
+    {
+        if (synchronousCancel && path.isEmpty()) {
+            const QList<ConversionJob> pending = jobs;
+            jobs.clear();
+            for (const ConversionJob &job : pending)
+                emit finished(job.inputPath, job.inputPath, false);
+        }
+        return MediaTranscoder::setFfmpegPath(path);
+    }
+
+    void finishNext(bool succeeded, const QString &outputPath = {})
+    {
+        const ConversionJob job = jobs.takeFirst();
+        emit finished(job.inputPath, succeeded ? outputPath : job.inputPath, succeeded);
+    }
+
+    QList<ConversionJob> jobs;
+    bool synchronousCancel = false;
+};
+
 // 造一张指定尺寸的真 JPEG 字节：封面转正与覆盖断言要有真的图可解。
 QByteArray coverJpegBytes(int width = 640, int height = 360)
 {
@@ -256,6 +287,28 @@ public:
 
     QTemporaryDir libraryDir;
     QTemporaryDir stagingDir;
+    MediaLibrary library;
+    ApplicationService service;
+    FakeBackendAdapter adapter;
+};
+
+// 格式转换那一纵切的夹具（票 22）：假转换器注入服务层，ffmpeg 路径给一个假值
+//（hasFfmpeg 为真即可，真进程不起）。下载与入库走与生产同一条接缝。
+class FormatSeam
+{
+public:
+    FormatSeam()
+        : library(libraryDir.path()),
+          service(library, nullptr, QString(), &transcoder),
+          adapter(BackendId::YtDlp, kYouTubeHost, stagingDir.path())
+    {
+        service.addAdapter(&adapter);
+        service.setFfmpegPath(QStringLiteral("C:/fake/ffmpeg.exe"));
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir stagingDir;
+    FakeTranscoder transcoder;
     MediaLibrary library;
     ApplicationService service;
     FakeBackendAdapter adapter;
@@ -538,6 +591,22 @@ private slots:
     void reResolveUpgradesExistingLibraryCover();
     void coverPromotionLeavesSidecarBytesUntouched();
     void firstFrameCriterionNowIgnoresRemoteThumbnail();
+
+    // 票 22：下载后转码/转封装（ADR-0014）。入库接缝注假转换器：转换收尾才入库、
+    // 失败保留原文件、音频与保持原样跳过、收下时快照、载体行等转换收尾才退役。
+    // 真 ffmpeg 的转换闭环由真窗口验收兜（票面分工，照票 20/21）。
+    void keepFormatIngestsWithoutConversion();
+    void videoConversionDefersIngestUntilFinished();
+    void conversionFailureIngestsOriginalWithNotice();
+    void audioEntrySkipsConversion();
+    void missingFfmpegIngestsOriginalWithNotice();
+    void formatIsSnapshottedAtAcceptance();
+    void carrierRowRetiresOnlyAfterConversion();
+    void wechatArtifactConvertsBeforeIngest();
+    void ffmpegLossCompletesPendingAsFailure();
+    void ffmpegLossNoticeSurvivesSynchronousCancel();
+    void carrierRowMirrorsConversionStates();
+    void conversionProgressIsForwarded();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -2376,6 +2445,297 @@ void TstApplicationService::firstFrameCriterionNowIgnoresRemoteThumbnail()
 
     withRemote.localThumbnailPath = QStringLiteral("C:/lib/video.jpg");
     QVERIFY(!ThumbnailExtractor::needsFirstFrame(withRemote));
+}
+
+// ---- 票 22：下载后转码/转封装（ADR-0014）----
+
+// 保持原样（默认）：ffmpeg 在也不进转换队列，现有行为一字不变。
+void TstApplicationService::keepFormatIngestsWithoutConversion()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(queued.size(), 0);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// 选了目标格式：产物先进转换队列（行显等待转换），转换收尾才入库。
+void TstApplicationService::videoConversionDefersIngestUntilFinished()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    const QSignalSpy libraryChanged{&seam.service, &ApplicationService::libraryChanged};
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+
+    QCOMPARE(queued.size(), 1);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{0});
+    QCOMPARE(libraryChanged.size(), 0);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    const ConversionJob job = seam.transcoder.jobs.first();
+    QCOMPARE(job.platform, kPlatform);
+    QCOMPARE(job.contentId, kContentId);
+    QCOMPARE(job.format.container, ContainerFormat::Mp4);
+    QCOMPARE(job.format.codec, VideoCodec::H264);
+    QCOMPARE(job.inputPath,
+             QDir(seam.stagingDir.path()).absoluteFilePath(kContentId + QStringLiteral(".mp4")));
+
+    // 转换成功：入库的是转换产物（扩展名随目标封装），不是原临时文件。
+    const QString output =
+        QDir(seam.stagingDir.path()).absoluteFilePath(QStringLiteral("converted.mkv"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("converted bytes");
+    outputFile.close();
+    seam.transcoder.finishNext(true, output);
+
+    QCOMPARE(libraryChanged.size(), 1);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(QFileInfo(ingested.libraryPath).suffix(), QStringLiteral("mkv"));
+    QVERIFY(QFileInfo::exists(ingested.libraryPath));
+}
+
+// 转换失败：原文件照常入库 + conversionFailed(false)，不标下载失败。
+void TstApplicationService::conversionFailureIngestsOriginalWithNotice()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    const FormatSelection format{ContainerFormat::Mkv, VideoCodec::H265};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{0});
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    const QSignalSpy downloadFailed{&seam.service, &ApplicationService::downloadFailed};
+    seam.transcoder.finishNext(false);
+
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), false);
+    QCOMPARE(downloadFailed.size(), 0);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(seam.service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("mp4"));
+}
+
+// 音频不参与转换：选了格式也直接入库。
+void TstApplicationService::audioEntrySkipsConversion()
+{
+    FormatSeam seam;
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+    QCOMPARE(queued.size(), 0);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// ffmpeg 缺失：走失败路——原文件入库 + conversionFailed(true)，不进队列。
+void TstApplicationService::missingFfmpegIngestsOriginalWithNotice()
+{
+    FormatSeam seam;
+    seam.service.setFfmpegPath(QString());
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), true);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// 收下时快照：下载挂住期间改全局选择，不影响这一条用的格式。
+void TstApplicationService::formatIsSnapshottedAtAcceptance()
+{
+    FormatSeam seam;
+    seam.adapter.holdDownload(true);
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const FormatSelection atAcceptance{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, atAcceptance));
+    seam.service.setFormatSelection(FormatSelection{ContainerFormat::Mkv, VideoCodec::H265});
+    seam.adapter.completeNextDownload();
+
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(seam.transcoder.jobs.first().format.container, ContainerFormat::Mp4);
+    QCOMPARE(seam.transcoder.jobs.first().format.codec, VideoCodec::H264);
+}
+
+// 直投载体行等转换收尾才退役（票 17 的时序在转换路上原样继承）。
+void TstApplicationService::carrierRowRetiresOnlyAfterConversion()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    MediaEntry product = candidate();
+    product.contentId = QStringLiteral("product-id");
+    product.title = QStringLiteral("产物自己的标题");
+    seam.adapter.scriptProducts({product});
+
+    const QSignalSpy retired{&seam.service, &ApplicationService::resolvedEntryRetired};
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::Source};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(retired.size(), 0);
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+
+    const QString output =
+        QDir(seam.stagingDir.path()).absoluteFilePath(QStringLiteral("converted.mp4"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("converted bytes");
+    outputFile.close();
+    seam.transcoder.finishNext(true, output);
+
+    QCOMPARE(retired.size(), 1);
+    QCOMPARE(retired.at(0).at(0).toString(), kPlatform);
+    QCOMPARE(retired.at(0).at(1).toString(), kContentId);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().first().contentId, QStringLiteral("product-id"));
+}
+
+// 微信路同规则：产物到达快照当前全局选择，转换收尾才入库。
+void TstApplicationService::wechatArtifactConvertsBeforeIngest()
+{
+    QTemporaryDir libraryDir;
+    QTemporaryDir runtimeDir;
+    QTemporaryDir stagingDir;
+    QVERIFY(libraryDir.isValid());
+    FakeTranscoder transcoder;
+    ApplicationService service{MediaLibrary{libraryDir.path()}, nullptr, QString(), &transcoder};
+    WeChatAdapter adapter(QString(), runtimeDir.path(), stagingDir.path());
+    service.addWeChatAdapter(&adapter);
+    adapter.setScanInterval(20);
+    service.setFfmpegPath(QStringLiteral("C:/fake/ffmpeg.exe"));
+    service.setFormatSelection(FormatSelection{ContainerFormat::Mkv, VideoCodec::H264});
+
+    QSignalSpy queued{&service, &ApplicationService::conversionQueued};
+    QFile file(QDir(stagingDir.path()).filePath(QStringLiteral("clip.mp4")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("wechat bytes");
+    file.close();
+    QVERIFY(queued.wait(2000));
+    QCOMPARE(service.library().entries().size(), qsizetype{0});
+    QCOMPARE(transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(transcoder.jobs.first().format.container, ContainerFormat::Mkv);
+
+    const QString output = QDir(stagingDir.path()).absoluteFilePath(QStringLiteral("clip.mkv"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("converted bytes");
+    outputFile.close();
+    const QSignalSpy libraryChanged{&service, &ApplicationService::libraryChanged};
+    transcoder.finishNext(true, output);
+    QCOMPARE(libraryChanged.size(), 1);
+    QCOMPARE(service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("mkv"));
+}
+
+// ffmpeg 中途缺失：排队中的任务都走失败路（原文件入库 + notice），不卡死不僵尸。
+void TstApplicationService::ffmpegLossCompletesPendingAsFailure()
+{
+    FormatSeam seam;
+    seam.adapter.holdDownload(true);
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(candidate(), {}, std::nullopt, format));
+    QVERIFY(seam.service.download(candidate(kTitle, kAuthor, QStringLiteral("second-id")),
+                                  {}, std::nullopt, format));
+    seam.adapter.completeNextDownload();
+    seam.adapter.completeNextDownload();
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{2});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{0});
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    seam.service.setFfmpegPath(QString());
+    QCOMPARE(failed.size(), 2);
+    QCOMPARE(failed.at(0).at(0).toBool(), true);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+}
+
+// 真转换器的 cancelAll 是同步发 finished(失败) 的：服务层必须先摘账再递空路径，
+// 不然这些收尾会被认成「转换失败」，「ffmpeg 缺失」那句 notice 永远出不来（code-review 抓到）。
+void TstApplicationService::ffmpegLossNoticeSurvivesSynchronousCancel()
+{
+    FormatSeam seam;
+    seam.transcoder.synchronousCancel = true;
+    seam.adapter.holdDownload(true);
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(candidate(), {}, std::nullopt, format));
+    QVERIFY(seam.service.download(candidate(kTitle, kAuthor, QStringLiteral("second-id")),
+                                  {}, std::nullopt, format));
+    seam.adapter.completeNextDownload();
+    seam.adapter.completeNextDownload();
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{2});
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    seam.service.setFfmpegPath(QString());
+    QCOMPARE(failed.size(), 2);
+    QCOMPARE(failed.at(0).at(0).toBool(), true);
+    QCOMPARE(failed.at(1).at(0).toBool(), true);
+    // 同步收尾认不到账 → 不会二次入库。
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{2});
+}
+
+// 直投载体行镜像转换两态：产物键与载体键不同，转换期间唯一可见的行是载体行，
+// 排队与进度都要镜像一份给它（不然整段转换期冻在「下载中」旧进度上）。
+void TstApplicationService::carrierRowMirrorsConversionStates()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    MediaEntry product = candidate();
+    product.contentId = QStringLiteral("product-id");
+    seam.adapter.scriptProducts({product});
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    const QSignalSpy progressed{&seam.service, &ApplicationService::conversionProgressed};
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::Source};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+
+    QCOMPARE(queued.size(), 2);
+    QCOMPARE(queued.at(0).at(1).toString(), QStringLiteral("product-id"));
+    QCOMPARE(queued.at(1).at(0).toString(), kPlatform);
+    QCOMPARE(queued.at(1).at(1).toString(), kContentId);
+
+    emit seam.transcoder.progressed(kPlatform, QStringLiteral("product-id"), 42);
+    QCOMPARE(progressed.size(), 2);
+    QCOMPARE(progressed.at(0).at(1).toString(), QStringLiteral("product-id"));
+    QCOMPARE(progressed.at(1).at(1).toString(), kContentId);
+    QCOMPARE(progressed.at(1).at(2).toInt(), 42);
+}
+
+// 转换进度原样转发给界面（行显「转换中 x%」）。
+void TstApplicationService::conversionProgressIsForwarded()
+{
+    FormatSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+
+    const QSignalSpy progressed{&seam.service, &ApplicationService::conversionProgressed};
+    emit seam.transcoder.progressed(kPlatform, kContentId, 42);
+    QCOMPARE(progressed.size(), 1);
+    QCOMPARE(progressed.at(0).at(0).toString(), kPlatform);
+    QCOMPARE(progressed.at(0).at(1).toString(), kContentId);
+    QCOMPARE(progressed.at(0).at(2).toInt(), 42);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

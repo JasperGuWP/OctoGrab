@@ -87,6 +87,13 @@ description: Qt 6.8 QML 视觉层已实测确认的陷阱与验证手法——�
   状态要能在无头环境里断言，就用 `opacity` 驱动 + `visible: opacity > 0`，读 `opacity`（本值）。
 - `AbstractButton.down` **可写**，`Control.hovered` **只读**（只能靠真鼠标移动产生）。
   QtTest 里用 `mouseMove(item, x, y)` 造 hover，用 `down: true` 造按压。
+  **但本机合成 hover 实测不送达**（票 22：测试窗口 requestActivate 后 mouseMove 仍 hovered=false；
+  样张页那串「hover 未送达」警告同因）。悬停那半的验收留真窗口真鼠标（computer-use 落鼠标），
+  契约测试只断言机器可查的那半（tooltip 文案绑定、灰掉语义），别写一条永远红的 hover 断言。
+- **disabled 项整棵子树收不到悬停事件**（票 22 实测）：`enabled: false` 的盒子上 HoverHandler
+  不触发，垫一层显式 `enabled: true` 的子 Item 也逃不掉（投递看有效 enabled）。要「灰掉 +
+  原因 tooltip」就别用 enabled 表达灰掉：盒子保持 enabled，另立 `interactive` 属性管外观/点击/
+  焦点（FormatSelect 先例），悬停与 tooltip 才活得下来。
 - 焦点环要"2px 描边 + 2px 外偏移"：描边画在自身边界内侧，所以 `anchors.margins` 要外扩
   `offset + width`（=4），圆角同样加 4 才与宿主同心。
 - 悬停/按压别给 `color` 做补间（契约只允许动 opacity 与 transform）：底色画 rest 色，

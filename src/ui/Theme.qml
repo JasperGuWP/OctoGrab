@@ -80,6 +80,8 @@ QtObject {
     // Segoe Fluent Icons 沿用了 Segoe MDL2 Assets 的码点，所以 Win10 回退过去字形不缺。
     readonly property string iconCheck: "\ue73e"
     readonly property string iconChevronDown: "\ue70d"
+    // 子菜单箭头（票 22）：E76C 两族都收，字形经样张人审（右向尖角，与 E70D 同族形状）。
+    readonly property string iconChevronRight: "\ue76c"
     readonly property string iconPlay: "\ue768"
     readonly property string iconFolder: "\ue838"
     readonly property string iconDelete: "\ue74d"
