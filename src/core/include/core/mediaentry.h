@@ -83,9 +83,10 @@ struct MediaEntry {
 
     std::optional<Provenance> provenance;
     QString libraryPath;
-    // 首帧图的本地路径（票 20，ADR-0012）：与媒体文件同主名的 .jpg，靠命名约定在
-    // 入库 / 重建时发现。只活在内存里、不写进 sidecar——机器特定的绝对路径不进 sidecar，
-    // 库拷到另一台机器重建时会按同一个约定重新发现。
+    // 本地预览图路径（票 20/21，ADR-0012/0013）：库行是与媒体文件同主名的 .jpg（封面转正
+    // 或首帧抽帧），靠命名约定在入库 / 重建时发现；未入库行是临时区里解析时抓下的封面。
+    // 只活在内存里、不写进 sidecar——机器特定的绝对路径不进 sidecar，库拷到另一台机器
+    // 重建时会按同一个约定重新发现。显示本地优先（票 21）。
     QString localThumbnailPath;
 };
 

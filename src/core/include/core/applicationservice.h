@@ -7,6 +7,7 @@
 #include <QUrl>
 
 #include <core/backendadapter.h>
+#include <core/coverfetcher.h>
 #include <core/medialibrary.h>
 #include <core/router.h>
 #include <core/routedentry.h>
@@ -21,7 +22,10 @@ class ApplicationService : public QObject
 {
     Q_OBJECT
 public:
-    explicit ApplicationService(MediaLibrary library, QObject *parent = nullptr);
+    explicit ApplicationService(MediaLibrary library,
+                                HttpTransfer *coverTransfer = nullptr,
+                                const QString &coverCacheDirectory = {},
+                                QObject *parent = nullptr);
 
     // 适配器注入点。
     void addAdapter(BackendAdapter *adapter);
@@ -160,6 +164,11 @@ private:
     // 对库索引里所有缺图的库行入队抽首帧（票 20）。顺序跟库索引一致（最近入库在前）；
     // ffmpeg 缺失时队列什么都不收，等于这一步没发生。
     void backfillThumbnails();
+    // 入库后给这一条安排预览图（票 21）：临时区有现成封面就转正成同主名 jpg，没有就抽首帧。
+    // 不挡入库——条目先登记、行先出现，封面/首帧落盘后再刷新那一行。
+    void queueThumbnailFor(const MediaEntry &ingested);
+    // 把一张封面写成库条目的同主名 jpg（覆盖旧图）并登记到索引。失败返回 false。
+    bool placeLibraryCover(const QString &coverPath, const QString &libraryPath);
 
     std::optional<Attempt> takeRunning(BackendAdapter *adapter,
                                        const QString &platform,
@@ -177,6 +186,9 @@ private:
     QString m_resolveFailureReason;
     // 首帧抽帧（票 20）：入库时抽一条、ffmpeg 到位 / 换库目录时补齐存量。
     ThumbnailExtractor m_thumbnails;
+    // 封面抓取（票 21，ADR-0013）：解析结果到达即抓、住临时区，入库转正 / 在库覆盖。
+    // coverTransfer 为空时整体缺席（测试默认路不触发任何网络）。
+    CoverFetcher m_covers;
 };
 
 } // namespace octograb

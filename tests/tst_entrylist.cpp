@@ -192,8 +192,9 @@ private slots:
     void selectionDisabledModelOffersNoSelectableRows();
     void takenRowLivesInTheMainModelUntilTheLibraryAbsorbsIt();
 
-    // 票 20：thumbnailUrl 角色给「远端优先、本地首帧兜底」的结果，Thumbnail.qml 不动。
-    void thumbnailPrefersTheRemoteUrlWhenReported();
+    // 票 21（ADR-0013）：thumbnailUrl 角色翻成「本地优先、远端兜底」，Thumbnail.qml 不动。
+    void thumbnailPrefersLocalCoverOverRemote();
+    void thumbnailUsesRemoteWhenNoLocalCover();
     void thumbnailFallsBackToTheLocalFirstFrame();
     void thumbnailStaysEmptyWithoutRemoteOrLocal();
 };
@@ -1725,14 +1726,26 @@ void TstEntryList::invertAnnouncesItselfLikeSelectAllDoes()
     QCOMPARE(libraryOnly.selectedCount(), 0);
 }
 
-// ---- 票 20：thumbnailUrl 角色的远端优先、本地首帧兜底 ----
+// ---- 票 21（ADR-0013）：thumbnailUrl 角色的本地优先、远端兜底 ----
 
-// 有远端封面就用远端：平台封面通常比首帧好看，本地首帧只在后端没报时才顶上。
-void TstEntryList::thumbnailPrefersTheRemoteUrlWhenReported()
+// 本地 jpg 在就用本地（哪怕有远端）：下载封面的意义就是从此不依赖网络，离线翻库不瞎。
+void TstEntryList::thumbnailPrefersLocalCoverOverRemote()
 {
     MediaEntry library = ingested(entry(QStringLiteral("v1"), QStringLiteral("有封面")));
     library.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
-    library.localThumbnailPath = QStringLiteral("D:/Videos/OctoGrab/first-frame.jpg");
+    library.localThumbnailPath = QStringLiteral("D:/Videos/OctoGrab/cover.jpg");
+
+    EntryListModel model;
+    model.sync({}, {library});
+    QCOMPARE(roleAt(model, 0, EntryListModel::ThumbnailUrlRole).toUrl(),
+             QUrl::fromLocalFile(library.localThumbnailPath));
+}
+
+// 本地没有 jpg 才回远端：封面还没抓到 / 抓失败的行照旧用平台地址。
+void TstEntryList::thumbnailUsesRemoteWhenNoLocalCover()
+{
+    MediaEntry library = ingested(entry(QStringLiteral("v1b"), QStringLiteral("只有远端")));
+    library.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
 
     EntryListModel model;
     model.sync({}, {library});

@@ -18,6 +18,16 @@ target_link_libraries(tst_ytdlpadapter PRIVATE
     octograb_core
 )
 
+# 封面抓取器（票 21，ADR-0013）：下载接缝注假件不联网，解码与缩放用真 JPEG 字节验。
+qt_add_executable(tst_coverfetcher
+    tst_coverfetcher.cpp
+)
+
+target_link_libraries(tst_coverfetcher PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
 # 录制 fixture 就地读取，不复制到构建目录：复制品会与仓库里的原件悄悄跑偏。
 target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
@@ -158,7 +168,7 @@ target_link_libraries(tst_uifont PRIVATE
     Qt6::Gui
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

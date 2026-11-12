@@ -27,8 +27,8 @@ public:
     // 退出杀干净子进程、队列直接丢弃。
     ~ThumbnailExtractor() override;
 
-    // 这一条要不要抽首帧：视频 + 后端没报缩略图 + 已入库 + 本地还没有图。
-    // 音频跳过；有远端封面的不抽（平台封面通常比首帧好看，全量抽是白烧 CPU）。
+    // 这一条要不要抽首帧：视频 + 已入库 + 本地还没有图。音频跳过。
+    // 票 21（ADR-0013）起不再看有没有远端：封面优先、首帧只补缺，有远端但封面抓失败的行也抽。
     static bool needsFirstFrame(const MediaEntry &entry);
     // 一条命令连抽带缩。纯函数，测试不起进程也能断言命令形状。
     static QStringList ffmpegArguments(const QString &mediaPath, const QString &thumbnailPath);

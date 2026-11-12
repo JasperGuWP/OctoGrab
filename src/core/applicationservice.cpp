@@ -4,6 +4,7 @@
 
 #include <QDebug>
 #include <QFile>
+#include <QFileInfo>
 
 #include <core/platform.h>
 
@@ -18,8 +19,15 @@ constexpr int kMaxConcurrentDownloads = 3;
 
 } // namespace
 
-ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
-    : QObject(parent), m_library(std::move(library))
+ApplicationService::ApplicationService(MediaLibrary library,
+                                       HttpTransfer *coverTransfer,
+                                       const QString &coverCacheDirectory,
+                                       QObject *parent)
+    : QObject(parent),
+      m_library(std::move(library)),
+      m_covers(coverCacheDirectory.isEmpty() ? defaultCoverCacheDirectory() : coverCacheDirectory,
+               coverTransfer,
+               this)
 {
     // 启动即重建：库目录是唯一事实来源，内存索引只是它的缓存，所以每次起来都从目录扫一遍，
     // 不继承上一次进程留下的任何状态。放在构造函数里而不是留给调用方，是因为忘掉这一步的
@@ -34,6 +42,33 @@ ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
             [this](const QString &libraryPath, const QString &thumbnailPath) {
                 if (m_library.setLocalThumbnailPath(libraryPath, thumbnailPath))
                     emit libraryChanged();
+            });
+
+    // 封面落盘（票 21，ADR-0013）：封面到达就落盘——条目已在库就写库里的同主名 jpg
+    //（覆盖首帧，重解析升级与迟到封面同一条路）；没入库就记到已解析条目上，解析窗/主列表
+    // 显示临时封面、住临时区等入库转正。两边都不在（过期解析的迟到封面）就什么都不做。
+    // 在库与已解析互斥处理是对的：键已在库的解析条目被库行吸收、不单独成行（EntryListModel::sync），
+    // 所以没有解析窗行要更新，升级库那一行就是用户看得见的全部。
+    connect(&m_covers,
+            &CoverFetcher::coverReady,
+            this,
+            [this](const QString &platform, const QString &contentId, const QString &coverPath) {
+                for (const MediaEntry &entry : m_library.entries()) {
+                    if (entry.platform == platform && entry.contentId == contentId) {
+                        if (placeLibraryCover(coverPath, entry.libraryPath))
+                            emit libraryChanged();
+                        return;
+                    }
+                }
+                bool changed = false;
+                for (RoutedEntry &routed : m_resolvedEntries) {
+                    if (routed.entry.platform == platform && routed.entry.contentId == contentId) {
+                        routed.entry.localThumbnailPath = coverPath;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                    emit resolvedEntriesChanged();
             });
 }
 
@@ -64,6 +99,10 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                     routed.urlOnly = adapter->resolvesToUrlOnly();
                     m_resolvedEntries.append(std::move(routed));
                 }
+
+                // 解析时下载封面（票 21）：带远端封面的条目趁新鲜抓下来住临时区，已在库的
+                // 条目也抓（重解析升级它的旧图）。coverReady 会把临时封面记到对应已解析行上。
+                m_covers.fetchAll(entries);
 
                 emit resolvedEntriesChanged();
                 emit resolvingChanged();
@@ -114,9 +153,9 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                                                             artifact.stagedFilePath,
                                                             outcome.provenance)) {
                         ingested = true;
-                        // 入库不挡抽帧（票 20）：条目先登记、行先出现（骨架），
-                        // 抽完帧 thumbnailReady 再刷新那一行。
-                        m_thumbnails.enqueue(*entry);
+                        // 入库不挡预览图（票 20/21）：条目先登记、行先出现（骨架），
+                        // 临时区有封面就转正、没有就抽首帧，落盘后再刷新那一行。
+                        queueThumbnailFor(*entry);
                     } else {
                         qWarning() << "产物没能入库:" << artifact.stagedFilePath;
                     }
@@ -212,8 +251,8 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
                     qWarning() << "微信产物没能入库:" << artifact.stagedFilePath;
                     return;
                 }
-                // 微信视频号产物天然无封面（票 20）：入库后异步抽首帧，不挡入库。
-                m_thumbnails.enqueue(*ingested);
+                // 微信视频号产物天然无封面（票 20/21）：入库后异步抽首帧，不挡入库。
+                queueThumbnailFor(*ingested);
                 recomputeProcessed();
                 emit libraryChanged();
             });
@@ -329,6 +368,37 @@ void ApplicationService::setFfmpegPath(const QString &path)
 void ApplicationService::backfillThumbnails()
 {
     m_thumbnails.enqueueAll(m_library.entries());
+}
+
+void ApplicationService::queueThumbnailFor(const MediaEntry &ingested)
+{
+    // 临时区有现成封面（解析时抓到的）就转正成同主名 jpg；没有就抽首帧。转正成功后
+    // 条目已带本地图，needsFirstFrame 自然不再收它——封面优先、首帧只补缺（ADR-0013）。
+    MediaEntry entry = ingested;
+    const QString staged = m_covers.stagedCoverPath(entry.platform, entry.contentId);
+    if (QFileInfo::exists(staged) && placeLibraryCover(staged, entry.libraryPath)) {
+        QFile::remove(staged); // 转正即移走，临时区不留孤儿。
+        entry.localThumbnailPath = libraryThumbnailPath(entry.libraryPath);
+    }
+    m_thumbnails.enqueue(entry);
+}
+
+bool ApplicationService::placeLibraryCover(const QString &coverPath, const QString &libraryPath)
+{
+    const QString destination = libraryThumbnailPath(libraryPath);
+    // 先把新封面写到旁边的临时名，写成了再替换旧图：直接 remove+copy 的话，copy 失败会把
+    // 旧首帧 jpg 也丢掉，而索引还指着它——本地优先显示就永久停骨架。先写后换保住旧图。
+    const QString temporary = destination + QStringLiteral(".tmp");
+    QFile::remove(temporary);
+    if (!QFile::copy(coverPath, temporary))
+        return false;
+    QFile::remove(destination);
+    if (!QFile::rename(temporary, destination))
+        QFile::copy(temporary, destination); // 同目录 rename 偶发失败时兜一次拷贝。
+    QFile::remove(temporary);
+    if (!QFileInfo::exists(destination))
+        return false;
+    return m_library.setLocalThumbnailPath(libraryPath, destination);
 }
 
 void ApplicationService::backendsChanged()

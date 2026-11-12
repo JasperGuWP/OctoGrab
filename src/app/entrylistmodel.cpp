@@ -192,12 +192,13 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
         return entry.resolutionHeight ? QStringLiteral("%1p").arg(*entry.resolutionHeight)
                                       : QString();
     case ThumbnailUrlRole:
-        // 远端优先、本地首帧兜底（票 20，ADR-0012）：只在后端没报远端时才顶上本地 jpg。
-        // 远端地址有效但加载失败维持骨架，不做二段兜底——有远端的条目没抽过帧，切无可切。
-        if (entry.thumbnailUrl.isValid())
-            return entry.thumbnailUrl;
+        // 本地优先、远端兜底（票 21，ADR-0013；翻转票 20 的远端优先）：本地 jpg 在就用本地
+        //（库行是同主名 jpg，未入库行是临时区封面），从此不依赖网络；没有本地才回远端；
+        // 都没有停骨架。远端地址有效但加载失败维持骨架，不做二段兜底。
         if (!entry.localThumbnailPath.isEmpty())
             return QUrl::fromLocalFile(entry.localThumbnailPath);
+        if (entry.thumbnailUrl.isValid())
+            return entry.thumbnailUrl;
         return QUrl();
     case DownloadStateRole:
         return row.downloadState;

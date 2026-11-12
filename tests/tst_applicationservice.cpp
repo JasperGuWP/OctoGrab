@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <functional>
 
+#include <QBuffer>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -17,6 +19,7 @@
 
 #include <core/applicationservice.h>
 #include <core/backendid.h>
+#include <core/coverfetcher.h>
 #include <core/douyinadapter.h>
 #include <core/douyinoutput.h>
 #include <core/medialibrary.h>
@@ -165,6 +168,74 @@ void patchSidecar(const QString &libraryPath, const std::function<void(QJsonObje
     file.write(QJsonDocument(sidecar).toJson(QJsonDocument::Indented));
     file.close();
 }
+
+// 按 URL 精确应答的假封面下载（票 21）：同步给字节，测试不联网。
+class FakeCoverTransfer : public HttpTransfer
+{
+    Q_OBJECT
+public:
+    explicit FakeCoverTransfer(QObject *parent = nullptr) : HttpTransfer(parent) {}
+
+    void script(const QUrl &url, QByteArray payload)
+    {
+        m_errors.remove(url);
+        m_responses.insert(url, std::move(payload));
+    }
+    void scriptError(const QUrl &url, QString error) { m_errors.insert(url, std::move(error)); }
+
+    void get(const QUrl &url) override
+    {
+        m_requested.append(url);
+        if (m_errors.contains(url)) {
+            emit finished(url, QByteArray(), m_errors.value(url));
+            return;
+        }
+        if (m_responses.contains(url))
+            emit finished(url, m_responses.value(url), QString());
+        else
+            emit finished(url, QByteArray(), QStringLiteral("没有为这个 URL 备好应答"));
+    }
+
+    const QList<QUrl> &requested() const { return m_requested; }
+
+private:
+    QHash<QUrl, QByteArray> m_responses;
+    QHash<QUrl, QString> m_errors;
+    QList<QUrl> m_requested;
+};
+
+// 造一张指定尺寸的真 JPEG 字节：封面转正与覆盖断言要有真的图可解。
+QByteArray coverJpegBytes(int width = 640, int height = 360)
+{
+    QImage image(width, height, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QByteArray bytes;
+    QBuffer buffer(&bytes);
+    buffer.open(QIODevice::WriteOnly);
+    image.save(&buffer, "JPG");
+    return bytes;
+}
+
+// 封面那条纵切的夹具（票 21）：临时库 + 临时临时区 + 封面临时区 + 假下载 + 假适配器。
+class CoverSeam
+{
+public:
+    CoverSeam()
+        : library(libraryDir.path()),
+          service(library, &transfer, cacheDir.path()),
+          adapter(BackendId::YtDlp, kYouTubeHost, stagingDir.path())
+    {
+        service.addAdapter(&adapter);
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir stagingDir;
+    QTemporaryDir cacheDir;
+    FakeCoverTransfer transfer;
+    MediaLibrary library;
+    ApplicationService service;
+    FakeBackendAdapter adapter;
+};
 
 // 主接缝夹具：临时库目录 + 临时临时区 + 假适配器已经接好。
 class MainSeam
@@ -454,9 +525,19 @@ private slots:
     void undeletableJpegDoesNotFailTheRemoval();
     void lockedMediaFileKeepsTheFirstFrameJpegToo();
     void setLocalThumbnailPathUpdatesOnlyTheIndexedEntry();
-    void firstFrameIsOnlyForIngestedVideoWithoutRemoteThumbnail();
+    void firstFrameIsForIngestedVideoMissingLocalThumbnail();
     void ffmpegCommandGrabsFrameZeroScaledTo320();
     void ingestWithoutFfmpegRegistersTheEntryWithoutAThumbnail();
+
+    // 票 21：解析时下载封面（ADR-0013）。抓取接缝注假件不联网；转正、覆盖、判据翻转、
+    // 显示本地优先走无 GUI 测试。抓取队列与真窗口接线由真窗口验收兜（票面分工）。
+    void resolveFetchesCoverIntoStagingForResolvedRow();
+    void resolveDoesNotFetchWhenNoRemoteCover();
+    void ingestPromotesStagedCoverToLibraryJpeg();
+    void ingestWithoutStagedCoverQueuesFirstFrameEvenWithRemote();
+    void reResolveUpgradesExistingLibraryCover();
+    void coverPromotionLeavesSidecarBytesUntouched();
+    void firstFrameCriterionNowIgnoresRemoteThumbnail();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -2105,9 +2186,9 @@ void TstApplicationService::setLocalThumbnailPathUpdatesOnlyTheIndexedEntry()
                  .contains(QStringLiteral("localThumbnailPath")));
 }
 
-// 抽帧判据：视频 + 后端没报缩略图 + 已入库 + 本地还没有图。音频、有远端封面的、
-// 未入库的、已有本地图的都不抽。
-void TstApplicationService::firstFrameIsOnlyForIngestedVideoWithoutRemoteThumbnail()
+// 抽帧判据（票 21 翻转）：视频 + 已入库 + 本地缺图。不再看有没有远端——有远端但封面
+// 抓失败的行也要首帧顶上。音频、未入库的、已有本地图的都不抽。
+void TstApplicationService::firstFrameIsForIngestedVideoMissingLocalThumbnail()
 {
     MediaEntry eligible;
     eligible.libraryPath = QStringLiteral("C:/lib/video.mp4");
@@ -2119,7 +2200,7 @@ void TstApplicationService::firstFrameIsOnlyForIngestedVideoWithoutRemoteThumbna
 
     MediaEntry withRemote = eligible;
     withRemote.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
-    QVERIFY(!ThumbnailExtractor::needsFirstFrame(withRemote));
+    QVERIFY(ThumbnailExtractor::needsFirstFrame(withRemote));
 
     MediaEntry notIngested;
     QVERIFY(!ThumbnailExtractor::needsFirstFrame(notIngested));
@@ -2159,6 +2240,142 @@ void TstApplicationService::ingestWithoutFfmpegRegistersTheEntryWithoutAThumbnai
     QVERIFY(ingested.has_value());
     QVERIFY(ingested->localThumbnailPath.isEmpty());
     QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 2);
+}
+
+// ---- 票 21：解析时下载封面（ADR-0013）----
+
+namespace {
+const QUrl kCoverUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
+} // namespace
+
+// 解析结果一到就抓封面：带远端的条目下载、落进临时区，已解析行随即带上本地封面路径。
+void TstApplicationService::resolveFetchesCoverIntoStagingForResolvedRow()
+{
+    CoverSeam seam;
+    MediaEntry scripted = candidate();
+    scripted.thumbnailUrl = kCoverUrl;
+    seam.transfer.script(kCoverUrl, coverJpegBytes());
+    seam.adapter.scriptResolution({scripted});
+
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+
+    QCOMPARE(seam.transfer.requested().size(), 1);
+    const MediaEntry resolved = seam.service.resolvedEntries().first().entry;
+    QVERIFY(!resolved.localThumbnailPath.isEmpty());
+    QVERIFY(resolved.localThumbnailPath.startsWith(seam.cacheDir.path()));
+    QVERIFY(QFileInfo::exists(resolved.localThumbnailPath));
+    QCOMPARE(QImage(resolved.localThumbnailPath).width(), 320);
+}
+
+// 后端没报远端封面：不发起任何请求，已解析行也不带本地封面（微信、抖音直投的形状）。
+void TstApplicationService::resolveDoesNotFetchWhenNoRemoteCover()
+{
+    CoverSeam seam;
+    seam.adapter.scriptResolution({candidate()});
+
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    QVERIFY(seam.transfer.requested().isEmpty());
+    QVERIFY(seam.service.resolvedEntries().first().entry.localThumbnailPath.isEmpty());
+}
+
+// 入库转正：临时区的封面写成与媒体同主名的 jpg、登记到库条目，临时区那份随之移走。
+void TstApplicationService::ingestPromotesStagedCoverToLibraryJpeg()
+{
+    CoverSeam seam;
+    MediaEntry scripted = candidate();
+    scripted.thumbnailUrl = kCoverUrl;
+    seam.transfer.script(kCoverUrl, coverJpegBytes());
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QString jpg = firstFramePathFor(ingested.libraryPath);
+    QCOMPARE(ingested.localThumbnailPath, jpg);
+    QVERIFY(QFileInfo::exists(jpg));
+    QCOMPARE(QImage(jpg).width(), 320);
+    // 临时区那份已转正移走，不留孤儿。
+    QCOMPARE(QDir(seam.cacheDir.path()).entryList(QDir::Files).size(), 0);
+}
+
+// 封面抓失败也照常入库，且这一行落进首帧兜底的判据（有远端不再是豁免理由）。
+void TstApplicationService::ingestWithoutStagedCoverQueuesFirstFrameEvenWithRemote()
+{
+    CoverSeam seam;
+    MediaEntry scripted = candidate();
+    scripted.thumbnailUrl = kCoverUrl;
+    seam.transfer.scriptError(kCoverUrl, QStringLiteral("HTTP 404"));
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QVERIFY(ingested.localThumbnailPath.isEmpty());
+    QVERIFY(ThumbnailExtractor::needsFirstFrame(ingested));
+}
+
+// 重解析升级：已在库的条目（首帧顶上了）重新解析、封面抓到，库里的同主名 jpg 被覆盖成封面。
+void TstApplicationService::reResolveUpgradesExistingLibraryCover()
+{
+    CoverSeam seam;
+    // 第一次：封面失败 → 入库 → 手动种一张首帧 jpg 并登记（模拟抽帧器落盘）。
+    MediaEntry scripted = candidate();
+    scripted.thumbnailUrl = kCoverUrl;
+    seam.transfer.scriptError(kCoverUrl, QStringLiteral("HTTP 404"));
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QString jpg = firstFramePathFor(ingested.libraryPath);
+    // 种一张首帧 jpg 在盘上（模拟抽帧器已落盘）：重解析抓到封面后它该被覆盖。
+    plantFirstFrameJpeg(ingested.libraryPath);
+    const QByteArray firstFrameBytes = [&] {
+        QFile f(jpg);
+        f.open(QIODevice::ReadOnly);
+        return f.readAll();
+    }();
+
+    // 第二次：同一条重新解析，这次封面抓到了 → 覆盖库里的首帧 jpg。
+    seam.transfer.script(kCoverUrl, coverJpegBytes());
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+
+    QFile upgraded(jpg);
+    QVERIFY(upgraded.open(QIODevice::ReadOnly));
+    const QByteArray nowBytes = upgraded.readAll();
+    QVERIFY(nowBytes != firstFrameBytes);
+    QCOMPARE(QImage(jpg).width(), 320);
+    QCOMPARE(seam.service.library().entries().first().localThumbnailPath, jpg);
+}
+
+// 封面转正不改 sidecar 一个字节（命名约定发现，不靠登记）。
+void TstApplicationService::coverPromotionLeavesSidecarBytesUntouched()
+{
+    CoverSeam seam;
+    MediaEntry scripted = candidate();
+    scripted.thumbnailUrl = kCoverUrl;
+    seam.transfer.script(kCoverUrl, coverJpegBytes());
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QJsonObject sidecar = readSidecar(ingested);
+    QVERIFY(!sidecar.contains(QStringLiteral("localThumbnailPath")));
+    QCOMPARE(sidecar.value(QStringLiteral("thumbnailUrl")).toString(), kCoverUrl.toString());
+}
+
+// 抽帧判据翻转：有远端但本地缺图的已入库视频也要抽首帧（不再看有没有远端）。
+void TstApplicationService::firstFrameCriterionNowIgnoresRemoteThumbnail()
+{
+    MediaEntry withRemote;
+    withRemote.libraryPath = QStringLiteral("C:/lib/video.mp4");
+    withRemote.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
+    QVERIFY(ThumbnailExtractor::needsFirstFrame(withRemote));
+
+    withRemote.localThumbnailPath = QStringLiteral("C:/lib/video.jpg");
+    QVERIFY(!ThumbnailExtractor::needsFirstFrame(withRemote));
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

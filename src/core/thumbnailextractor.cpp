@@ -54,8 +54,10 @@ ThumbnailExtractor::~ThumbnailExtractor()
 
 bool ThumbnailExtractor::needsFirstFrame(const MediaEntry &entry)
 {
-    return entry.mediaType == MediaType::Video && !entry.thumbnailUrl.isValid()
-           && !entry.libraryPath.isEmpty() && entry.localThumbnailPath.isEmpty();
+    // 票 21（ADR-0013）翻转：不再看有没有远端——有远端但封面抓失败的行也要首帧顶上。
+    // 判据是「视频 + 已入库 + 本地缺图」；封面优先、首帧只补缺。
+    return entry.mediaType == MediaType::Video && !entry.libraryPath.isEmpty()
+           && entry.localThumbnailPath.isEmpty();
 }
 
 QStringList ThumbnailExtractor::ffmpegArguments(const QString &mediaPath,

@@ -146,7 +146,7 @@ AppSession::AppSession(QObject *parent)
       m_adapter(QString(), QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
       m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
-      m_service(MediaLibrary{resolvedLibraryDirectory()}),
+      m_service(MediaLibrary{resolvedLibraryDirectory()}, &m_transfer),
       m_model(this),
       m_batchModel(this),
       m_backendCards(this)
