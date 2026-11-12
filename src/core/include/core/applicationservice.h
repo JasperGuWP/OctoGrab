@@ -10,6 +10,7 @@
 #include <core/medialibrary.h>
 #include <core/router.h>
 #include <core/routedentry.h>
+#include <core/thumbnailextractor.h>
 #include <core/tier.h>
 #include <core/wechatadapter.h>
 
@@ -76,6 +77,11 @@ public:
     // 适配器背后的可执行文件与自备目录换了（设置页改的、或供给刚装好）。
     // 路由与"哪个后端能用"随之变，所以要重算已经解析出来的那些条目。
     void backendsChanged();
+
+    // 托管 ffmpeg 的可执行文件（票 20，ADR-0012）：首帧抽帧只认这一份，空串 = 缺失。
+    // 路径从缺到有的那一刻对存量缺图库行跑一轮补齐（rebuild 之后的独立一步，只新增 jpg）；
+    // 缺失时静默跳过，ffmpeg 到位后自然自愈。
+    void setFfmpegPath(const QString &path);
 
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
@@ -151,6 +157,9 @@ private:
     bool dropResolvedEntry(const QString &platform, const QString &contentId);
     // 把队列里的条目补进空出来的名额，直到名额用完或队列空。
     void pumpQueue();
+    // 对库索引里所有缺图的库行入队抽首帧（票 20）。顺序跟库索引一致（最近入库在前）；
+    // ffmpeg 缺失时队列什么都不收，等于这一步没发生。
+    void backfillThumbnails();
 
     std::optional<Attempt> takeRunning(BackendAdapter *adapter,
                                        const QString &platform,
@@ -166,6 +175,8 @@ private:
     QList<Attempt> m_queued;
     QUrl m_pendingResolveUrl;
     QString m_resolveFailureReason;
+    // 首帧抽帧（票 20）：入库时抽一条、ffmpeg 到位 / 换库目录时补齐存量。
+    ThumbnailExtractor m_thumbnails;
 };
 
 } // namespace octograb

@@ -14,7 +14,23 @@
 
 namespace octograb {
 
+QString libraryThumbnailPath(const QString &libraryPath)
+{
+    const QFileInfo mediaFile(libraryPath);
+    return mediaFile.dir().filePath(mediaFile.completeBaseName() + QStringLiteral(".jpg"));
+}
+
 namespace {
+
+// 首帧图靠命名约定发现（票 20，ADR-0012）：同主名 .jpg 在就填，不在就留空。
+// 入库与重建都走这里——两条路读出来的条目不该长得不一样。
+// sidecar 不加键、不改字节，本地路径只活在这个内存字段上。
+void discoverLocalThumbnail(MediaEntry &entry)
+{
+    const QString thumbnailPath = libraryThumbnailPath(entry.libraryPath);
+    if (QFileInfo::exists(thumbnailPath))
+        entry.localThumbnailPath = thumbnailPath;
+}
 
 // 主名各段的长度上限。平台与内容 ID 是去重键的两半，任何情况下都不截；
 // 超出总上限的部分从标题上砍，作者先截到 40 免得它把标题的预算吃光。
@@ -234,6 +250,7 @@ std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
         entry.collection = Collection{*kind, collectionTitle};
 
     entry.libraryPath = libraryPath;
+    discoverLocalThumbnail(entry);
     return entry;
 }
 
@@ -326,6 +343,8 @@ std::optional<MediaEntry> MediaLibrary::ingest(const MediaEntry &candidate,
     MediaEntry ingested = candidate;
     ingested.provenance = provenance;
     ingested.libraryPath = destination;
+    // 此刻通常还没有首帧图（抽帧在入库之后异步跑），但同主名 jpg 若在就照填。
+    discoverLocalThumbnail(ingested);
     // 插在最前面：entries() 的顺序是最近入库在前，与 rebuild 扫描出来的顺序一致，
     // 否则同一个库在重启前后会翻个个儿。
     m_entries.prepend(ingested);
@@ -352,8 +371,23 @@ bool MediaLibrary::remove(const QString &libraryPath)
         return false;
     if (QFileInfo::exists(sidecarPath) && !QFile::remove(sidecarPath))
         return false;
+    // 首帧图是第三件（ADR-0012）：删不掉不算失败——孤儿 jpg 不影响索引，
+    // 媒体与 sidecar 的既有删除语义一字不改。
+    QFile::remove(libraryThumbnailPath(libraryPath));
 
     m_entries.erase(entry);
+    return true;
+}
+
+bool MediaLibrary::setLocalThumbnailPath(const QString &libraryPath, const QString &thumbnailPath)
+{
+    const auto entry = std::ranges::find_if(m_entries,
+                                           [&libraryPath](const MediaEntry &candidate) {
+                                               return candidate.libraryPath == libraryPath;
+                                           });
+    if (entry == m_entries.end())
+        return false;
+    entry->localThumbnailPath = thumbnailPath;
     return true;
 }
 

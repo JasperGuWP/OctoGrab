@@ -22,6 +22,7 @@
 #include <core/medialibrary.h>
 #include <core/platform.h>
 #include <core/routedentry.h>
+#include <core/thumbnailextractor.h>
 #include <core/tier.h>
 #include <core/wechatadapter.h>
 
@@ -121,6 +122,23 @@ QString sidecarPathFor(const QString &libraryPath)
 {
     const QFileInfo mediaFile(libraryPath);
     return mediaFile.dir().filePath(mediaFile.completeBaseName() + QStringLiteral(".json"));
+}
+
+// 条目的首帧图路径（ADR-0012 的盘上契约）：同主名、扩展名换成 .jpg。
+// 测试里独立抄一份约定而不是调生产函数：断言的就是契约本身。
+QString firstFramePathFor(const QString &libraryPath)
+{
+    const QFileInfo mediaFile(libraryPath);
+    return mediaFile.dir().filePath(mediaFile.completeBaseName() + QStringLiteral(".jpg"));
+}
+
+// 在媒体文件旁边造一张首帧图（内容无所谓，发现只认文件名）。
+void plantFirstFrameJpeg(const QString &libraryPath)
+{
+    QFile jpeg(firstFramePathFor(libraryPath));
+    QVERIFY(jpeg.open(QIODevice::WriteOnly));
+    jpeg.write("fake-jpeg-bytes");
+    jpeg.close();
 }
 
 // 入库条目的 sidecar。读不出来就是空对象。
@@ -426,6 +444,19 @@ private slots:
     void resolveOpensWindowUnlessSingleAutoDownloadOrDirectInject();
     void directInjectionIsKnownBeforeTheResolveStarts();
     void carrierEntriesAreMarkedUrlOnly();
+
+    // 票 20：首帧兜底缩略图（ADR-0012）。存储契约走无 GUI 测试：同主名 jpg 的发现、
+    // sidecar 零改动、删除三件一起删；抽帧判定与命令构造是纯函数。
+    // 抽帧进程与队列接线由真窗口验收兜（票面分工）。
+    void rebuildDiscoversSameStemFirstFrameJpeg();
+    void firstFrameJpegLeavesSidecarBytesUntouched();
+    void removingAnEntryDeletesTheFirstFrameJpegToo();
+    void undeletableJpegDoesNotFailTheRemoval();
+    void lockedMediaFileKeepsTheFirstFrameJpegToo();
+    void setLocalThumbnailPathUpdatesOnlyTheIndexedEntry();
+    void firstFrameIsOnlyForIngestedVideoWithoutRemoteThumbnail();
+    void ffmpegCommandGrabsFrameZeroScaledTo320();
+    void ingestWithoutFfmpegRegistersTheEntryWithoutAThumbnail();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -1938,6 +1969,196 @@ void TstApplicationService::carrierEntriesAreMarkedUrlOnly()
     QVERIFY(seam.service.resolveUrl(kDouyinUrl));
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
     QVERIFY(!seam.service.resolvedEntries().first().urlOnly);
+}
+
+// ---- 票 20：首帧兜底缩略图（ADR-0012）----
+
+// 发现靠命名约定：rebuild 扫到 sidecar 时顺手看同主名 .jpg 在不在，在就填本地缩略图字段。
+// 没有 jpg 的条目字段留空——不猜、不报错。
+void TstApplicationService::rebuildDiscoversSameStemFirstFrameJpeg()
+{
+    MainSeam seam;
+    const auto withJpeg = seam.ingest(candidate());
+    QVERIFY(withJpeg.has_value());
+    const auto withoutJpeg = seam.ingest(candidate(kTitle, kAuthor, QStringLiteral("otherId")));
+    QVERIFY(withoutJpeg.has_value());
+    plantFirstFrameJpeg(withJpeg->libraryPath);
+
+    MediaLibrary rebuilt(seam.libraryDir.path());
+    rebuilt.rebuild();
+    QCOMPARE(rebuilt.entries().size(), qsizetype{2});
+    for (const MediaEntry &entry : rebuilt.entries()) {
+        if (entry.libraryPath == withJpeg->libraryPath)
+            QCOMPARE(entry.localThumbnailPath, firstFramePathFor(withJpeg->libraryPath));
+        else
+            QVERIFY(entry.localThumbnailPath.isEmpty());
+    }
+
+    // 约定是公开契约：抽帧的产出落点与删除都由同一个函数推导。
+    QCOMPARE(libraryThumbnailPath(withJpeg->libraryPath),
+             firstFramePathFor(withJpeg->libraryPath));
+}
+
+// sidecar 零改动：jpg 的出现不改 sidecar 一个字节，sidecar 里也不多出本地路径键——
+// 机器特定的绝对路径不进 sidecar（「拷到另一台机器也不会瞎」的既有原则）。
+void TstApplicationService::firstFrameJpegLeavesSidecarBytesUntouched()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    QFile sidecarFile(sidecarPathFor(ingested->libraryPath));
+    QVERIFY(sidecarFile.open(QIODevice::ReadOnly));
+    const QByteArray before = sidecarFile.readAll();
+    sidecarFile.close();
+
+    plantFirstFrameJpeg(ingested->libraryPath);
+    MediaLibrary rebuilt(seam.libraryDir.path());
+    rebuilt.rebuild();
+
+    QVERIFY(sidecarFile.open(QIODevice::ReadOnly));
+    QCOMPARE(sidecarFile.readAll(), before);
+    sidecarFile.close();
+
+    const QJsonObject sidecar = readSidecar(*ingested);
+    QVERIFY(!sidecar.contains(QStringLiteral("localThumbnailPath")));
+    QVERIFY(!sidecar.contains(QStringLiteral("thumbnailPath")));
+}
+
+// 删除三件一起删：媒体 + sidecar + 首帧图。
+void TstApplicationService::removingAnEntryDeletesTheFirstFrameJpegToo()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    plantFirstFrameJpeg(ingested->libraryPath);
+
+    QVERIFY(seam.service.removeFromLibrary(ingested->libraryPath));
+    QVERIFY(!QFileInfo::exists(ingested->libraryPath));
+    QVERIFY(!QFileInfo::exists(sidecarPathFor(ingested->libraryPath)));
+    QVERIFY(!QFileInfo::exists(firstFramePathFor(ingested->libraryPath)));
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 0);
+}
+
+// jpg 删不掉不算失败：孤儿 jpg 不影响索引，媒体 + sidecar 的既有删除语义一字不改。
+// Windows 上开着句柄的文件删不掉，拿它造「删不掉」。
+void TstApplicationService::undeletableJpegDoesNotFailTheRemoval()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    plantFirstFrameJpeg(ingested->libraryPath);
+
+    QFile lock(firstFramePathFor(ingested->libraryPath));
+    QVERIFY(lock.open(QIODevice::ReadOnly));
+
+    QVERIFY(seam.service.removeFromLibrary(ingested->libraryPath));
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QVERIFY(!QFileInfo::exists(ingested->libraryPath));
+    QVERIFY(!QFileInfo::exists(sidecarPathFor(ingested->libraryPath)));
+    QVERIFY(QFileInfo::exists(firstFramePathFor(ingested->libraryPath)));
+    lock.close();
+
+    // 孤儿 jpg 不会被重建带回来：没有 sidecar 的文件不进索引。
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QVERIFY(restarted.library().entries().isEmpty());
+}
+
+// 媒体被占用时整条留着：首帧图也跟着原样不动（三件是一体的）。
+void TstApplicationService::lockedMediaFileKeepsTheFirstFrameJpegToo()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    plantFirstFrameJpeg(ingested->libraryPath);
+
+    QFile lock(ingested->libraryPath);
+    QVERIFY(lock.open(QIODevice::ReadOnly));
+    QVERIFY(!seam.service.removeFromLibrary(ingested->libraryPath));
+    lock.close();
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QVERIFY(QFileInfo::exists(ingested->libraryPath));
+    QVERIFY(QFileInfo::exists(sidecarPathFor(ingested->libraryPath)));
+    QVERIFY(QFileInfo::exists(firstFramePathFor(ingested->libraryPath)));
+}
+
+// 抽完帧登记到对应条目上：只改内存索引，不写 sidecar。条目已不在索引（抽帧期间被删）
+// 时返回 false，调用方据此不发通知。
+void TstApplicationService::setLocalThumbnailPathUpdatesOnlyTheIndexedEntry()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    MediaLibrary rebuilt(seam.libraryDir.path());
+    rebuilt.rebuild();
+    const QString jpgPath = firstFramePathFor(ingested->libraryPath);
+    QVERIFY(rebuilt.setLocalThumbnailPath(ingested->libraryPath, jpgPath));
+    QCOMPARE(rebuilt.entries().first().localThumbnailPath, jpgPath);
+    QVERIFY(!rebuilt.setLocalThumbnailPath(QStringLiteral("C:/gone.mp4"), jpgPath));
+
+    QFile sidecarFile(sidecarPathFor(ingested->libraryPath));
+    QVERIFY(sidecarFile.open(QIODevice::ReadOnly));
+    QVERIFY(!QJsonDocument::fromJson(sidecarFile.readAll())
+                 .object()
+                 .contains(QStringLiteral("localThumbnailPath")));
+}
+
+// 抽帧判据：视频 + 后端没报缩略图 + 已入库 + 本地还没有图。音频、有远端封面的、
+// 未入库的、已有本地图的都不抽。
+void TstApplicationService::firstFrameIsOnlyForIngestedVideoWithoutRemoteThumbnail()
+{
+    MediaEntry eligible;
+    eligible.libraryPath = QStringLiteral("C:/lib/video.mp4");
+    QVERIFY(ThumbnailExtractor::needsFirstFrame(eligible));
+
+    MediaEntry audio = eligible;
+    audio.mediaType = MediaType::Audio;
+    QVERIFY(!ThumbnailExtractor::needsFirstFrame(audio));
+
+    MediaEntry withRemote = eligible;
+    withRemote.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
+    QVERIFY(!ThumbnailExtractor::needsFirstFrame(withRemote));
+
+    MediaEntry notIngested;
+    QVERIFY(!ThumbnailExtractor::needsFirstFrame(notIngested));
+
+    MediaEntry alreadyHasLocal = eligible;
+    alreadyHasLocal.localThumbnailPath = QStringLiteral("C:/lib/video.jpg");
+    QVERIFY(!ThumbnailExtractor::needsFirstFrame(alreadyHasLocal));
+}
+
+// 一条命令连抽带缩：字面第 0 帧（-frames:v 1）、宽 320px 等比（scale=320:-2）、
+// 输出 JPEG 落在同主名路径上，覆盖旧产出（-y）。
+void TstApplicationService::ffmpegCommandGrabsFrameZeroScaledTo320()
+{
+    const QString media = QStringLiteral("C:/lib/video.mp4");
+    const QString jpg = QStringLiteral("C:/lib/video.jpg");
+    const QStringList args = ThumbnailExtractor::ffmpegArguments(media, jpg);
+
+    QCOMPARE(args.last(), jpg);
+    QVERIFY(args.contains(QStringLiteral("-y")));
+    const int inputIndex = args.indexOf(QStringLiteral("-i"));
+    QVERIFY(inputIndex >= 0);
+    QCOMPARE(args.at(inputIndex + 1), media);
+    const int framesIndex = args.indexOf(QStringLiteral("-frames:v"));
+    QVERIFY(framesIndex >= 0);
+    QCOMPARE(args.at(framesIndex + 1), QStringLiteral("1"));
+    const int scaleIndex = args.indexOf(QStringLiteral("-vf"));
+    QVERIFY(scaleIndex >= 0);
+    QCOMPARE(args.at(scaleIndex + 1), QStringLiteral("scale=320:-2"));
+}
+
+// ffmpeg 缺失时静默缺席：入库照常（条目先登记、行先出现），不产生 jpg、不标失败。
+void TstApplicationService::ingestWithoutFfmpegRegistersTheEntryWithoutAThumbnail()
+{
+    MainSeam seam;
+    seam.service.setFfmpegPath(QString());
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+    QVERIFY(ingested->localThumbnailPath.isEmpty());
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 2);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

@@ -192,7 +192,13 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
         return entry.resolutionHeight ? QStringLiteral("%1p").arg(*entry.resolutionHeight)
                                       : QString();
     case ThumbnailUrlRole:
-        return entry.thumbnailUrl;
+        // 远端优先、本地首帧兜底（票 20，ADR-0012）：只在后端没报远端时才顶上本地 jpg。
+        // 远端地址有效但加载失败维持骨架，不做二段兜底——有远端的条目没抽过帧，切无可切。
+        if (entry.thumbnailUrl.isValid())
+            return entry.thumbnailUrl;
+        if (!entry.localThumbnailPath.isEmpty())
+            return QUrl::fromLocalFile(entry.localThumbnailPath);
+        return QUrl();
     case DownloadStateRole:
         return row.downloadState;
     case ProgressRole:

@@ -334,10 +334,13 @@ private:
     void refreshDouyinEnvironment();
     void probeYtdlpVersion();
     // 生效的 yt-dlp 路径与托管 ffmpeg 的位置一起递进适配器：两者同属「这次起哪个进程、
-    // 带什么合并依赖」，分开递就会有一条路径忘了刷。
+    // 带什么合并依赖」，分开递就会有一条路径忘了刷。托管 ffmpeg 也在这里递给服务层
+    // 抽首帧（票 20）：供给状态每轮刷新，装好的那一刻存量缺图行随之补齐。
     void applyYtDlpPaths();
     // 生效的 yt-dlp 路径。全项目只有这一处推导它，取值顺序的理由写在那里。
     QString resolveYtdlpPath() const;
+    // 托管 ffmpeg 的可执行文件，不在就空串。合流与首帧抽帧共用这一份取值。
+    QString managedFfmpegOrEmpty() const;
     void applyThemeMode(int mode);
     void loadPersistedSettings();
     bool ytdlpFileAvailable() const;

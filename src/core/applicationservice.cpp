@@ -25,6 +25,16 @@ ApplicationService::ApplicationService(MediaLibrary library, QObject *parent)
     // 不继承上一次进程留下的任何状态。放在构造函数里而不是留给调用方，是因为忘掉这一步的
     // 后果是「库看起来空了」，而不是一个报错。
     m_library.rebuild();
+
+    // 首帧图落盘（票 20）：登记到对应条目上再通知界面刷新那一行。条目在抽帧期间被删了
+    // 就什么都不发——jpg 留在库目录里也只是孤儿，不影响索引。
+    connect(&m_thumbnails,
+            &ThumbnailExtractor::thumbnailReady,
+            this,
+            [this](const QString &libraryPath, const QString &thumbnailPath) {
+                if (m_library.setLocalThumbnailPath(libraryPath, thumbnailPath))
+                    emit libraryChanged();
+            });
 }
 
 void ApplicationService::addAdapter(BackendAdapter *adapter)
@@ -100,12 +110,16 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 // 而直投的一次 run 落下整批，每条的元数据只有产物自己知道（票 17）。
                 bool ingested = false;
                 for (const DownloadArtifact &artifact : outcome.artifacts) {
-                    if (m_library.ingest(artifact.entry,
-                                         artifact.stagedFilePath,
-                                         outcome.provenance))
+                    if (const auto entry = m_library.ingest(artifact.entry,
+                                                            artifact.stagedFilePath,
+                                                            outcome.provenance)) {
                         ingested = true;
-                    else
+                        // 入库不挡抽帧（票 20）：条目先登记、行先出现（骨架），
+                        // 抽完帧 thumbnailReady 再刷新那一行。
+                        m_thumbnails.enqueue(*entry);
+                    } else {
                         qWarning() << "产物没能入库:" << artifact.stagedFilePath;
+                    }
                 }
 
                 // 直投的载体行在 run 结束时消失（票 17，ADR-0010）：产物各有各的内容 ID，
@@ -191,12 +205,15 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
                 // 条目候选是适配器从产物本身认出来的（没有解析那一步），所以这里不再去
                 // 已解析的列表里找它，直接入库。入库失败只留一条日志：文件还在临时区里，
                 // 下一次启动会重扫一遍再给一次机会，比在界面上刷一条"入库失败"更有用。
-                if (!m_library.ingest(artifact.entry,
-                                      artifact.stagedFilePath,
-                                      artifact.provenance)) {
+                const auto ingested = m_library.ingest(artifact.entry,
+                                                       artifact.stagedFilePath,
+                                                       artifact.provenance);
+                if (!ingested) {
                     qWarning() << "微信产物没能入库:" << artifact.stagedFilePath;
                     return;
                 }
+                // 微信视频号产物天然无封面（票 20）：入库后异步抽首帧，不挡入库。
+                m_thumbnails.enqueue(*ingested);
                 recomputeProcessed();
                 emit libraryChanged();
             });
@@ -294,8 +311,24 @@ void ApplicationService::setLibraryDirectory(const QString &directory)
     // 而"旧目录里那批怎么办"只有用户答得了。
     m_library.setDirectory(directory);
     m_library.rebuild();
+    // 旧库的抽帧队列说的已经是上一个目录：丢弃，对新库的缺图行重跑一轮补齐（票 20）。
+    m_thumbnails.clear();
+    backfillThumbnails();
     recomputeProcessed();
     emit libraryChanged();
+}
+
+void ApplicationService::setFfmpegPath(const QString &path)
+{
+    // 从缺到有（启动扫盘、或后台供给刚装好）：对存量缺图库行跑一轮补齐。
+    // 这是 rebuild 之后的独立一步，只新增 jpg，不改任何媒体文件与 sidecar（票 03 规矩不破）。
+    if (m_thumbnails.setFfmpegPath(path) && !path.isEmpty())
+        backfillThumbnails();
+}
+
+void ApplicationService::backfillThumbnails()
+{
+    m_thumbnails.enqueueAll(m_library.entries());
 }
 
 void ApplicationService::backendsChanged()

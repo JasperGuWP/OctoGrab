@@ -1089,12 +1089,22 @@ void AppSession::applyYtDlpPaths()
     // 托管 yt-dlp 配托管 ffmpeg：下载参数带 --ffmpeg-location，合流不再依赖用户 PATH 上
     // 碰巧有没有 ffmpeg。生效的是用户自备那一份时递空串——它怎么找 ffmpeg 是它自己的事。
     QString ffmpeg;
-    if (m_ytdlpPath == m_provisioner.managedExecutable(BackendId::YtDlp)) {
-        ffmpeg = m_provisioner.managedExecutable(BackendId::Ffmpeg);
-        if (!QFileInfo::exists(ffmpeg))
-            ffmpeg.clear();
-    }
+    if (m_ytdlpPath == m_provisioner.managedExecutable(BackendId::YtDlp))
+        ffmpeg = managedFfmpegOrEmpty();
     m_adapter.setFfmpegLocation(ffmpeg);
+
+    // 首帧抽帧只认托管 ffmpeg（票 20，ADR-0012），与生效的是哪份 yt-dlp 无关：
+    // 托管副本在就用、不在就算没有，不用 PATH 上用户自备的副本。缺失时服务层静默跳过，
+    // 供给装好后的下一次 refreshBackends 会把真路径递进去，存量缺图行随之补齐。
+    m_service.setFfmpegPath(managedFfmpegOrEmpty());
+}
+
+QString AppSession::managedFfmpegOrEmpty() const
+{
+    QString path = m_provisioner.managedExecutable(BackendId::Ffmpeg);
+    if (!QFileInfo::exists(path))
+        path.clear();
+    return path;
 }
 
 void AppSession::refreshBackendCards()

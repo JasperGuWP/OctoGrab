@@ -14,6 +14,7 @@ qt_add_library(octograb_core STATIC
     include/core/router.h
     include/core/routedentry.h
     include/core/tier.h
+    include/core/thumbnailextractor.h
     include/core/wechatadapter.h
     include/core/wechatoutput.h
     include/core/ytdlpoutput.h
@@ -29,6 +30,7 @@ qt_add_library(octograb_core STATIC
     platform.cpp
     provisioning.cpp
     router.cpp
+    thumbnailextractor.cpp
     wechatadapter.cpp
     wechatoutput.cpp
     ytdlpoutput.cpp

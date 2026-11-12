@@ -9,6 +9,10 @@
 
 namespace octograb {
 
+// 首帧图的盘上契约（票 20，ADR-0012）：与媒体文件同目录、同主名的 .jpg。
+// 全项目只有这一处推导它：rebuild 的发现、抽帧的产出落点、删除时的第三件都走这里。
+QString libraryThumbnailPath(const QString &libraryPath);
+
 // 媒体库。库目录是唯一物理事实来源，后端自己的输出目录一律视为临时区。
 // entries() 一律按最近入库在前。
 class MediaLibrary
@@ -39,11 +43,16 @@ public:
                                      const QString &stagedFilePath,
                                      const Provenance &provenance);
 
-    // 删除条目：媒体文件与 sidecar 一起移除，然后从索引里去掉。
-    // 媒体文件先删：它被占用（播放器开着）是最常见的失败，这时两个文件都不动、整条留着，
+    // 删除条目：媒体文件、sidecar 与首帧图三件一起移除，然后从索引里去掉。
+    // 媒体文件先删：它被占用（播放器开着）是最常见的失败，这时三个文件都不动、整条留着，
     // 界面上还能再试一次。万一媒体删掉了而 sidecar 删不掉，索引里这条会暂时指着一个
     // 不存在的文件——再点一次删除就能收尾（媒体已不在会直接跳过），重启后的重建也会跳过它。
+    // 首帧图删不掉不算失败（ADR-0012）：孤儿 jpg 不影响索引。
     bool remove(const QString &libraryPath);
+
+    // 抽完帧把首帧图登记到对应条目上（票 20）：只改内存索引，不写 sidecar。
+    // 条目已不在索引里（抽帧期间被删了）返回 false。
+    bool setLocalThumbnailPath(const QString &libraryPath, const QString &thumbnailPath);
 
 private:
     QString m_libraryDirectory;

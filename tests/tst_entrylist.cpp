@@ -191,6 +191,11 @@ private slots:
     void batchSyncDropsRowsHandedToDownloads();
     void selectionDisabledModelOffersNoSelectableRows();
     void takenRowLivesInTheMainModelUntilTheLibraryAbsorbsIt();
+
+    // 票 20：thumbnailUrl 角色给「远端优先、本地首帧兜底」的结果，Thumbnail.qml 不动。
+    void thumbnailPrefersTheRemoteUrlWhenReported();
+    void thumbnailFallsBackToTheLocalFirstFrame();
+    void thumbnailStaysEmptyWithoutRemoteOrLocal();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -1718,6 +1723,44 @@ void TstEntryList::invertAnnouncesItselfLikeSelectAllDoes()
     QCOMPARE(quietSelection.count(), 0);
     QCOMPARE(quietData.count(), 0);
     QCOMPARE(libraryOnly.selectedCount(), 0);
+}
+
+// ---- 票 20：thumbnailUrl 角色的远端优先、本地首帧兜底 ----
+
+// 有远端封面就用远端：平台封面通常比首帧好看，本地首帧只在后端没报时才顶上。
+void TstEntryList::thumbnailPrefersTheRemoteUrlWhenReported()
+{
+    MediaEntry library = ingested(entry(QStringLiteral("v1"), QStringLiteral("有封面")));
+    library.thumbnailUrl = QUrl{QStringLiteral("https://cdn.example/cover.jpg")};
+    library.localThumbnailPath = QStringLiteral("D:/Videos/OctoGrab/first-frame.jpg");
+
+    EntryListModel model;
+    model.sync({}, {library});
+    QCOMPARE(roleAt(model, 0, EntryListModel::ThumbnailUrlRole).toUrl(), library.thumbnailUrl);
+}
+
+// 后端没报缩略图（微信视频号、抖音直投）：本地首帧以 file URL 顶上。
+void TstEntryList::thumbnailFallsBackToTheLocalFirstFrame()
+{
+    MediaEntry library = ingested(entry(QStringLiteral("v2"), QStringLiteral("没封面")));
+    library.localThumbnailPath = QStringLiteral("D:/Videos/OctoGrab/first-frame.jpg");
+
+    EntryListModel model;
+    model.sync({}, {library});
+    QCOMPARE(roleAt(model, 0, EntryListModel::ThumbnailUrlRole).toUrl(),
+             QUrl::fromLocalFile(library.localThumbnailPath));
+}
+
+// 都没有就停骨架：角色给空 URL，不做二段兜底。未入库的行没有本地文件，同样为空。
+void TstEntryList::thumbnailStaysEmptyWithoutRemoteOrLocal()
+{
+    EntryListModel model;
+    model.sync({}, {ingested(entry(QStringLiteral("v3"), QStringLiteral("什么都没有")))});
+    QVERIFY(roleAt(model, 0, EntryListModel::ThumbnailUrlRole).toUrl().isEmpty());
+
+    EntryListModel pending;
+    pending.sync({entry(QStringLiteral("v4"), QStringLiteral("未入库"))}, {});
+    QVERIFY(roleAt(pending, 0, EntryListModel::ThumbnailUrlRole).toUrl().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

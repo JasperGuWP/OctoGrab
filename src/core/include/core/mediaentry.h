@@ -83,6 +83,10 @@ struct MediaEntry {
 
     std::optional<Provenance> provenance;
     QString libraryPath;
+    // 首帧图的本地路径（票 20，ADR-0012）：与媒体文件同主名的 .jpg，靠命名约定在
+    // 入库 / 重建时发现。只活在内存里、不写进 sidecar——机器特定的绝对路径不进 sidecar，
+    // 库拷到另一台机器重建时会按同一个约定重新发现。
+    QString localThumbnailPath;
 };
 
 } // namespace octograb
