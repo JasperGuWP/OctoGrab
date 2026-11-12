@@ -45,6 +45,50 @@ TestCase {
     }
     SaveLocationPath { id: savePath; session: fakeSession; width: 300 }
 
+    // 列位对齐（2026-11-12 真窗口复审）：徽章簇钉在行右端，出处列若取自然宽会被
+    // 后端名长短推着走，已处理徽章与数值列逐行漂移。三条不同后端的库行同宽同左边界，
+    // 列位必须逐一对上；中间那条数值列整段为空（缺字段整段省略），占位也不许缩。
+    EntryRow {
+        id: alignRowYt
+        width: 900
+        downloadState: "library"
+        title: "Introducing SwitchX 3.0 | Beeble"
+        author: "Beeble - VIDEO TO VFX"
+        sizeText: "72.9 MB"
+        resolutionText: "2160p"
+        backendName: "yt-dlp"
+        watermarkFree: true
+    }
+    EntryRow {
+        id: alignRowDy
+        y: Theme.entryRowHeight
+        width: 900
+        downloadState: "library"
+        title: "差点忘了Google Vids也能生成视频"
+        author: "秋裤"
+        backendName: "douyin-downloader"
+        watermarkFree: true
+    }
+    EntryRow {
+        id: alignRowWx
+        y: Theme.entryRowHeight * 2
+        width: 900
+        downloadState: "library"
+        title: "Race Highlights | 2026 Sao Paulo Grand Prix"
+        author: "FORMULA 1"
+        sizeText: "158 MB"
+        resolutionText: "1080p"
+        backendName: "wx_channels_download"
+        watermarkFree: true
+    }
+    // 出处列的最坏内容：最长后端名 + 覆盖箭头 + 水印徽章，必须装得进列宽。
+    ProvenanceBadge {
+        id: alignBadgeWorst
+        backendName: "wx_channels_download"
+        watermarkFree: true
+        choices: ["wx_channels_download", "yt-dlp"]
+    }
+
     Item { id: ringTarget; width: 100; height: Theme.controlHeight }
     FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
 
@@ -601,5 +645,66 @@ TestCase {
         verify(menu.itemAt(0).highlighted)
         menu.close()
         tryVerify(function () { return !menu.visible })
+    }
+
+    // 按底色找矩形：已处理徽章是 neutralEmphasis、水印徽章是 doneMuted，行内各只有一处
+    // （徽章上的字分别是 fgOnEmphasis / doneFg，不会误命中）。不靠子项下标——
+    // 布局顺序改了断言不该跟着碎。
+    function findColoredRect(item, color) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            if (c.color !== undefined && Qt.colorEqual(c.color, color))
+                return c
+            var deep = findColoredRect(c, color)
+            if (deep)
+                return deep
+        }
+        return null
+    }
+
+    function metricColumns(item, out) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            if (c.text !== undefined && c.width === Theme.metadataColumnWidth)
+                out.push(c)
+            metricColumns(c, out)
+        }
+        return out
+    }
+
+    // 出处列固定列宽（ui.md 条目行的密度）：后端名长短只改列内留白，
+    // 已处理徽章、两列数值、水印徽章右缘的列位都不许逐行漂。
+    function test_entry_row_columns_align_across_backends() {
+        var rows = [alignRowYt, alignRowDy, alignRowWx]
+        var chipX = 0
+        var watermarkRight = 0
+        var columnX = []
+        for (var i = 0; i < rows.length; ++i) {
+            var chip = findColoredRect(rows[i], Theme.neutralEmphasis)
+            verify(chip !== null, "第 " + i + " 行没找到已处理徽章")
+            var watermark = findColoredRect(rows[i], Theme.doneMuted)
+            verify(watermark !== null, "第 " + i + " 行没找到水印徽章")
+            var cols = metricColumns(rows[i], [])
+            compare(cols.length, 2, "数值列空文本也留固定占位")
+
+            var chipPos = chip.mapToItem(testCase, 0, 0)
+            var watermarkPos = watermark.mapToItem(testCase, watermark.width, 0)
+            var xs = []
+            for (var j = 0; j < cols.length; ++j)
+                xs.push(cols[j].mapToItem(testCase, 0, 0).x)
+
+            if (i === 0) {
+                chipX = chipPos.x
+                watermarkRight = watermarkPos.x
+                columnX = xs
+            } else {
+                compare(chipPos.x, chipX, "已处理徽章列位被后端名长短推着走了")
+                compare(watermarkPos.x, watermarkRight, "水印徽章不再钉行右端")
+                for (var k = 0; k < xs.length; ++k)
+                    compare(xs[k], columnX[k], "数值列 " + k + " 列位逐行不齐")
+            }
+        }
+        verify(alignBadgeWorst.implicitWidth <= Theme.provenanceColumnWidth,
+               "最长后端名 + 覆盖箭头 + 水印徽章装不进出处列宽")
     }
 }

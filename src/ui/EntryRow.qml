@@ -239,16 +239,25 @@ Item {
             text: row.resolutionText
         }
 
-        ProvenanceBadge {
-            id: provenanceBadge
+        // 出处列：固定列宽、徽章列内右对齐。列宽按最长后端名 + 覆盖箭头 + 水印徽章预留
+        // （Theme.provenanceColumnWidth），后端名长短只改变列内留白，不推着左边的
+        // 已处理徽章与数值列逐行漂移；右对齐保住右端观感（水印徽章仍钉行右端）。
+        Item {
+            width: Theme.provenanceColumnWidth
+            height: provenanceBadge.implicitHeight
 
-            backendName: row.backendName
-            watermarkFree: row.watermarkFree
-            choices: row.backendChoices
-            choiceIndex: row.backendChoiceIndex
-            anchors.verticalCenter: parent.verticalCenter
-            onChoiceSelected: function (index) {
-                row.backendChoiceSelected(index)
+            ProvenanceBadge {
+                id: provenanceBadge
+
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                backendName: row.backendName
+                watermarkFree: row.watermarkFree
+                choices: row.backendChoices
+                choiceIndex: row.backendChoiceIndex
+                onChoiceSelected: function (index) {
+                    row.backendChoiceSelected(index)
+                }
             }
         }
     }

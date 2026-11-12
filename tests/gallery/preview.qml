@@ -389,6 +389,60 @@ TestCase {
         }
     }
 
+    // 列位对齐样张（2026-11-12 真窗口复审）：混后端库行叠在一起看列位——
+    // 已处理徽章、两列数值、水印徽章右缘逐行对齐，后端名长短只改出处列内留白。
+    // 最坏内容（最长后端名 + 覆盖箭头）装不装得进列宽由契约断言钉，不在这里混状态：
+    // 在飞行与库行的行尾动作区宽度本就不同，跨状态列位不是这一张样张要说的事。
+    Column {
+        id: rowColumnDemos
+        x: -4200
+        y: 60
+        spacing: 0
+
+        Rectangle {
+            width: 900
+            height: Theme.entryRowHeight * 3
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            Column {
+                anchors.fill: parent
+
+                EntryRow {
+                    width: parent.width
+                    downloadState: "library"
+                    title: "Introducing SwitchX 3.0 | Beeble"
+                    author: "Beeble - VIDEO TO VFX"
+                    durationText: "2:44"
+                    sizeText: "72.9 MB"
+                    resolutionText: "2160p"
+                    backendName: "yt-dlp"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    width: parent.width
+                    downloadState: "library"
+                    title: "差点忘了Google Vids也能生成视频"
+                    author: "秋裤"
+                    backendName: "douyin-downloader"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    width: parent.width
+                    downloadState: "library"
+                    title: "Race Highlights | 2026 Sao Paulo Grand Prix"
+                    author: "FORMULA 1"
+                    durationText: "8:11"
+                    sizeText: "158 MB"
+                    resolutionText: "1080p"
+                    backendName: "wx_channels_download"
+                    watermarkFree: true
+                }
+            }
+        }
+    }
+
     // 票 06 的样张：档位下拉的两种上下文——全可用（YouTube 那类链接）与抖音
     // （音频档与 4K 档灰掉，原因就跟在项后面）。同样放在窗口左外侧单独抓。
     Column {
@@ -1029,6 +1083,7 @@ TestCase {
             grabItem(ticket03Demos, "ticket03-controls-" + schemes[s].name + ".png")
 
             grabItem(ticket04Demos, "ticket04-controls-" + schemes[s].name + ".png")
+            grabItem(rowColumnDemos, "entryrow-columns-" + schemes[s].name + ".png")
 
             // 票 05：行上的勾选框与已处理标记，加批量操作条的三态。
             grabItem(ticket05Demos, "ticket05-batch-" + schemes[s].name + ".png")
@@ -1090,11 +1145,11 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 32  // 每主题十六张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 34  // 每主题十七张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
-                           // 票 19 保存位置菜单弹出层
+                           // 票 19 保存位置菜单弹出层、列位对齐样张
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

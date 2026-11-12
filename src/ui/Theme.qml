@@ -154,6 +154,12 @@ QtObject {
     readonly property int thumbnailProgressThickness: 3
     // 元数据数值列的固定列宽。ui.md 屏幕骨架 5：超宽屏上的扫读靠固定列位右对齐，不靠居中。
     readonly property int metadataColumnWidth: 64
+    // 出处列的固定列宽。徽章簇钉在行右端，出处徽章若随后端名取自然宽，名字长短会把
+    // 已处理徽章与数值列逐行推着走（2026-11-12 真窗口复审抓到：yt-dlp 行与 douyin 行差 73px）。
+    // 按最坏内容实测预留（12px 字）：wx_channels_download 124 + 芯片两侧 padding 16
+    // + 箭头间距 4 + 箭头 12 + 徽章间距 4 + 水印徽章（字 36 + padding 16）= 212。
+    // 后端名是上游项目名，集合由适配器固定；加新后端时重测这一档。
+    readonly property int provenanceColumnWidth: 212
 
     // ---- 动效 ----
 

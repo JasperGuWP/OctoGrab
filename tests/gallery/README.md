@@ -34,6 +34,7 @@ cd build\msvc-ninja\tests\shots
 | `ticket03-controls-<主题>.png` | 票 03 的 tab 行 / 行尾动作 / 空态整列 |
 | `ticket03-dialog-<主题>.png` | 删除确认对话框连模态遮罩的整窗截图 |
 | `ticket04-controls-<主题>.png` | 票 04 的出处徽章三态与失败行整列，加票 17 的 URL-only 行两态（待下载 / 失败） |
+| `entryrow-columns-<主题>.png` | 混后端库行三叠：已处理徽章 / 数值列 / 水印徽章右缘的列位对齐（2026-11-12 复审补） |
 | `ticket05-batch-<主题>.png` | 票 05 的批量行四态与操作条三态（票 05 落地时漏登，票 06 补上） |
 | `ticket06-tiers-<主题>.png` | 票 06 的档位下拉两种上下文（全可用 / 抖音灰掉音频与 4K），加微信卡上的档位说明行 |
 | `ticket06-popup-type-<主题>.png` | 票 06 类型下拉的弹出层：音频档灰掉，原因跟在项后面 |
