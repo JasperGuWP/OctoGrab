@@ -579,11 +579,27 @@ TestCase {
     }
 
     // 点击开的是就地菜单（换目录… / 打开库目录），不是直接弹原生目录对话框。
+    // 弹层与旁边 ComboBox 的弹层同一份契约（票 19 四编，用户第四次验收反馈）：
+    // 宽度铺满盒子、左对齐、贴不下翻到上方、上下边距 space2、打开时第一项带默认高亮。
     function test_save_location_path_opens_menu() {
+        var menu = savePath.menu
+        compare(menu.width, savePath.width, "弹层宽度铺满盒子，与 ComboBox 弹层同款")
+        compare(menu.x, 0)
+        compare(menu.overlap, 0)
+        compare(menu.topMargin, Theme.space2)
+        compare(menu.bottomMargin, Theme.space2)
+        // ComboBox 的下拉项是 Basic.ItemDelegate（默认 padding 12），文字左边界要对齐。
+        compare(menu.itemAt(0).leftPadding, Theme.space3)
+
         savePath.clicked()
-        tryVerify(function () { return savePath.menu.visible })
-        compare(savePath.menu.count, 2)
-        savePath.menu.close()
-        tryVerify(function () { return !savePath.menu.visible })
+        tryVerify(function () { return menu.visible })
+        // Popup 的 x/y 打开后才生效，贴边翻转的断言放在可见之后。
+        compare(menu.y, menu.fitsBelow ? savePath.height + Theme.space1
+                                       : -menu.height - Theme.space1)
+        compare(menu.count, 2)
+        compare(menu.currentIndex, 0, "打开时第一项默认高亮，与 ComboBox 打开带当前项高亮同款")
+        verify(menu.itemAt(0).highlighted)
+        menu.close()
+        tryVerify(function () { return !menu.visible })
     }
 }

@@ -159,3 +159,42 @@ edge buttonDefaultBorder / cornerRadius radiusMd），左右 padding space2（�
 ① 可点路径 + hover 变色 + tooltip（静置看不出可点）→ ② 下拉菜单 + 常驻箭头（透明底仍不够明显）
 → ③ 标准底盒子（用户认得的形状）。教训：discoverability 的判据是用户静置一眼认不认得，
 不是 hover 之后有没有反馈；工具条上「长得像邻居」比「语义上正确」更先决。
+
+### 2026-11-11 — 用户四次反馈：弹层照 ComboBox 弹层契约（四编）
+
+标准底盒子版真窗口跑后用户指着开着的菜单说「这下拉菜单的样式啊，动画啊都和旁边两个下拉菜单
+不一样，默认聚焦显示也不一样」。逐项比对 Menu/MenuItem 与 ComboBox 的 popup/delegate，
+差异四件（动画与高亮底色本就是同一套取值：base opacity 淡入淡出、rowHover 与
+buttonInvisibleBgHover 同值，不用动）：
+
+1. 宽度/对齐：Menu 内容自适应宽 + 右边界对齐；ComboBox 弹层铺满盒子宽 + 左对齐。
+2. 默认高亮：ComboBox 打开时当前项带高亮；Menu 打开时无任何高亮。
+3. 翻转与边距：ComboBox 贴不下翻到上方、上下边距 space2；Menu 不翻、margins 0、overlap 1。
+4. 条目文字边距：ComboBox 下拉项是 Basic.ItemDelegate（默认 padding 12）；MenuItem 是 space2=8。
+
+**落地**：只改 SaveLocationPath 里的 Menu 实例（共享 Menu/MenuItem 不动，票 04 的出处菜单
+不受影响）：width=control.width、x=0、fitsBelow 翻转判定照抄 ComboBox popup 同一段、
+overlap=0、topMargin/bottomMargin=space2、onAboutToShow currentIndex=0（Menu 的 currentIndex
+会点亮对应项的高亮，键盘导航同一条路；动作菜单没有「选中项」，第一项是 ComboBox 当前项
+高亮的等价物）、两个 MenuItem 实例 leftPadding/rightPadding=space3。
+
+**测试**：契约 test_save_location_path_opens_menu 扩断言弹层宽度=盒子宽、x=0、overlap=0、
+上下边距 space2、条目 leftPadding=space3、打开后 currentIndex=0 且第一项 highlighted；
+y 的翻转断言放在打开之后（Popup 的 x/y 关闭时不生效，实测关闭态恒 0）。23 条全绿、
+全量 ctest 12/12；样张 ticket19-menu 浅深重抓人审过（铺满盒子宽 + 第一项默认高亮）。
+
+**真窗口验收**（浅深两主题）：浅色点开弹层铺满盒子宽、左对齐、第一项默认高亮；鼠标移第二项
+高亮跟随（只亮一行，与下拉同款）；Tab+Return 开菜单焦点落第一项且带高亮；Return 触发
+「换目录…」→ 原生目录对话框地址栏预设 Videos > OctoGrab（currentFolder 预设照旧），Escape
+取消主窗无 notice；「打开库目录」→ 资源管理器开在真实库目录（只读经过，验后关掉）；
+解析窗（夹具三条批次）镜像弹层同款；深色弹层面板/高亮/边同款。期间用户两次误按物理 Escape
+中止自动化、一次误关主窗，均如实记、恢复后继续，非产品缺陷。
+
+**清理账**：本轮注册表只写 themeMode（先误写 1=浅色——映射是 0 跟随系统 / 1 浅色 / 2 深色，
+改 2 重验），验后复原 0；未建任何临时键（合集永远两步，自动下载开关开也不会自动入队批次，
+无需动 autoAfterResolve）；注册表终态与快照逐字一致（diff 为空）；夹具目录
+octograb-verify-19d 与快照临时文件删、http 服务停。
+
+**四次形状演进的账**：③ 之后再加 ④ 弹层照 ComboBox 弹层契约。教训补一句：「长得像邻居」
+不止静置的盒子，还包括展开后的弹层——用户认得的「下拉」是一整包（盒子 + 弹层 + 默认高亮），
+只做一半仍会被读成「另一个控件」。
