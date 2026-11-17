@@ -30,6 +30,9 @@ namespace {
 // 表现出来是"设置存了但重启就没了"，很难查。
 const QLatin1StringView kKeyYtdlpOverride{"backend/ytdlp/executablePath"};
 const QLatin1StringView kKeyDouyinDirectory{"backend/douyin/directory"};
+// dtk 自托管服务（票 23）：地址与 key 明文存 QSettings（照项目现有持久化，不加密）。
+const QLatin1StringView kKeyDtkBaseUrl{"backend/dtk/baseUrl"};
+const QLatin1StringView kKeyDtkApiKey{"backend/dtk/apiKey"};
 const QLatin1StringView kKeyLibraryDirectory{"library/directory"};
 const QLatin1StringView kKeyThemeMode{"appearance/themeMode"};
 const QLatin1StringView kKeyRoutePrefix{"route/"};
@@ -84,6 +87,21 @@ QString resolvedDouyinDirectory()
         return stored;
 
     return qEnvironmentVariable("OCTOGRAB_DOUYIN").trimmed();
+}
+
+// dtk 服务地址：已持久化的值 → 默认预填 127.0.0.1:8000（票 23 定案⑤）。
+// 默认值让卡上一开就有地址可测；用户清空后动作以「未配置」可读失败。
+QString resolvedDtkBaseUrl()
+{
+    const QString stored = storedValue(QString::fromLatin1(kKeyDtkBaseUrl));
+    if (!stored.isEmpty())
+        return stored;
+    return QStringLiteral("http://127.0.0.1:8000");
+}
+
+QString resolvedDtkApiKey()
+{
+    return storedValue(QString::fromLatin1(kKeyDtkApiKey));
 }
 
 QString resolvedYtdlpOverride()
@@ -147,9 +165,12 @@ AppSession::AppSession(QObject *parent)
     : QObject(parent),
       m_ytdlpOverride(resolvedYtdlpOverride()),
       m_douyinDirectory(resolvedDouyinDirectory()),
+      m_dtkAddress(resolvedDtkBaseUrl()),
+      m_dtkApiKey(resolvedDtkApiKey()),
       m_provisioner(defaultBackendRoot(), &m_transfer, &m_linkProbe),
       m_adapter(QString(), QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
+      m_dtkAdapter(m_dtkAddress, m_dtkApiKey, stagingDirectory()),
       m_wechat(QString(), wechatRuntimeDirectory(), wechatStagingDirectory()),
       m_service(MediaLibrary{resolvedLibraryDirectory()}, &m_transfer),
       m_model(this),
@@ -162,6 +183,18 @@ AppSession::AppSession(QObject *parent)
     // 没配目录也照样注册：路由默认表说抖音走 douyin-downloader，那是用户政策（spec 明写不得
     // 在实现中偷偷改回）。不注册等于把这条政策悄悄废掉，注册了则是一次可读的失败加一次回退。
     m_service.addAdapter(&m_douyinAdapter);
+    // dtk 也照样注册（票 23）：它是抖音的可选后端，进路由候选与手动覆盖逃生门。
+    // 路由默认仍是 douyin-downloader，选 dtk 才翻回真解析；没配地址时动作可读失败。
+    m_service.addAdapter(&m_dtkAdapter);
+    // 测试连接的结论送到状态卡（异步）。改地址/key 会清回未测试，见 setDtkAddress/setDtkApiKey。
+    connect(&m_dtkAdapter, &DtkAdapter::connectionTested, this,
+            [this](bool ok, const QString &detail, const QString &version) {
+                m_dtkTestKey = ok ? QStringLiteral("ok") : QStringLiteral("failed");
+                m_dtkTestDetail = detail;
+                m_dtkVersion = version;
+                refreshBackendCards();
+                emit backendsChanged();
+            });
     // 微信后端不进路由：视频号没有 URL 入口，粘进来的链接一条也不会分派给它（ADR-0002）。
     // 服务层从它这儿只收"临时区里出现了一个写完的产物"，收到就入库。
     m_service.addWeChatAdapter(&m_wechat);
@@ -1045,6 +1078,12 @@ void AppSession::recheckBackend(int row)
         m_provisioner.rescan();
         refreshBackends();
         return;
+    case BackendId::Dtk:
+        // dtk 没有供给可重扫，"重新检测"就是再测一次连接（卡上那颗按钮本来也只管这个）。
+        testDtkConnection();
+        return;
+    case BackendId::Ffmpeg:
+        return;
     }
 }
 
@@ -1087,6 +1126,48 @@ void AppSession::setDouyinDirectory(const QString &path)
     refreshDouyinEnvironment();
     m_service.backendsChanged();
     emit backendsChanged();
+}
+
+void AppSession::setDtkAddress(const QString &address)
+{
+    const QString trimmed = address.trimmed();
+    if (trimmed == m_dtkAddress)
+        return;
+    m_dtkAddress = trimmed;
+    storeValue(QString::fromLatin1(kKeyDtkBaseUrl), trimmed);
+    // 地址变了，上一次测试结论说的已经是旧地址：清回未测试，不拿旧结论冒充新地址的状态。
+    m_dtkTestKey = QStringLiteral("untested");
+    m_dtkTestDetail.clear();
+    m_dtkVersion.clear();
+    m_dtkAdapter.setConfiguration(m_dtkAddress, m_dtkApiKey);
+    refreshBackendCards();
+    emit backendsChanged();
+}
+
+void AppSession::setDtkApiKey(const QString &apiKey)
+{
+    const QString trimmed = apiKey.trimmed();
+    if (trimmed == m_dtkApiKey)
+        return;
+    m_dtkApiKey = trimmed;
+    storeValue(QString::fromLatin1(kKeyDtkApiKey), trimmed);
+    m_dtkTestKey = QStringLiteral("untested");
+    m_dtkTestDetail.clear();
+    m_dtkVersion.clear();
+    m_dtkAdapter.setConfiguration(m_dtkAddress, m_dtkApiKey);
+    refreshBackendCards();
+    emit backendsChanged();
+}
+
+void AppSession::testDtkConnection()
+{
+    if (m_dtkTestKey == QLatin1StringView{"testing"})
+        return;
+    m_dtkTestKey = QStringLiteral("testing");
+    m_dtkTestDetail = QStringLiteral("正在测试连接…");
+    refreshBackendCards();
+    emit backendsChanged();
+    m_dtkAdapter.testConnection();
 }
 
 void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsPage)
@@ -1232,7 +1313,9 @@ void AppSession::refreshBackendCards()
                                           m_ytdlpPath,
                                           m_ytdlpVersion,
                                           ytdlpFileAvailable(),
-                                          WeChatProxyStatus{m_wechat.state(), m_wechat.detail()}));
+                                          WeChatProxyStatus{m_wechat.state(), m_wechat.detail()},
+                                          DtkCardStatus{m_dtkAddress, m_dtkApiKey, m_dtkTestKey,
+                                                        m_dtkTestDetail, m_dtkVersion}));
 }
 
 void AppSession::refreshDouyinEnvironment()

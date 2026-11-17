@@ -214,7 +214,8 @@ Item {
 
                 HintText {
                     text: qsTr("yt-dlp 与 wx_channels_download 由 OctoGrab 从上游官方发行页拉取并升级；"
-                               + "douyin-downloader 由你自备目录，OctoGrab 只检测环境与给指引。")
+                               + "douyin-downloader 由你自备目录，OctoGrab 只检测环境与给指引；"
+                               + "dtk 由你自己跑服务，OctoGrab 只按地址与 API key 连它。")
                 }
 
                 Repeater {
@@ -252,12 +253,21 @@ Item {
                         canStartProxy: model.canStartProxy
                         canStopProxy: model.canStopProxy
                         busy: model.busy
+                        configKey: model.configKey
+                        addressText: model.addressText
+                        apiKeyText: model.apiKeyText
+                        testLabel: model.testLabel
+                        testTone: model.testTone
+                        canTest: model.canTest
 
                         onInstallClicked: page.session.installBackend(index)
                         onUpdateClicked: page.session.installBackend(index)
                         onRecheckClicked: page.session.recheckBackend(index)
                         onLoginClicked: page.session.startDouyinCookieLogin()
                         onCopyCommandsClicked: page.session.copyText(setupCommands.join("\n"))
+                        onTestConnectionClicked: page.session.testDtkConnection()
+                        onAddressEdited: page.session.setDtkAddress(address)
+                        onApiKeyEdited: page.session.setDtkApiKey(apiKey)
                         // 启动代理要改系统代理、首次还要装根证书（Windows 会弹管理员确认），
                         // 属于 ui.md「需要确认的走对话框」那一档，所以先问一句再起。
                         onStartProxyClicked: startProxyDialog.open()

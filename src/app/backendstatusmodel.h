@@ -25,6 +25,19 @@ struct WeChatProxyStatus {
     QString detail;
 };
 
+// dtk 卡多出来的那一层（票 23，ADR-0015）：自托管服务的地址 / key / 测试连接结论。
+// dtk 不托管供给（不安装不启动），卡上只有配置与「测试连接」，没有下载/更新按钮。
+struct DtkCardStatus {
+    QString address;
+    QString apiKey;
+    // untested / testing / ok / failed。测试连接是一次性动作，结论留在卡上。
+    QString testKey = QStringLiteral("untested");
+    // 一句可直接显示的话：连通+版本 / 失败原因 / 未测试时的引导。
+    QString testDetail;
+    // ok 时服务端自报的版本（填版本行）。
+    QString version;
+};
+
 // 代理状态 → 界面用的 key、文案与配色档。
 // 工具条上那颗常驻芯片与设置页的状态卡共用这一份：两边各写一张表，
 // 迟早会一个说"运行中"、另一个说"代理已启动"。
@@ -69,6 +82,14 @@ struct BackendCard {
     QString proxyTone;  // success / severe / accent / danger
     bool canStartProxy = false;
     bool canStopProxy = false;
+    // dtk 卡的配置段（票 23）。configKey 为 "none" 时整段不显示（另外三个后端没有可编辑的
+    // 服务地址/key）；"dtk" 时显示地址 + API key + 测试连接。与登录态/代理那几行同一个处理。
+    QString configKey = QStringLiteral("none");
+    QString addressText;
+    QString apiKeyText;
+    QString testLabel;
+    QString testTone;   // success / danger / accent / muted
+    bool canTest = false;
     // 这个后端为什么没有档位可选（票 06）。只有微信后端有话说：它的质量由人在微信客户端里选，
     // OctoGrab 既不提供也不假装提供（spec 故事 14）。空串 = 整行不出现，
     // 另外两个后端的档位就在工具条上，写一句"这里没有"是假话。
@@ -94,7 +115,7 @@ struct BackendCard {
     bool operator==(const BackendCard &) const = default;
 };
 
-// 三份输入 → 三张卡。纯函数：版本从哪来、什么时候说"可用"、哪个按钮该亮，
+// 几份输入 → 四张卡（票 23 起含 dtk）。纯函数：版本从哪来、什么时候说"可用"、哪个按钮该亮，
 // 这些规则都能在没有界面的测试里断言（所以"那个文件在不在"由调用方查好了递进来，
 // 函数自己不碰文件系统）。
 //
@@ -102,14 +123,16 @@ struct BackendCard {
 // ytdlpVersion 是问它 --version 问回来的。三者都可能为空，空了就整段省略，不显示"未知"。
 //
 // wechatProxy 只影响第三张卡，给个默认值是为了让"这一层跟它无关"的调用点不必写它。
+// dtk 只影响第四张卡（票 23），同一个理由给默认值。
 QList<BackendCard> buildBackendCards(const QList<BackendSupply> &supplies,
                                      const DouyinEnvironment &douyin,
                                      const QString &ytdlpPath,
                                      const QString &ytdlpVersion,
                                      bool ytdlpAvailable,
-                                     const WeChatProxyStatus &wechatProxy = {});
+                                     const WeChatProxyStatus &wechatProxy = {},
+                                     const DtkCardStatus &dtk = {});
 
-// 三张卡的数据源。行序固定，与 buildBackendCards 返回的顺序一致。
+// 四张卡的数据源。行序固定，与 buildBackendCards 返回的顺序一致。
 class BackendStatusModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -132,6 +155,12 @@ public:
         ProxyToneRole,
         CanStartProxyRole,
         CanStopProxyRole,
+        ConfigKeyRole,
+        AddressTextRole,
+        ApiKeyTextRole,
+        TestLabelRole,
+        TestToneRole,
+        CanTestRole,
         TierHintRole,
         RouteHintRole,
         ChecksRole,

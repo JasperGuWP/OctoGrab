@@ -34,9 +34,11 @@ cd build\msvc-ninja\tests\shots
 | `ticket03-controls-<主题>.png` | 票 03 的 tab 行 / 行尾动作 / 空态整列 |
 | `ticket03-dialog-<主题>.png` | 删除确认对话框连模态遮罩的整窗截图 |
 | `ticket04-controls-<主题>.png` | 票 04 的出处徽章三态与失败行整列，加票 17 的 URL-only 行两态（待下载 / 失败） |
-| `entryrow-columns-<主题>.png` | 混后端库行三叠：已处理徽章 / 数值列 / 水印徽章右缘的列位对齐（2026-11-12 复审补） |
+| `entryrow-columns-<主题>.png` | 混后端库行四叠（yt-dlp / douyin-downloader / wx_channels_download / dtk）：已处理徽章 / 数值列 / 水印徽章右缘的列位对齐（2026-11-12 复审补，票 23 加 dtk 短名行） |
 | `ticket22-controls-<主题>.png` | 票 22 的格式盒子三态（保持原样 / 已选目标 / ffmpeg 缺失灰掉）与转换两态的行（等待转换 / 转换中 x% / 转换中…） |
 | `ticket22-menu-<主题>.png` | 票 22 的格式菜单两级弹出层：封装/编码两个子菜单，父项带右箭头、当前项打勾 |
+| `ticket23-dtk-<主题>.png` | 票 23 的 dtk 卡两种形态（已连通带版本 / 未测试带引导）与全灰档位列 |
+| `ticket23-tier-popup-<主题>.png` | 票 23 路由到 dtk 时档位下拉的弹出层：质量阶梯全灰，每项带原因 |
 | `ticket05-batch-<主题>.png` | 票 05 的批量行四态与操作条三态（票 05 落地时漏登，票 06 补上） |
 | `ticket06-tiers-<主题>.png` | 票 06 的档位下拉两种上下文（全可用 / 抖音灰掉音频与 4K），加微信卡上的档位说明行 |
 | `ticket06-popup-type-<主题>.png` | 票 06 类型下拉的弹出层：音频档灰掉，原因跟在项后面 |

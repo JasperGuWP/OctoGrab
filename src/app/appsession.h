@@ -11,6 +11,7 @@
 #include <core/applicationservice.h>
 #include <core/douyinadapter.h>
 #include <core/douyinenvironment.h>
+#include <core/dtkadapter.h>
 #include <core/linkprobe.h>
 #include <core/networktransfer.h>
 #include <core/provisioning.h>
@@ -281,6 +282,11 @@ public:
     Q_INVOKABLE void startDouyinCookieLogin();
     Q_INVOKABLE void setYtdlpOverride(const QString &path);
     Q_INVOKABLE void setDouyinDirectory(const QString &path);
+    // dtk 自托管服务（票 23）：地址与 key 存 QSettings 明文；测试连接打 /system/status，
+    // 结论由 connectionTested 异步送到状态卡。改地址/key 会把上一次测试结论清回未测试。
+    Q_INVOKABLE void setDtkAddress(const QString &address);
+    Q_INVOKABLE void setDtkApiKey(const QString &apiKey);
+    Q_INVOKABLE void testDtkConnection();
     // fromSettingsPage 只决定「文件没跟着搬」那句提示说给哪个面：设置页改的留在设置页，
     // 工具条 / 解析窗改的走主窗 notice——改目录时用户站在哪个面，话就说给哪个面。
     Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsPage);
@@ -379,6 +385,9 @@ private:
     QString m_ytdlpOverride;
     QString m_ytdlpVersion;
     QString m_douyinDirectory;
+    // dtk 自托管服务（票 23）：地址默认预填 127.0.0.1:8000，key 默认空。
+    QString m_dtkAddress;
+    QString m_dtkApiKey;
     int m_themeMode = 0;
     bool m_provisioningOfferVisible = false;
 
@@ -392,6 +401,13 @@ private:
     QString m_probeDirectory;
     YtDlpAdapter m_adapter;
     DouyinAdapter m_douyinAdapter;
+    // dtk 适配器（票 23）：抖音的可选后端，真解析 + 服务端下载 + 取回。注册进路由候选，
+    // 路由默认仍是 douyin-downloader（Router 不变），用户在路由表里选 dtk 才翻回真解析。
+    DtkAdapter m_dtkAdapter;
+    // dtk 测试连接的结论（状态卡消费）：untested / testing / ok / failed + 一句话 + 版本。
+    QString m_dtkTestKey = QStringLiteral("untested");
+    QString m_dtkTestDetail;
+    QString m_dtkVersion;
     // 微信后端不是 BackendAdapter（它没有 URL 入口），走服务层另一个注入点。
     // 构造时给的是空的可执行文件路径：托管副本要等供给那边扫过磁盘才知道在哪儿，
     // refreshBackends() 会把真值填进去。

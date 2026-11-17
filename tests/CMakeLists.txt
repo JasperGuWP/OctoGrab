@@ -2,6 +2,8 @@ qt_add_executable(tst_applicationservice
     tst_applicationservice.cpp
     fakebackendadapter.cpp
     fakebackendadapter.h
+    fakedtkserver.cpp
+    fakedtkserver.h
 )
 
 target_link_libraries(tst_applicationservice PRIVATE
@@ -73,6 +75,19 @@ target_link_libraries(tst_douyinadapter PRIVATE
 
 target_compile_definitions(tst_douyinadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+)
+
+# dtk 适配器（票 23，ADR-0015）。纯函数（映射/翻译/档位）不起服务就测；异步编排那半边
+# 指 loopback 上的假 dtk 服务（fakedtkserver）真跑一遍 QNAM → 信封 → 轮询 → 取回，不碰外网。
+qt_add_executable(tst_dtkadapter
+    tst_dtkadapter.cpp
+    fakedtkserver.cpp
+    fakedtkserver.h
+)
+
+target_link_libraries(tst_dtkadapter PRIVATE
+    Qt6::Test
+    octograb_core
 )
 
 # 后端供给（ADR-0003 的自动那一半）。fixtures/provisioning 下是裁剪过的真实 GitHub
@@ -196,7 +211,7 @@ target_link_libraries(tst_uifont PRIVATE
     Qt6::Gui
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

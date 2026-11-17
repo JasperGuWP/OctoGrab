@@ -1136,6 +1136,88 @@ TestCase {
         }
     }
 
+    // 票 23 的样张：dtk 卡两种形态（已连通 / 未测试）与全灰档位。放窗口左外侧单独抓。
+    Column {
+        id: ticket23Demos
+        x: -4200
+        y: 60
+        spacing: Theme.space3
+
+        // 已连通：版本行 + 可用芯片 + 地址/key + 测试结论那行字。
+        BackendStatusCard {
+            width: 640
+            backendName: "dtk"
+            kindLabel: "专用后端 · 自托管服务"
+            configKey: "dtk"
+            addressText: "http://127.0.0.1:8000"
+            apiKeyText: "dtk_xxxxxxxx_your_key_here"
+            stateKey: "ready"
+            stateLabel: "可用"
+            stateTone: "success"
+            versionText: "5.1.11"
+            testLabel: "已连通 · v5.1.11"
+            testTone: "success"
+            canTest: true
+            loginKey: "none"
+            tierHint: "dtk 的下载端点没有质量参数：抖音路由到它时工具条的档位全灰，原因在下拉里。"
+            routeHint: "抖音链接走真解析：单条出元数据、作者主页翻整批，开解析窗挑选；"
+                       + "下载由 dtk 服务端完成后取回入库。"
+        }
+
+        // 未测试：引导句 + 空的 key 框。
+        BackendStatusCard {
+            width: 640
+            backendName: "dtk"
+            kindLabel: "专用后端 · 自托管服务"
+            configKey: "dtk"
+            addressText: "http://127.0.0.1:8000"
+            apiKeyText: ""
+            stateKey: "untested"
+            stateLabel: "未测试"
+            stateTone: "muted"
+            testLabel: "填好地址与 API key，点「测试连接」确认服务在跑。"
+            testTone: "muted"
+            canTest: true
+            loginKey: "none"
+        }
+
+        // 路由到 dtk 时质量阶梯全灰（每一项都带原因）。
+        Strip {
+            width: dtkTierRow.implicitWidth + Theme.space4 * 2
+            height: dtkTierRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: dtkTierRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "档位"
+                }
+                TierSelect {
+                    labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+                    reasons: ["dtk 下载没有质量参数", "dtk 下载没有质量参数", "dtk 下载没有质量参数",
+                              "dtk 下载没有质量参数", "dtk 下载没有质量参数"]
+                    selected: 1
+                }
+            }
+        }
+    }
+
+    // 全灰档位下拉的弹出层（挂在 Overlay 上，单独抓整窗才带得到）。加宽让原因整句放得下。
+    TierSelect {
+        id: dtkTierPopupDemo
+        x: 420
+        y: 600
+        width: 360
+        labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+        reasons: ["dtk 下载没有质量参数", "dtk 下载没有质量参数", "dtk 下载没有质量参数",
+                  "dtk 下载没有质量参数", "dtk 下载没有质量参数"]
+        selected: 1
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -1268,6 +1350,16 @@ TestCase {
             formatRestDemo.menu.close()
             wait(300)
 
+            // 票 23：dtk 卡两种形态与全灰档位列；全灰下拉弹出层单独抓整窗。
+            grabItem(ticket23Demos, "ticket23-dtk-" + schemes[s].name + ".png")
+
+            dtkTierPopupDemo.popup.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem,
+                     "ticket23-tier-popup-" + schemes[s].name + ".png")
+            dtkTierPopupDemo.popup.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1287,11 +1379,12 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 38  // 每主题十九张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 42  // 每主题二十一张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
-                           // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层
+                           // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
+                           // 票 23 dtk 卡列、票 23 全灰档位弹出层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

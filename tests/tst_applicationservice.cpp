@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <functional>
+#include <memory>
 
 #include <QBuffer>
 #include <QDate>
@@ -8,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -22,6 +24,7 @@
 #include <core/coverfetcher.h>
 #include <core/douyinadapter.h>
 #include <core/douyinoutput.h>
+#include <core/dtkadapter.h>
 #include <core/medialibrary.h>
 #include <core/platform.h>
 #include <core/routedentry.h>
@@ -30,6 +33,7 @@
 #include <core/wechatadapter.h>
 
 #include "fakebackendadapter.h"
+#include "fakedtkserver.h"
 
 using namespace octograb;
 
@@ -372,6 +376,113 @@ public:
     FakeBackendAdapter generic;
 };
 
+// dtk 那一纵切的夹具（票 23，ADR-0015）。三个适配器都接抖音 host：
+// 真 DouyinAdapter（直投，resolve 纯合成）、真 DtkAdapter（指 loopback 假服务，真解析）、
+// 假通用后端（数它被问到几次）。路由默认仍是 douyin-downloader，测试按需切到 Dtk。
+class DtkSeam
+{
+public:
+    DtkSeam()
+        : library(libraryDir.path()),
+          service(library),
+          douyin(QString(), QString(), douyinStaging.path()),
+          generic(BackendId::YtDlp, kDouyinHost, genericStaging.path())
+    {
+        QVERIFY(server.listen());
+        dtk = std::make_unique<DtkAdapter>(server.baseUrl().toString(),
+                                           QStringLiteral("test-key"),
+                                           dtkStaging.path(),
+                                           nullptr, 5, 2000, 2000);
+        service.addAdapter(&douyin);
+        service.addAdapter(dtk.get());
+        service.addAdapter(&generic);
+        generic.scriptProvenance(Provenance{BackendId::YtDlp, false});
+        generic.scriptResolution({douyinCandidate(QStringLiteral("通用后端解析的版本"))});
+        serveHappyPath(kDouyinContentId, QByteArrayLiteral("dtk-video-bytes"));
+    }
+
+    // 假服务的标准应答：单条视频解析 + 服务端下载 + 取回。contentId 与字节由测试给。
+    void serveHappyPath(const QString &contentId, const QByteArray &bytes)
+    {
+        server.setHandler([contentId, bytes](const FakeDtkServer::Request &request) -> FakeDtkServer::Response {
+            if (request.path == QStringLiteral("/api/v1/tools/parse-url")) {
+                QJsonObject data;
+                data.insert(QStringLiteral("allowed"), true);
+                data.insert(QStringLiteral("resource"), QStringLiteral("video"));
+                data.insert(QStringLiteral("resource_id"), contentId);
+                return {200, dtkSuccessEnvelope(data)};
+            }
+            if (request.path == QStringLiteral("/api/v1/douyin/video")) {
+                QJsonObject author;
+                author.insert(QStringLiteral("nickname"), QStringLiteral("抖音作者"));
+                QJsonObject content;
+                content.insert(QStringLiteral("kind"), QStringLiteral("video"));
+                content.insert(QStringLiteral("content_id"), contentId);
+                content.insert(QStringLiteral("title"), QStringLiteral("抖音作品"));
+                content.insert(QStringLiteral("author"), author);
+                content.insert(QStringLiteral("platform"), QStringLiteral("douyin"));
+                content.insert(QStringLiteral("web_url"),
+                               QStringLiteral("https://www.douyin.com/video/") + contentId);
+                return {200, dtkSuccessEnvelope(content)};
+            }
+            if (request.path == QStringLiteral("/api/v1/downloads")
+                && request.method == QByteArrayLiteral("POST")) {
+                QJsonObject data;
+                data.insert(QStringLiteral("download_id"), QStringLiteral("dl-1"));
+                return {202, dtkSuccessEnvelope(data)};
+            }
+            if (request.path == QStringLiteral("/api/v1/downloads/dl-1")) {
+                QJsonObject file;
+                file.insert(QStringLiteral("kind"), QStringLiteral("video"));
+                file.insert(QStringLiteral("name"), QStringLiteral("video.mp4"));
+                file.insert(QStringLiteral("state"), QStringLiteral("done"));
+                QJsonObject record;
+                record.insert(QStringLiteral("state"), QStringLiteral("done"));
+                record.insert(QStringLiteral("on_disk"), true);
+                record.insert(QStringLiteral("files"), QJsonArray{file});
+                return {200, dtkSuccessEnvelope(record)};
+            }
+            if (request.path == QStringLiteral("/api/v1/downloads/dl-1/files/video.mp4"))
+                return {200, bytes, QByteArrayLiteral("video/mp4")};
+            return {404, dtkErrorEnvelope(QStringLiteral("NOT_FOUND"))};
+        });
+    }
+
+    // 只服务解析，下载一律 404：用来断言下载失败与不自动回退。
+    void serveResolveOnly(const QString &contentId)
+    {
+        server.setHandler([contentId](const FakeDtkServer::Request &request) -> FakeDtkServer::Response {
+            if (request.path == QStringLiteral("/api/v1/tools/parse-url")) {
+                QJsonObject data;
+                data.insert(QStringLiteral("allowed"), true);
+                data.insert(QStringLiteral("resource"), QStringLiteral("video"));
+                data.insert(QStringLiteral("resource_id"), contentId);
+                return {200, dtkSuccessEnvelope(data)};
+            }
+            if (request.path == QStringLiteral("/api/v1/douyin/video")) {
+                QJsonObject content;
+                content.insert(QStringLiteral("kind"), QStringLiteral("video"));
+                content.insert(QStringLiteral("content_id"), contentId);
+                content.insert(QStringLiteral("title"), QStringLiteral("抖音作品"));
+                content.insert(QStringLiteral("platform"), QStringLiteral("douyin"));
+                return {200, dtkSuccessEnvelope(content)};
+            }
+            return {404, dtkErrorEnvelope(QStringLiteral("NOT_FOUND"))};
+        });
+    }
+
+    QTemporaryDir libraryDir;
+    QTemporaryDir douyinStaging;
+    QTemporaryDir dtkStaging;
+    QTemporaryDir genericStaging;
+    FakeDtkServer server;
+    MediaLibrary library;
+    ApplicationService service;
+    DouyinAdapter douyin;
+    std::unique_ptr<DtkAdapter> dtk;
+    FakeBackendAdapter generic;
+};
+
 // 一次 run 落下的一个产物：内容 ID 与标题都是它自己的，与请求里那条载体行对不上。
 MediaEntry douyinProduct(const QString &contentId, const QString &title)
 {
@@ -607,6 +718,18 @@ private slots:
     void ffmpegLossNoticeSurvivesSynchronousCancel();
     void carrierRowMirrorsConversionStates();
     void conversionProgressIsForwarded();
+
+    // 票 23：dtk 作为可选抖音后端（ADR-0015）。真 DtkAdapter 指 loopback 假服务，
+    // 验路由分岔（dtk 真解析 / douyin-downloader 直投零回归）、同键吸收、逐条下载不连坐、
+    // 不自动回退、档位全灰。真网络闭环由真窗口验收兜（票面分工）。
+    void dtkRouteResolvesRealMetadataNotCarrier();
+    void douyinRouteStillDirectInjectsWithDtkRegistered();
+    void dtkIsADouyinRouteCandidate();
+    void dtkDownloadIngestsWithDtkProvenance();
+    void dtkAndDouyinDownloaderShareTheDedupKey();
+    void dtkDownloadFailureDoesNotFallBack();
+    void dtkRouteGraysAllQualityTiers();
+    void dtkPerEntryDownloadFailureIsIsolated();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -2736,6 +2859,178 @@ void TstApplicationService::conversionProgressIsForwarded()
     QCOMPARE(progressed.at(0).at(0).toString(), kPlatform);
     QCOMPARE(progressed.at(0).at(1).toString(), kContentId);
     QCOMPARE(progressed.at(0).at(2).toInt(), 42);
+}
+
+// ---- 票 23：dtk 作为可选抖音后端（ADR-0015）----
+
+// 路由到 dtk 时抖音翻回真解析：出带元数据的条目，不是 URL-only 载体行。
+void TstApplicationService::dtkRouteResolvesRealMetadataNotCarrier()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    QVERIFY(!seam.service.resolveIsDirectInjection(kDouyinUrl));
+
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    const RoutedEntry &routed = seam.service.resolvedEntries().first();
+    QVERIFY(!routed.urlOnly);
+    QCOMPARE(routed.entry.contentId, kDouyinContentId);
+    QCOMPARE(routed.entry.title, QStringLiteral("抖音作品"));
+    QCOMPARE(routed.entry.author, QStringLiteral("抖音作者"));
+    // 真解析不动用直投后端，也不问通用后端。
+    QCOMPARE(seam.generic.resolveCalls(), 0);
+}
+
+// 路由仍是 douyin-downloader 时直投形状一字不动（dtk 注册了也不影响）。
+void TstApplicationService::douyinRouteStillDirectInjectsWithDtkRegistered()
+{
+    DtkSeam seam;
+    QCOMPARE(seam.service.routeDefault(kDouyinPlatform), BackendId::DouyinDownloader);
+    QVERIFY(seam.service.resolveIsDirectInjection(kDouyinUrl));
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QVERIFY(seam.service.resolvedEntries().first().urlOnly);
+    QCOMPARE(seam.generic.resolveCalls(), 0);
+}
+
+void TstApplicationService::dtkIsADouyinRouteCandidate()
+{
+    DtkSeam seam;
+    const QList<BackendId> candidates =
+        seam.service.candidateBackends(sampleUrlForPlatform(kDouyinPlatform));
+    QVERIFY(candidates.contains(BackendId::Dtk));
+    QVERIFY(candidates.contains(BackendId::DouyinDownloader));
+    // 默认不变：dtk 只是多出来的一个候选。
+    QCOMPARE(seam.service.routeDefault(kDouyinPlatform), BackendId::DouyinDownloader);
+}
+
+void TstApplicationService::dtkDownloadIngestsWithDtkProvenance()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+    const MediaEntry entry = seam.service.resolvedEntries().first().entry;
+
+    QSignalSpy libraryChanged(&seam.service, &ApplicationService::libraryChanged);
+    QVERIFY(seam.service.download(entry, {}));
+    QVERIFY(libraryChanged.wait(5000));
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(ingested.contentId, kDouyinContentId);
+    QVERIFY(ingested.provenance.has_value());
+    QCOMPARE(ingested.provenance->backend, BackendId::Dtk);
+    // sidecar 里出处持久化为后端名 dtk（跨重启读得回）。
+    const QJsonObject sidecar = readSidecar(ingested);
+    QCOMPARE(sidecar.value(QStringLiteral("provenance")).toObject()
+                 .value(QStringLiteral("backend")).toString(),
+             QStringLiteral("dtk"));
+}
+
+// dtk 的 content_id 就是 aweme_id，与 douyin-downloader 同键：跨后端同键吸收成立。
+void TstApplicationService::dtkAndDouyinDownloaderShareTheDedupKey()
+{
+    DtkSeam seam;
+    // 先经通用后端入库一条同键内容（假后端产物即请求条目）。
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::YtDlp));
+    seam.generic.scriptResolution({douyinCandidate()});
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().first().contentId, kDouyinContentId);
+
+    // 再路由到 dtk 解析同一条链接：同键 → 已处理。
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+    QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
+    QVERIFY(seam.service.resolvedEntries().first().processed);
+}
+
+// dtk 下载失败不自动回退到通用后端（fallsBackToGeneric 假）。
+void TstApplicationService::dtkDownloadFailureDoesNotFallBack()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    seam.serveResolveOnly(kDouyinContentId); // 下载一律 404
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+
+    QSignalSpy failed(&seam.service, &ApplicationService::downloadFailed);
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QVERIFY(failed.wait(5000));
+    QCOMPARE(seam.generic.startedDownloads(), 0); // 没回退
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QCOMPARE(failed.first().at(0).value<DownloadFailure>().contentId, kDouyinContentId);
+}
+
+// 路由到 dtk 时质量阶梯全灰、音频灰、视频可选。
+void TstApplicationService::dtkRouteGraysAllQualityTiers()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+    for (const QualityTier quality : {QualityTier::Original, QualityTier::BestAvailable,
+                                      QualityTier::Resolution2160, QualityTier::Resolution1080,
+                                      QualityTier::Resolution720})
+        QVERIFY(!seam.service.qualitySupport(quality).supported);
+    QVERIFY(seam.service.mediaTypeSupport(MediaType::Video).supported);
+    QVERIFY(!seam.service.mediaTypeSupport(MediaType::Audio).supported);
+}
+
+// 主页批次逐条下载，一条败不连坐其他条（票 23 定案⑪）。
+void TstApplicationService::dtkPerEntryDownloadFailureIsIsolated()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    const QByteArray bytes = QByteArrayLiteral("good-video-bytes");
+    seam.server.setHandler([&bytes](const FakeDtkServer::Request &request) -> FakeDtkServer::Response {
+        if (request.path == QStringLiteral("/api/v1/downloads")
+            && request.method == QByteArrayLiteral("POST")) {
+            const QJsonObject body = QJsonDocument::fromJson(request.body).object();
+            const QString id = body.value(QStringLiteral("content_id")).toString();
+            if (id == QLatin1StringView{"bad"})
+                return {502, dtkErrorEnvelope(QStringLiteral("RISK_CONTROL"))};
+            QJsonObject data;
+            data.insert(QStringLiteral("download_id"), QStringLiteral("dl-") + id);
+            return {202, dtkSuccessEnvelope(data)};
+        }
+        if (request.path.contains(QStringLiteral("/files/")))
+            return {200, bytes, QByteArrayLiteral("video/mp4")};
+        if (request.path.startsWith(QStringLiteral("/api/v1/downloads/"))) {
+            QJsonObject file;
+            file.insert(QStringLiteral("kind"), QStringLiteral("video"));
+            file.insert(QStringLiteral("name"), QStringLiteral("video.mp4"));
+            file.insert(QStringLiteral("state"), QStringLiteral("done"));
+            QJsonObject record;
+            record.insert(QStringLiteral("state"), QStringLiteral("done"));
+            record.insert(QStringLiteral("on_disk"), true);
+            record.insert(QStringLiteral("files"), QJsonArray{file});
+            return {200, dtkSuccessEnvelope(record)};
+        }
+        return {404, dtkErrorEnvelope(QStringLiteral("NOT_FOUND"))};
+    });
+
+    MediaEntry good;
+    good.platform = kDouyinPlatform;
+    good.contentId = QStringLiteral("good");
+    good.sourceUrl = QUrl(QStringLiteral("https://www.douyin.com/video/good"));
+    MediaEntry bad = good;
+    bad.contentId = QStringLiteral("bad");
+    bad.sourceUrl = QUrl(QStringLiteral("https://www.douyin.com/video/bad"));
+
+    QSignalSpy failed(&seam.service, &ApplicationService::downloadFailed);
+    QSignalSpy libraryChanged(&seam.service, &ApplicationService::libraryChanged);
+    QVERIFY(seam.service.download(good, {}));
+    QVERIFY(seam.service.download(bad, {}));
+    QVERIFY(failed.wait(5000));
+    QVERIFY(libraryChanged.wait(5000));
+    // 坏的那条失败，好的那条照常入库。
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().first().contentId, QStringLiteral("good"));
+    QCOMPARE(failed.first().at(0).value<DownloadFailure>().contentId, QStringLiteral("bad"));
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

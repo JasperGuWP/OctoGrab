@@ -370,6 +370,53 @@ BackendCard makeWeChatCard(const QList<BackendSupply> &supplies, const WeChatPro
     return card;
 }
 
+// dtk 卡（票 23，ADR-0015）：自托管服务，不托管供给——没有下载/更新/重新检测按钮，
+// 只有地址 + API key + 测试连接。状态芯片与版本行反映最近一次测试连接的结论。
+BackendCard makeDtkCard(const DtkCardStatus &dtk)
+{
+    BackendCard card;
+    card.backend = BackendId::Dtk;
+    card.backendName = backendName(BackendId::Dtk);
+    card.kindLabel = QStringLiteral("专用后端 · 自托管服务");
+    card.loginKey = QStringLiteral("none");
+    card.configKey = QStringLiteral("dtk");
+    card.addressText = dtk.address;
+    card.apiKeyText = dtk.apiKey;
+    card.testLabel = dtk.testDetail;
+    card.tierHint = QStringLiteral("dtk 的下载端点没有质量参数：抖音路由到它时工具条的档位全灰，"
+                                   "原因在下拉里。");
+    card.routeHint = QStringLiteral("抖音链接走真解析：单条出元数据、作者主页翻整批，开解析窗挑选；"
+                                   "下载由 dtk 服务端完成后取回入库。");
+    card.canTest = dtk.testKey != QLatin1StringView{"testing"};
+    card.busy = dtk.testKey == QLatin1StringView{"testing"};
+
+    if (dtk.testKey == QLatin1StringView{"ok"}) {
+        card.stateKey = kStateReady.key;
+        card.stateLabel = kStateReady.label;
+        card.stateTone = kStateReady.tone;
+        card.versionText = dtk.version;
+        card.testTone = QStringLiteral("success");
+    } else if (dtk.testKey == QLatin1StringView{"testing"}) {
+        card.stateKey = kStateChecking.key;
+        card.stateLabel = kStateChecking.label;
+        card.stateTone = QStringLiteral("accent");
+        card.testTone = QStringLiteral("accent");
+    } else if (dtk.testKey == QLatin1StringView{"failed"}) {
+        card.stateKey = kStateFailed.key;
+        card.stateLabel = kStateFailed.label;
+        card.stateTone = kStateFailed.tone;
+        card.testTone = QStringLiteral("danger");
+    } else {
+        card.stateKey = QStringLiteral("untested");
+        card.stateLabel = QStringLiteral("未测试");
+        card.stateTone = QStringLiteral("muted");
+        card.testTone = QStringLiteral("muted");
+        if (card.testLabel.isEmpty())
+            card.testLabel = QStringLiteral("填好地址与 API key，点「测试连接」确认服务在跑。");
+    }
+    return card;
+}
+
 } // namespace
 
 // 代理状态 → 界面用的 key、文案与配色档。
@@ -399,13 +446,16 @@ QList<BackendCard> buildBackendCards(const QList<BackendSupply> &supplies,
                                      const QString &ytdlpPath,
                                      const QString &ytdlpVersion,
                                      bool ytdlpAvailable,
-                                     const WeChatProxyStatus &wechatProxy)
+                                     const WeChatProxyStatus &wechatProxy,
+                                     const DtkCardStatus &dtk)
 {
-    // 顺序就是卡片的排列：通用后端在最上面（它兜所有平台），专用后端其次，代理后端最后。
+    // 顺序就是卡片的排列：通用后端在最上面（它兜所有平台），专用后端其次，代理后端再次，
+    // 自托管的 dtk 最后（票 23）。
     return {
         makeYtDlpCard(supplies, ytdlpPath, ytdlpVersion, ytdlpAvailable),
         makeDouyinCard(douyin),
         makeWeChatCard(supplies, wechatProxy),
+        makeDtkCard(dtk),
     };
 }
 
@@ -460,6 +510,18 @@ QVariant BackendStatusModel::data(const QModelIndex &index, int role) const
         return card.canStartProxy;
     case CanStopProxyRole:
         return card.canStopProxy;
+    case ConfigKeyRole:
+        return card.configKey;
+    case AddressTextRole:
+        return card.addressText;
+    case ApiKeyTextRole:
+        return card.apiKeyText;
+    case TestLabelRole:
+        return card.testLabel;
+    case TestToneRole:
+        return card.testTone;
+    case CanTestRole:
+        return card.canTest;
     case TierHintRole:
         return card.tierHint;
     case RouteHintRole:
@@ -506,6 +568,12 @@ QHash<int, QByteArray> BackendStatusModel::roleNames() const
         {ProxyToneRole, "proxyTone"},
         {CanStartProxyRole, "canStartProxy"},
         {CanStopProxyRole, "canStopProxy"},
+        {ConfigKeyRole, "configKey"},
+        {AddressTextRole, "addressText"},
+        {ApiKeyTextRole, "apiKeyText"},
+        {TestLabelRole, "testLabel"},
+        {TestToneRole, "testTone"},
+        {CanTestRole, "canTest"},
         {TierHintRole, "tierHint"},
         {RouteHintRole, "routeHint"},
         {ChecksRole, "checks"},
@@ -526,7 +594,7 @@ void BackendStatusModel::sync(const QList<BackendCard> &cards)
         return;
 
     // 行数变了只能整个重置：beginInsertRows/beginRemoveRows 要按差额发，
-    // 而这三张卡的数量在本版本里恒定，真变了就是后端表被改过，重置比算差额更不容易错。
+    // 而这四张卡的数量在本版本里恒定，真变了就是后端表被改过，重置比算差额更不容易错。
     if (m_cards.size() != cards.size()) {
         beginResetModel();
         m_cards = cards;

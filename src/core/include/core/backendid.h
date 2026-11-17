@@ -11,6 +11,9 @@ enum class BackendId {
     YtDlp,
     DouyinDownloader,
     WxChannelsDownload,
+    // 用户自托管的 dtk 数据服务（票 23，ADR-0015）：抖音的可选后端，真解析 + 服务端下载 +
+    // 文件取回。不托管供给——服务由用户自己跑，OctoGrab 只按地址与 API key 连它。
+    Dtk,
     // 不是下载后端：yt-dlp 的合并依赖，只进托管供给（provisioning.h）与设置页那张 yt-dlp 卡。
     // 它永远不写进出处——出处记的是「实际取回字节的那个后端」，ffmpeg 没取过任何字节。
     Ffmpeg,

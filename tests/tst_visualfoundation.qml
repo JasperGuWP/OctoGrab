@@ -98,6 +98,34 @@ TestCase {
         author: "作者"
     }
 
+    // 票 23：dtk 卡的配置段（地址 + API key + 测试连接）与全灰档位下拉。
+    BackendStatusCard {
+        id: dtkCard
+        width: 640
+        backendName: "dtk"
+        kindLabel: "专用后端 · 自托管服务"
+        configKey: "dtk"
+        addressText: "http://127.0.0.1:8000"
+        apiKeyText: "test-key"
+        stateKey: "untested"
+        stateLabel: "未测试"
+        stateTone: "muted"
+        testLabel: "填好地址与 API key，点「测试连接」确认服务在跑。"
+        testTone: "muted"
+        canTest: true
+        loginKey: "none"
+    }
+    SignalSpy { id: dtkTestSpy; target: dtkCard; signalName: "testConnectionClicked" }
+    SignalSpy { id: dtkAddressSpy; target: dtkCard; signalName: "addressEdited" }
+    // 路由到 dtk 时质量阶梯全灰：每一项都点不动，原因随项显示（票 06 既有机制）。
+    TierSelect {
+        id: dtkTierSelect
+        labels: ["原始", "最高可用", "2160p", "1080p", "720p"]
+        reasons: ["dtk 下载没有质量参数", "dtk 下载没有质量参数", "dtk 下载没有质量参数",
+                  "dtk 下载没有质量参数", "dtk 下载没有质量参数"]
+        selected: 1
+    }
+
     // 列位对齐（2026-11-12 真窗口复审）：徽章簇钉在行右端，出处列若取自然宽会被
     // 后端名长短推着走，已处理徽章与数值列逐行漂移。三条不同后端的库行同宽同左边界，
     // 列位必须逐一对上；中间那条数值列整段为空（缺字段整段省略），占位也不许缩。
@@ -132,6 +160,19 @@ TestCase {
         sizeText: "158 MB"
         resolutionText: "1080p"
         backendName: "wx_channels_download"
+        watermarkFree: true
+    }
+    // dtk 名短（票 23）：出处列宽按最坏内容预留，短名只改列内留白，徽章簇列位不许漂。
+    EntryRow {
+        id: alignRowDtk
+        y: Theme.entryRowHeight * 3
+        width: 900
+        downloadState: "library"
+        title: "抖音作品"
+        author: "抖音作者"
+        sizeText: "18.3 MB"
+        resolutionText: "1080p"
+        backendName: "dtk"
         watermarkFree: true
     }
     // 出处列的最坏内容：最长后端名 + 覆盖箭头 + 水印徽章，必须装得进列宽。
@@ -729,7 +770,7 @@ TestCase {
     // 出处列固定列宽（ui.md 条目行的密度）：后端名长短只改列内留白，
     // 已处理徽章、两列数值、水印徽章右缘的列位都不许逐行漂。
     function test_entry_row_columns_align_across_backends() {
-        var rows = [alignRowYt, alignRowDy, alignRowWx]
+        var rows = [alignRowYt, alignRowDy, alignRowWx, alignRowDtk]
         var chipX = 0
         var watermarkRight = 0
         var columnX = []
@@ -936,5 +977,62 @@ TestCase {
         // 三态都不再显下载按钮（与下载中同一条理由：已经在路上了）。
         verify(findText(convertRowWaiting, "下载") === null)
         verify(findText(convertRowPercent, "下载") === null)
+    }
+
+    // ---- 票 23：dtk 卡配置段与全灰档位 ----
+
+    // 按文字找输入框（TextField 有 cursorPosition，普通 Text 没有）：地址/key 两个框靠它认。
+    function findFieldWithText(item, str) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            if (c.text === str && c.cursorPosition !== undefined)
+                return c
+            var deep = findFieldWithText(c, str)
+            if (deep)
+                return deep
+        }
+        return null
+    }
+
+    function test_dtk_card_config_section() {
+        var address = findFieldWithText(dtkCard, "http://127.0.0.1:8000")
+        verify(address !== null, "dtk 卡要有服务地址输入框")
+        verify(address.visible)
+        verify(findFieldWithText(dtkCard, "test-key") !== null, "dtk 卡要有 API key 输入框")
+
+        // 编辑地址把新值递出去（会话存 QSettings）。
+        dtkAddressSpy.clear()
+        address.editingFinished()
+        compare(dtkAddressSpy.count, 1)
+
+        // 测试连接按钮递信号（异步结论由会话接，这里只验入口）。
+        var testButton = findText(dtkCard, "测试连接")
+        verify(testButton !== null, "dtk 卡要有测试连接按钮")
+        dtkTestSpy.clear()
+        testButton.clicked()
+        compare(dtkTestSpy.count, 1)
+
+        // configKey 为 none 时整段不出现（另外三个后端没有可编辑的服务地址/key）。
+        dtkCard.configKey = "none"
+        tryVerify(function () { return !address.visible })
+        dtkCard.configKey = "dtk"
+        tryVerify(function () { return address.visible })
+    }
+
+    // 路由到 dtk 时质量阶梯全灰：每一项点不动，原因随项显示（票 06 既有逐项机制，
+    // 与 douyin-downloader 灰档同款；不另加整盒 tooltip——档位盒还能打开看每项原因）。
+    function test_dtk_tier_all_gray() {
+        dtkTierSelect.popup.open()
+        tryVerify(function () { return dtkTierSelect.popup.visible })
+        var listView = dtkTierSelect.popup.contentItem
+        // 弹层可见与 delegate 真建出来隔着一次布局：等第一项真渲染再逐项断言。
+        tryVerify(function () { return listView.itemAtIndex(0) !== null })
+        for (var i = 0; i < 5; ++i) {
+            var delegate = listView.itemAtIndex(i)
+            verify(delegate !== null, "第 " + i + " 项没渲染")
+            verify(!delegate.enabled, "dtk 上下拉每一项都该灰掉")
+            compare(delegate.detail, "dtk 下载没有质量参数")
+        }
+        dtkTierSelect.popup.close()
     }
 }

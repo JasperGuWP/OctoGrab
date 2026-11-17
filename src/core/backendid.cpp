@@ -11,6 +11,8 @@ QString backendName(BackendId id)
         return QStringLiteral("douyin-downloader");
     case BackendId::WxChannelsDownload:
         return QStringLiteral("wx_channels_download");
+    case BackendId::Dtk:
+        return QStringLiteral("dtk");
     case BackendId::Ffmpeg:
         return QStringLiteral("ffmpeg");
     }
@@ -24,7 +26,8 @@ std::optional<BackendId> backendIdForName(const QString &name)
     // 没有哪条产物的字节是 ffmpeg 取回来的，认了等于在 sidecar 里撒一个不存在的后端。
     for (const BackendId id : {BackendId::YtDlp,
                                BackendId::DouyinDownloader,
-                               BackendId::WxChannelsDownload}) {
+                               BackendId::WxChannelsDownload,
+                               BackendId::Dtk}) {
         if (backendName(id) == name)
             return id;
     }

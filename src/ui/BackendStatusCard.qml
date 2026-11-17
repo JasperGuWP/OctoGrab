@@ -26,9 +26,10 @@ Card {
     // 摆一行"登录态：无"是在暗示这里有个其实不存在的开关。
     property string loginKey
     property string loginLabel
-    // 微信后端的代理这一层（票 08）。"none" 时整行不出现：另外两个后端没有这个东西，
-    // 摆一行"代理：已停止"是在暗示那儿有个不存在的开关。
-    property string proxyKey
+    // 微信后端的代理这一层（票 08）。"none" 时整行不出现：另外几个后端没有这个东西，
+    // 摆一行"代理：已停止"是在暗示那儿有个不存在的开关。默认 "none" 与 BackendCard 同值，
+    // 没喂这一层的卡（如 dtk）整行自然不出现。
+    property string proxyKey: "none"
     property string proxyLabel
     property string proxyTone
     // 这个后端为什么没有档位可选（票 06）。空串时整行不出现：另外两个后端的档位就在
@@ -49,6 +50,14 @@ Card {
     property bool canStartProxy: false
     property bool canStopProxy: false
     property bool busy: false
+    // dtk 卡的配置段（票 23）。configKey 为 "none" 时整段不显示；"dtk" 时显示
+    // 服务地址 + API key + 测试连接。地址/key 是可编辑输入，测试结论一行字。
+    property string configKey: "none"
+    property string addressText
+    property string apiKeyText
+    property string testLabel
+    property string testTone
+    property bool canTest: false
 
     signal installClicked()
     signal updateClicked()
@@ -58,6 +67,9 @@ Card {
     signal copyCommandsClicked()
     signal startProxyClicked()
     signal stopProxyClicked()
+    signal testConnectionClicked()
+    signal addressEdited(string address)
+    signal apiKeyEdited(string apiKey)
 
     readonly property color toneFg: stateTone === "success" ? Theme.successFg
             : stateTone === "danger" ? Theme.dangerFg
@@ -83,6 +95,11 @@ Card {
             : proxyTone === "danger" ? Theme.dangerFg
             : proxyTone === "accent" ? Theme.accentFg
             : Theme.severeFg
+    // 测试连接结论那行字的颜色（票 23）。muted 是未测试的引导句。
+    readonly property color testFg: testTone === "success" ? Theme.successFg
+            : testTone === "danger" ? Theme.dangerFg
+            : testTone === "accent" ? Theme.accentFg
+            : Theme.fgMuted
 
     implicitHeight: body.implicitHeight + padding * 2
 
@@ -323,6 +340,86 @@ Card {
             lineHeightMode: Text.FixedHeight
             lineHeight: Theme.lineHeightMeta
             wrapMode: Text.Wrap
+        }
+
+        // ---- dtk 的配置段（票 23）----
+        //
+        // 自托管服务没有供给可装，卡上能做的就是填地址/key、测一次连接。输入框初值取一次、
+        // 之后由输入框自己管（与设置页 yt-dlp 路径框同一个坑：绑成属性会在第一次敲字时断绑定）。
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: card.configKey === "dtk"
+            spacing: Theme.space2
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                Text {
+                    text: qsTr("服务地址")
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSizeMeta
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                }
+
+                TextField {
+                    id: addressField
+                    Layout.fillWidth: true
+                    font.family: Theme.fontFamilyMono
+                    font.pixelSize: Theme.fontSizeMeta
+                    Component.onCompleted: text = card.addressText
+                    onEditingFinished: card.addressEdited(text)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                Text {
+                    text: qsTr("API key")
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSizeMeta
+                    verticalAlignment: Text.AlignVCenter
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                }
+
+                TextField {
+                    id: apiKeyField
+                    Layout.fillWidth: true
+                    font.family: Theme.fontFamilyMono
+                    font.pixelSize: Theme.fontSizeMeta
+                    Component.onCompleted: text = card.apiKeyText
+                    onEditingFinished: card.apiKeyEdited(text)
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.space2
+
+                Button {
+                    text: card.busy ? qsTr("测试中…") : qsTr("测试连接")
+                    enabled: card.canTest && !card.busy
+                    onClicked: card.testConnectionClicked()
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: card.testLabel
+                    visible: text.length > 0
+                    color: card.testFg
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.weight: Theme.fontWeightRegular
+                    font.contextFontMerging: true
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                    wrapMode: Text.Wrap
+                }
+            }
         }
 
         // ---- 登录态与它的修复入口 ----

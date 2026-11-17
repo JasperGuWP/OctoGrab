@@ -87,25 +87,30 @@ private slots:
     void weChatCardIsBusyWhileTheProxyIsStarting();
     void supplyFailureOutranksTheProxySentence();
     void proxyRowOnlyAppearsOnTheWeChatCard();
-    void tierHintOnlyAppearsOnTheWeChatCard();
+    void tierHintAppearsOnWeChatAndDtkCards();
     void modelSyncOnlyReportsTheRowsThatChanged();
     void modelTranslatesRowToBackendId();
+    void dtkCardCarriesAddressKeyAndTestControls();
+    void dtkCardStateFollowsTheConnectionTest();
+    void dtkConfigSectionOnlyAppearsOnTheDtkCard();
 };
 
-// 三张卡的排列不该随输入顺序抖：通用后端兜所有平台，排最上面。
+// 四张卡的排列不该随输入顺序抖：通用后端兜所有平台，排最上面；自托管的 dtk 排最后（票 23）。
 void TstBackendStatus::cardsComeInAFixedOrder()
 {
     const QList<BackendCard> cards =
         buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false);
 
-    QCOMPARE(cards.size(), 3);
+    QCOMPARE(cards.size(), 4);
     QCOMPARE(cards.at(0).backend, BackendId::YtDlp);
     QCOMPARE(cards.at(1).backend, BackendId::DouyinDownloader);
     QCOMPARE(cards.at(2).backend, BackendId::WxChannelsDownload);
+    QCOMPARE(cards.at(3).backend, BackendId::Dtk);
     // 后端名就是上游项目名（CONTEXT.md），不是我们自己起的显示名。
     QCOMPARE(cards.at(0).backendName, QStringLiteral("yt-dlp"));
     QCOMPARE(cards.at(1).backendName, QStringLiteral("douyin-downloader"));
     QCOMPARE(cards.at(2).backendName, QStringLiteral("wx_channels_download"));
+    QCOMPARE(cards.at(3).backendName, QStringLiteral("dtk"));
 }
 
 void TstBackendStatus::managedCopyInUseTakesVersionAndStateFromSupply()
@@ -565,15 +570,17 @@ void TstBackendStatus::proxyRowOnlyAppearsOnTheWeChatCard()
 }
 
 // spec 故事 14：微信来源的质量在微信内选，OctoGrab 要把这件事说出来，
-// 别让人在工具条上找一个不存在的控件。这句话与托管副本装没装好无关，
-// 所以这里故意用一份"什么都没装"的输入。
-void TstBackendStatus::tierHintOnlyAppearsOnTheWeChatCard()
+// 别让人在工具条上找一个不存在的控件。dtk 同理（票 23）：下载端点没有质量参数，
+// 档位全灰，卡上要说清。这两句话与托管副本装没装好无关，所以故意用"什么都没装"的输入。
+void TstBackendStatus::tierHintAppearsOnWeChatAndDtkCards()
 {
     const QList<BackendCard> cards =
         buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false);
 
     const QString hint = cardFor(cards, BackendId::WxChannelsDownload)->tierHint;
     QVERIFY2(hint.contains(QStringLiteral("微信")), hint.toUtf8().constData());
+    const QString dtkHint = cardFor(cards, BackendId::Dtk)->tierHint;
+    QVERIFY2(dtkHint.contains(QStringLiteral("质量参数")), dtkHint.toUtf8().constData());
     // 另外两张卡上没有这一行：那两个后端的档位就在工具条上，写一句"这里没有"是假话。
     QVERIFY(cardFor(cards, BackendId::YtDlp)->tierHint.isEmpty());
     QVERIFY(cardFor(cards, BackendId::DouyinDownloader)->tierHint.isEmpty());
@@ -582,6 +589,7 @@ void TstBackendStatus::tierHintOnlyAppearsOnTheWeChatCard()
     BackendStatusModel model;
     model.sync(cards);
     QCOMPARE(model.data(model.index(2, 0), BackendStatusModel::TierHintRole).toString(), hint);
+    QCOMPARE(model.data(model.index(3, 0), BackendStatusModel::TierHintRole).toString(), dtkHint);
 }
 
 // 下载进度每来一次就重发整个模型的话，卡上的按钮会闪、焦点会丢。
@@ -589,7 +597,7 @@ void TstBackendStatus::modelSyncOnlyReportsTheRowsThatChanged()
 {
     BackendStatusModel model;
     model.sync(buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false));
-    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.rowCount(), 4);
 
     // QSignalSpy 存不住 QModelIndex 的行列（Qt 只保留 internalPointer），
     // 所以自己记：这里要断言的恰恰是"哪一行变了"。
@@ -624,8 +632,9 @@ void TstBackendStatus::modelTranslatesRowToBackendId()
     QCOMPARE(model.backendAt(0), std::optional{BackendId::YtDlp});
     QCOMPARE(model.backendAt(1), std::optional{BackendId::DouyinDownloader});
     QCOMPARE(model.backendAt(2), std::optional{BackendId::WxChannelsDownload});
+    QCOMPARE(model.backendAt(3), std::optional{BackendId::Dtk});
     // 界面递上来的行号可能已经过期（卡片增减过）：认不出来就是认不出来，不猜。
-    QVERIFY(!model.backendAt(3).has_value());
+    QVERIFY(!model.backendAt(4).has_value());
     QVERIFY(!model.backendAt(-1).has_value());
 }
 
@@ -673,6 +682,88 @@ void TstBackendStatus::ffmpegRowRidesOnTheYtDlpCardOnlyWhereItMatters()
     const BackendCard *overrideCard = cardFor(overrideInUse, BackendId::YtDlp);
     QVERIFY(overrideCard);
     QVERIFY(overrideCard->checks.isEmpty());
+}
+
+// dtk 卡（票 23）：自托管服务，卡上只有地址 + API key + 测试连接，没有供给按钮。
+void TstBackendStatus::dtkCardCarriesAddressKeyAndTestControls()
+{
+    DtkCardStatus dtk;
+    dtk.address = QStringLiteral("http://127.0.0.1:8000");
+    dtk.apiKey = QStringLiteral("secret-key");
+    const QList<BackendCard> cards =
+        buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false, WeChatProxyStatus{}, dtk);
+    const BackendCard *card = cardFor(cards, BackendId::Dtk);
+    QVERIFY(card);
+    QCOMPARE(card->configKey, QStringLiteral("dtk"));
+    QCOMPARE(card->addressText, QStringLiteral("http://127.0.0.1:8000"));
+    QCOMPARE(card->apiKeyText, QStringLiteral("secret-key"));
+    QVERIFY(card->canTest);
+    // 不托管供给：下载/更新/重新检测/选目录这些按钮一律不亮。
+    QVERIFY(!card->canInstall);
+    QVERIFY(!card->canUpdate);
+    QVERIFY(!card->canRecheck);
+    QVERIFY(!card->canBrowse);
+    QCOMPARE(card->kindLabel, QStringLiteral("专用后端 · 自托管服务"));
+
+    // 角色接线：漏一个 case，QML 那边就是一片空白而且不报错。
+    BackendStatusModel model;
+    model.sync(cards);
+    const QModelIndex index = model.index(3, 0);
+    QCOMPARE(model.data(index, BackendStatusModel::ConfigKeyRole).toString(), QStringLiteral("dtk"));
+    QCOMPARE(model.data(index, BackendStatusModel::AddressTextRole).toString(), dtk.address);
+    QCOMPARE(model.data(index, BackendStatusModel::ApiKeyTextRole).toString(), dtk.apiKey);
+    QCOMPARE(model.data(index, BackendStatusModel::CanTestRole).toBool(), true);
+}
+
+// 状态芯片 / 版本行 / 测试结论那行字都跟着最近一次测试连接走。
+void TstBackendStatus::dtkCardStateFollowsTheConnectionTest()
+{
+    const auto cardsFor = [](const QString &testKey, const QString &detail, const QString &version) {
+        DtkCardStatus dtk;
+        dtk.testKey = testKey;
+        dtk.testDetail = detail;
+        dtk.version = version;
+        return buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false,
+                                 WeChatProxyStatus{}, dtk);
+    };
+
+    const QList<BackendCard> untested = cardsFor(QStringLiteral("untested"), QString(), QString());
+    const BackendCard *u = cardFor(untested, BackendId::Dtk);
+    QCOMPARE(u->stateKey, QStringLiteral("untested"));
+    QCOMPARE(u->stateTone, QStringLiteral("muted"));
+    QVERIFY(!u->testLabel.isEmpty()); // 未测试也有引导句
+    QVERIFY(u->canTest);
+    QVERIFY(!u->busy);
+
+    const QList<BackendCard> testing = cardsFor(QStringLiteral("testing"), QStringLiteral("正在测试连接…"), QString());
+    const BackendCard *t = cardFor(testing, BackendId::Dtk);
+    QVERIFY(t->busy);
+    QVERIFY(!t->canTest); // 测试中不许再点
+
+    const QList<BackendCard> ok = cardsFor(QStringLiteral("ok"), QStringLiteral("已连通 · v5.1.11"), QStringLiteral("5.1.11"));
+    const BackendCard *o = cardFor(ok, BackendId::Dtk);
+    QCOMPARE(o->stateKey, QStringLiteral("ready"));
+    QCOMPARE(o->stateTone, QStringLiteral("success"));
+    QCOMPARE(o->versionText, QStringLiteral("5.1.11"));
+    QCOMPARE(o->testTone, QStringLiteral("success"));
+
+    const QList<BackendCard> failed = cardsFor(QStringLiteral("failed"), QStringLiteral("连不上 dtk 服务。"), QString());
+    const BackendCard *f = cardFor(failed, BackendId::Dtk);
+    QCOMPARE(f->stateKey, QStringLiteral("failed"));
+    QCOMPARE(f->testTone, QStringLiteral("danger"));
+    QCOMPARE(f->testLabel, QStringLiteral("连不上 dtk 服务。"));
+    QVERIFY(f->canTest); // 失败后还能再测
+}
+
+// 配置段只有 dtk 卡有：另外三个后端没有可编辑的服务地址/key。
+void TstBackendStatus::dtkConfigSectionOnlyAppearsOnTheDtkCard()
+{
+    const QList<BackendCard> cards =
+        buildBackendCards({}, DouyinEnvironment{}, QString(), QString(), false);
+    QCOMPARE(cardFor(cards, BackendId::YtDlp)->configKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::DouyinDownloader)->configKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::WxChannelsDownload)->configKey, QStringLiteral("none"));
+    QCOMPARE(cardFor(cards, BackendId::Dtk)->configKey, QStringLiteral("dtk"));
 }
 
 QTEST_GUILESS_MAIN(TstBackendStatus)
