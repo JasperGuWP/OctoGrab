@@ -163,6 +163,24 @@ QtObject {
     // 后端名是上游项目名，集合由适配器固定；加新后端时重测这一档。
     readonly property int provenanceColumnWidth: 212
 
+    // 工具条三颗下拉（类型/档位/格式）空间紧时的收缩下限（v0.2 票 01 真窗口验收抓到：
+    // 芯片出现时只缩保存位置盒不够，右端芯片/设置会被推出窗外）。120 按最坏摘要实测预留
+    // （12px 字）：格式摘要「MP4 · H.265」约 78 + 盒子两侧 padding 16 + 箭头 12 + 间距 4 = 110，
+    // 留一档余量取 120；档位摘要「最高可用」四字 48 更宽裕。改摘要文案集合时重测这一档。
+    readonly property int toolbarSelectMinWidth: 120
+
+    // 类型/档位两颗下拉的紧凑固定宽（v0.2 票 01 用户验收反馈：200 隐式宽太奢侈，
+    // 把保存位置盒挤成一条缝）。按最长标签实测预留（12px 字）：类型「视频」24 +
+    // 盒子两侧 padding 24 + 箭头 12 + 间距 4 = 64，留余量取 110；档位「最高可用」48 +
+    // 同 40 = 88，留余量取 130。格式摘要更长（「MP4 · H.265」），不走这一档。
+    readonly property int toolbarTypeSelectWidth: 110
+    readonly property int toolbarTierSelectWidth: 130
+    // 格式下拉的紧凑上限（v0.2 票 01 用户验收第四轮：格式也让位给保存位置）。
+    // 按最长摘要实测预留（12px 字）：「MP4 · H.265」约 78 + 盒子两侧 padding 24 +
+    // 箭头 12 + 间距 4 = 118，留余量取 140。仍 fillWidth 可缩到 toolbarSelectMinWidth，
+    // 芯片出现的窄宽度靠它那 20px 余量与路径盒一起吸收。
+    readonly property int toolbarFormatSelectWidth: 140
+
     // ---- 动效 ----
 
     readonly property int durationFast: 120

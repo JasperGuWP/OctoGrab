@@ -17,7 +17,7 @@ Window {
     title: qsTr("OctoGrab")
     color: Theme.canvasDefault
 
-    // 设置页整窗替换主区（ui.md 屏幕骨架 6）：tabs 与粘贴框一起藏起来，左上出现返回。
+    // 设置页整窗替换主区（ui.md 屏幕骨架 6）：tabs 与工具条一起藏起来，左上出现返回。
     // 用 visible 而不是 Loader：设置页里有正在飞的下载进度与环境探针，
     // 每次进出都重建一遍会把它们打断。
     property bool settingsVisible: false
@@ -39,11 +39,15 @@ Window {
         hostWindow: window
     }
 
-    // ui.md 无障碍：Ctrl+V 聚焦粘贴框。粘贴框自己有焦点时不抢——那一下是真粘贴。
+    // ui.md 无障碍：Ctrl+V 直接触发粘贴（v0.2 票 01，等于点「粘贴链接」）。
+    // 搜索框聚焦时不抢——那一下是真粘贴进搜索框；设置页开着时也不抢。
     Shortcut {
         sequence: "Ctrl+V"
-        enabled: !window.settingsVisible && !urlField.activeFocus
-        onActivated: urlField.forceActiveFocus()
+        enabled: !window.settingsVisible && !searchField.activeFocus
+        onActivated: {
+            if (pasteButton.enabled)
+                app.pasteAndResolve()
+        }
     }
 
     // Ctrl+F 聚焦搜索。已经聚焦时再按一次全选，方便直接换一个新词。
@@ -117,64 +121,11 @@ Window {
             }
         }
 
-        // ---- 粘贴入口 ----
+        // ---- 工具条：粘贴链接 / 自动下载 / 类型 / 档位 / 格式 / 保存位置 ----
         //
-        // 常驻输入框，不是「读取剪贴板」的按钮：能就地校验、清空、改一个字符重试。
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.margins: Theme.space4
-            spacing: Theme.space2
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.space2
-
-                TextField {
-                    id: urlField
-
-                    Layout.fillWidth: true
-                    // 票 04 起通用后端接任何 http/https 链接、抖音默认走专用后端，
-                    // 所以这里不再只说 YouTube；列两个平台名反而像在限定范围。
-                    placeholderText: qsTr("粘贴视频链接")
-                    // 回车就是解析：所有动作都能从键盘触发。
-                    onAccepted: {
-                        if (resolveButton.enabled)
-                            resolveButton.clicked()
-                    }
-                }
-
-                Button {
-                    id: resolveButton
-
-                    role: Button.Primary
-                    // 单点操作用按钮内联 loading：文字换成进行时、按钮禁用，不换图标位置。
-                    text: app.resolving ? qsTr("解析中…") : qsTr("解析")
-                    enabled: app.ytdlpReady && !app.resolving && urlField.text.trim().length > 0
-                    onClicked: app.resolveUrl(urlField.text)
-                }
-            }
-
-            // 内联提示：用户能就地修复的走内联，不用 toast（ui.md 状态与反馈）。
-            // 解析失败时服务层给的是适配器翻译过的那一句；后端只是没解析出条目时是另一句；
-            // 档位被可用性改掉时是 accent 那一句（票 06），所以颜色跟着 tone 走。
-            // 行上的失败原因不在这里，在条目行第三行（下载失败要留在原地，不占粘贴框下面）。
-            Text {
-                id: noticeLabel
-
-                Layout.fillWidth: true
-                text: app.notice
-                visible: app.notice.length > 0
-                color: app.noticeTone === "accent" ? Theme.accentFg : Theme.dangerFg
-                font.pixelSize: Theme.fontSizeMeta
-                font.weight: Theme.fontWeightRegular
-                font.contextFontMerging: true
-                lineHeightMode: Text.FixedHeight
-                lineHeight: Theme.lineHeightMeta
-                wrapMode: Text.Wrap
-            }
-        }
-
-        // ---- 工具条：类型 / 档位 / 格式 / 保存位置 ----
+        // 粘贴入口是工具条最左端的一颗按钮（v0.2 票 01 反转骨架 1 的常驻输入框定案）：
+        // 读剪贴板、提取第一条链接、走既有解析链路，一键流程优先，就地修复让位。
+        // 「解析后自动下载」紧跟按钮——它管的就是按钮那一下的行为，摆在一起关系最直白。
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
@@ -195,8 +146,34 @@ Window {
                 anchors.rightMargin: Theme.space4
                 spacing: Theme.space2
 
+                Button {
+                    id: pasteButton
+
+                    role: Button.Primary
+                    // 单点操作用按钮内联 loading：文字换成进行时、按钮禁用，不换图标位置。
+                    // 可用性不看剪贴板内容（不监听、不点不读）：空剪贴板点了才报 notice。
+                    text: app.resolving ? qsTr("解析中…") : qsTr("粘贴链接")
+                    enabled: app.ytdlpReady && !app.resolving
+                    onClicked: app.pasteAndResolve()
+                }
+
+                // 「解析后自动下载」常驻勾选框（票 16，ui.md 屏幕骨架 9；v0.2 票 01 挪到按钮旁）。
+                // 它管的就是粘贴那一下的行为，紧跟按钮关系最直白。它是单条链接一步下载唯一的
+                // 开关，也是它唯一的逃生门——关掉，单视频行上「出处」那一格的覆盖入口才回得来。
+                // 用 CheckBox 不用 Switch（理由见 ui.md）。
+                CheckBox {
+                    Layout.alignment: Qt.AlignVCenter
+                    // 工具条按钮那一档的命中区下限（ui.md 无障碍：32×32）。CheckBox 自己的
+                    // implicitHeight 走图标按钮那一档（24），在工具条上撑到 32 才够点。
+                    Layout.preferredHeight: Theme.hitAreaToolbar
+                    text: qsTr("解析后自动下载")
+                    checked: app.autoDownload
+                    onToggled: app.setAutoDownload(checked)
+                }
+
                 MetaLabel {
                     text: qsTr("类型")
+                    Layout.leftMargin: Theme.space3
                 }
 
                 // 档位下拉（TierSelect 归票 06）。选中项以会话为准而不是控件自己记着：
@@ -206,6 +183,8 @@ Window {
                     labels: app.mediaTypeLabels
                     reasons: app.mediaTypeReasons
                     selected: app.mediaTypeIndex
+                    // 紧凑固定宽（用户验收反馈）：标签只有两字，200 隐式宽把保存位置挤变形。
+                    Layout.preferredWidth: Theme.toolbarTypeSelectWidth
                     onChosen: function (index) { app.setMediaType(index) }
                 }
 
@@ -218,6 +197,7 @@ Window {
                     labels: app.qualityTierLabels
                     reasons: app.qualityReasons
                     selected: app.qualityTierIndex
+                    Layout.preferredWidth: Theme.toolbarTierSelectWidth
                     onChosen: function (index) { app.setQualityTier(index) }
                 }
 
@@ -235,13 +215,16 @@ Window {
                     codecIndex: app.formatCodecIndex
                     summary: app.formatSummary
                     disabledReason: app.formatEnabled ? "" : app.formatReason
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Theme.toolbarFormatSelectWidth
+                    Layout.minimumWidth: Theme.toolbarSelectMinWidth
                     onContainerChosen: function (index) { app.setFormatContainer(index) }
                     onCodecChosen: function (index) { app.setFormatCodec(index) }
                 }
 
                 // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，
                 // 摆在这里只是多一条没人读的路径。留下的是缺 yt-dlp 的内联提示：
-                // 找不到时解析按钮直接禁用，没有这一行就没人解释为什么。
+                // 找不到时「粘贴链接」按钮直接禁用，没有这一行就没人解释为什么。
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: Theme.space2
@@ -254,6 +237,9 @@ Window {
 
                     SaveLocationPath {
                         Layout.fillWidth: true
+                        // 可读下限：收缩分配会把 fillWidth 的路径盒饿成一条缝（用户验收抓到），
+                        // 120 保证中间省略后还读得出盘符与尾段。
+                        Layout.minimumWidth: Theme.toolbarSelectMinWidth
                         session: app
                     }
 
@@ -266,7 +252,7 @@ Window {
                     }
 
                     // 「待挑选 N 条」芯片（票 18，ui.md 屏幕骨架 11）：解析窗的重开入口，
-                    // 摆在保存位置之后、「解析后自动下载」勾选框之前。窗口开着时不出现；
+                    // 摆在保存位置之后、微信芯片之前。窗口开着时不出现；
                     // 三档（待挑选 / 正在解析… / 解析失败）的状态源在 AppSession。
                     ResolveChip {
                         Layout.alignment: Qt.AlignVCenter
@@ -275,20 +261,6 @@ Window {
                         stateLabel: app.resolveChipLabel
                         tone: app.resolveChipTone
                         onClicked: app.reopenResolveWindow()
-                    }
-
-                    // 「解析后自动下载」常驻勾选框（票 16，ui.md 屏幕骨架 9）。摆在保存位置之后、
-                    // 微信芯片之前。它是单条链接一步下载唯一的开关，也是它唯一的逃生门——关掉，
-                    // 单视频行上「出处」那一格的覆盖入口才回得来。用 CheckBox 不用 Switch（理由见 ui.md）。
-                    CheckBox {
-                        Layout.alignment: Qt.AlignVCenter
-                        Layout.leftMargin: Theme.space3
-                        // 工具条按钮那一档的命中区下限（ui.md 无障碍：32×32）。CheckBox 自己的
-                        // implicitHeight 走图标按钮那一档（24），在工具条上撑到 32 才够点。
-                        Layout.preferredHeight: Theme.hitAreaToolbar
-                        text: qsTr("解析后自动下载")
-                        checked: app.autoDownload
-                        onToggled: app.setAutoDownload(checked)
                     }
 
                     // 微信代理的常驻芯片（ui.md 屏幕骨架 7）。系统代理会被别的程序改掉，
@@ -314,6 +286,28 @@ Window {
                     }
                 }
             }
+        }
+
+        // 内联提示（v0.2 票 01 起住工具条下方）：用户能就地修复的走内联，不用 toast
+        //（ui.md 状态与反馈）。解析失败时服务层给的是适配器翻译过的那一句；后端只是没解析出
+        // 条目时是另一句；档位被可用性改掉时是 accent 那一句（票 06），所以颜色跟着 tone 走。
+        // 行上的失败原因不在这里，在条目行第三行（下载失败要留在原地）。只在非空时出现。
+        Text {
+            id: noticeLabel
+
+            Layout.fillWidth: true
+            Layout.leftMargin: Theme.space4
+            Layout.rightMargin: Theme.space4
+            Layout.topMargin: Theme.space2
+            text: app.notice
+            visible: app.notice.length > 0
+            color: app.noticeTone === "accent" ? Theme.accentFg : Theme.dangerFg
+            font.pixelSize: Theme.fontSizeMeta
+            font.weight: Theme.fontWeightRegular
+            font.contextFontMerging: true
+            lineHeightMode: Text.FixedHeight
+            lineHeight: Theme.lineHeightMeta
+            wrapMode: Text.Wrap
         }
 
         // ---- 分类 tabs 与搜索 ----

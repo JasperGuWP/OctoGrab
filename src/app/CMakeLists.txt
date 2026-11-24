@@ -35,6 +35,8 @@ target_sources(octograb PRIVATE
     tierchoices.cpp
     formatchoices.h
     formatchoices.cpp
+    pastedlink.h
+    pastedlink.cpp
 )
 
 target_link_libraries(octograb PRIVATE

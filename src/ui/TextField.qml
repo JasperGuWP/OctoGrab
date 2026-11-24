@@ -20,7 +20,7 @@ Basic.TextField {
     placeholderTextColor: Theme.fgMuted
     verticalAlignment: TextInput.AlignVCenter
 
-    // 内凹底：ui.md 把 canvas.inset 指给粘贴框与搜索框。
+    // 内凹底：ui.md 把 canvas.inset 指给搜索框（v0.2 票 01 起粘贴入口是按钮，没有粘贴框）。
     // 焦点环绑 activeFocus 而不是只管键盘的 visualFocus：输入框点一下就该显环。
     background: ControlSurface {
         implicitWidth: Theme.controlImplicitWidth

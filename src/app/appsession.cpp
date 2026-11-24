@@ -21,6 +21,7 @@
 
 #include "tierchoices.h"
 #include "formatchoices.h"
+#include "pastedlink.h"
 
 namespace octograb {
 
@@ -708,6 +709,16 @@ bool AppSession::resolveUrl(const QString &pastedText)
     // 芯片按旧值算过一次；这里补一次通知，「正在解析…」档才会在开关开时出现。
     emit resolveWindowChanged();
     return true;
+}
+
+bool AppSession::pasteAndResolve()
+{
+    const QString url = extractFirstHttpUrl(QGuiApplication::clipboard()->text());
+    if (url.isEmpty()) {
+        setNotice(QStringLiteral("剪贴板里没有链接。先复制一条视频链接再点。"));
+        return false;
+    }
+    return resolveUrl(url);
 }
 
 bool AppSession::download(int row)

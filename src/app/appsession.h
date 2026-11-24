@@ -36,12 +36,12 @@ class AppSession : public QObject
     // 解析窗的批次模型（票 18，ADR-0011）：批次只住窗口，主列表回归「库 + 在飞下载」。
     Q_PROPERTY(QAbstractItemModel *batchEntries READ batchEntries CONSTANT)
     Q_PROPERTY(bool resolving READ resolving NOTIFY resolvingChanged)
-    // 粘贴框下面那一行内联提示。ui.md：用户能就地修复的走内联，文案两句封顶。
+    // 工具条下面那一行内联提示（v0.2 票 01 起住工具条下方）。ui.md：用户能就地修复的走内联，文案两句封顶。
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     // danger = 这句是失败、要用户动手；accent = 一句进展或确认（档位被可用性改掉那种）。
     // 同一行文字两种颜色，所以色调单独一个属性，不靠 QML 猜内容——与设置页那句同一个分法。
     Q_PROPERTY(QString noticeTone READ noticeTone NOTIFY noticeChanged)
-    // 设置页顶上那一行内联提示。与 notice 分开：那是粘贴框下面的，两页整窗替换，
+    // 设置页顶上那一行内联提示。与 notice 分开：那是主屏工具条下面的，两页整窗替换，
     // 混用会让主屏留下的一句话跑到设置页上来。
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsNoticeChanged)
     // accent = 一句进展/确认，severe = 这句是失败、要用户动手。同一行文字两种颜色，
@@ -222,6 +222,9 @@ public:
     // 档位不再从界面递下标进来：工具条上那两个下拉的选择归会话持有（票 06），
     // 于是"批量与单条用同一个选择"与"选择被可用性改掉"两件事只有一处会发生。
     Q_INVOKABLE bool resolveUrl(const QString &pastedText);
+    // 粘贴入口（v0.2 票 01）：读剪贴板 → 提取第一条 http(s) 链接 → 走 resolveUrl。
+    // 不监听剪贴板，不点不读；空 / 提不出链接时 notice 里有一句能直接显示的话。
+    Q_INVOKABLE bool pasteAndResolve();
     Q_INVOKABLE bool download(int row);
 
     // 批量（票 05，票 18 移进解析窗）：勾选、全选与「下载所选」，全作用于批次模型。

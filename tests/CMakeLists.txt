@@ -211,7 +211,21 @@ target_link_libraries(tst_uifont PRIVATE
     Qt6::Gui
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont)
+# 粘贴入口的链接提取（v0.2 票 01）。纯函数、只依赖 QtCore，.cpp 直接编进来、无 GUI，
+# 与 tst_entrylist 同一个做法。
+qt_add_executable(tst_pastedlink
+    tst_pastedlink.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/pastedlink.cpp
+    ${CMAKE_SOURCE_DIR}/src/app/pastedlink.h
+)
+
+target_include_directories(tst_pastedlink PRIVATE ${CMAKE_SOURCE_DIR}/src/app)
+
+target_link_libraries(tst_pastedlink PRIVATE
+    Qt6::Test
+)
+
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont tst_pastedlink)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

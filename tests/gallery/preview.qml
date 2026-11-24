@@ -95,7 +95,7 @@ TestCase {
             Cell { Button { id: bxDisabled; anchors.centerIn: parent; text: "删除"; role: Button.Danger; enabled: false } }
 
             // ---- TextField ----
-            Cell { TextField { id: tfRest; anchors.centerIn: parent; width: 200; placeholderText: "粘贴链接" } }
+            Cell { TextField { id: tfRest; anchors.centerIn: parent; width: 200; placeholderText: "搜索标题或作者" } }
             Cell { TextField { id: tfHover; anchors.centerIn: parent; width: 200; text: "https://youtu.be/dQw4w9WgXcQ" } }
             Cell { TextField { id: tfActive; anchors.centerIn: parent; width: 200; text: "https://youtu.be/dQw4w9WgXcQ"; readOnly: true } }
             Cell { TextField { id: tfFocus; anchors.centerIn: parent; width: 200; text: "https://youtu.be/dQw4w9WgXcQ" } }
@@ -1218,6 +1218,82 @@ TestCase {
         selected: 1
     }
 
+    // v0.2 票 01 的样张：工具条左段新形状——「粘贴链接」Primary 按钮 + 紧跟的
+    // 「解析后自动下载」勾选框 + 类型下拉。两态：静置（开关勾上）与解析中（按钮内联 loading）。
+    Column {
+        id: ticket01Demos
+        x: -5000
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: pasteRow.implicitWidth + Theme.space4 * 2
+            height: pasteRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: pasteRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                Button {
+                    text: "粘贴链接"
+                    role: Button.Primary
+                }
+                CheckBox {
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredHeight: Theme.hitAreaToolbar
+                    text: "解析后自动下载"
+                    checked: true
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.leftMargin: Theme.space3
+                    text: "类型"
+                }
+                TierSelect {
+                    labels: ["视频", "音频"]
+                    reasons: ["", ""]
+                    selected: 0
+                }
+            }
+        }
+
+        Strip {
+            width: resolvingRow.implicitWidth + Theme.space4 * 2
+            height: resolvingRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: resolvingRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                Button {
+                    text: "解析中…"
+                    role: Button.Primary
+                    enabled: false
+                }
+                CheckBox {
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredHeight: Theme.hitAreaToolbar
+                    text: "解析后自动下载"
+                    checked: true
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.leftMargin: Theme.space3
+                    text: "类型"
+                }
+                TierSelect {
+                    labels: ["视频", "音频"]
+                    reasons: ["", ""]
+                    selected: 0
+                }
+            }
+        }
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -1360,6 +1436,9 @@ TestCase {
             dtkTierPopupDemo.popup.close()
             wait(300)
 
+            // v0.2 票 01：工具条左段新形状（粘贴按钮 + 勾选框）两态。
+            grabItem(ticket01Demos, "ticket01-paste-entry-" + schemes[s].name + ".png")
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1379,12 +1458,12 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 42  // 每主题二十一张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 44  // 每主题二十二张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
-                           // 票 23 dtk 卡列、票 23 全灰档位弹出层
+                           // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)
