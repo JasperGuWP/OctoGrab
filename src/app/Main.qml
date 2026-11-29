@@ -183,8 +183,9 @@ Window {
                     labels: app.mediaTypeLabels
                     reasons: app.mediaTypeReasons
                     selected: app.mediaTypeIndex
-                    // 紧凑固定宽（用户验收反馈）：标签只有两字，200 隐式宽把保存位置挤变形。
-                    Layout.preferredWidth: Theme.toolbarTypeSelectWidth
+                    // 三颗下拉统一固定宽（用户反馈）：200 隐式宽把保存位置挤变形，
+                    // 110/130/140 三档又长短不齐，统一成一档、余量全给保存位置。
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { app.setMediaType(index) }
                 }
 
@@ -197,7 +198,7 @@ Window {
                     labels: app.qualityTierLabels
                     reasons: app.qualityReasons
                     selected: app.qualityTierIndex
-                    Layout.preferredWidth: Theme.toolbarTierSelectWidth
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { app.setQualityTier(index) }
                 }
 
@@ -215,9 +216,7 @@ Window {
                     codecIndex: app.formatCodecIndex
                     summary: app.formatSummary
                     disabledReason: app.formatEnabled ? "" : app.formatReason
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: Theme.toolbarFormatSelectWidth
-                    Layout.minimumWidth: Theme.toolbarSelectMinWidth
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onContainerChosen: function (index) { app.setFormatContainer(index) }
                     onCodecChosen: function (index) { app.setFormatCodec(index) }
                 }

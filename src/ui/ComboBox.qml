@@ -153,7 +153,8 @@ Basic.ComboBox {
                <= control.Window.height - bottomMargin
 
         y: fitsBelow ? control.height + Theme.space1 : -height - Theme.space1
-        width: control.width
+        // 盒宽窄于可读下限时弹层不跟着缩（工具条 88 盒装得下摘要、装不下菜单项的勾槽）。
+        width: Math.max(control.width, Theme.selectPopupMinWidth)
         implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
                                  control.Window.height - topMargin - bottomMargin)
         topMargin: Theme.space2

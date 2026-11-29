@@ -104,6 +104,7 @@ T.AbstractButton {
 
     // 弹层照 ComboBox 弹层契约（票 19 定案，SaveLocationPath 同款）：宽度铺满盒子、
     // 左对齐、贴不下翻到上方、上下边距 space2、打开时第一项带默认高亮。
+    // 盒宽窄于可读下限时弹层取下限（88 盒 / 100 弹层），菜单项不省略。
     Menu {
         id: formatMenu
 
@@ -113,7 +114,7 @@ T.AbstractButton {
             || controlBottomInWindow + Theme.space1 + height
                <= control.Window.height - bottomMargin
 
-        width: control.width
+        width: Math.max(control.width, Theme.selectPopupMinWidth)
         x: 0
         y: fitsBelow ? control.height + Theme.space1 : -height - Theme.space1
         overlap: 0

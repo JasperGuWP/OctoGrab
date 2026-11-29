@@ -115,8 +115,8 @@ Window {
                     labels: session.mediaTypeLabels
                     reasons: session.mediaTypeReasons
                     selected: session.mediaTypeIndex
-                    // 与主工具条镜像同一套紧凑宽（v0.2 票 01 用户验收第二轮：解析窗同样被挤变形）。
-                    Layout.preferredWidth: Theme.toolbarTypeSelectWidth
+                    // 与主工具条镜像同一套统一固定宽（三颗下拉一档，余量全给保存位置）。
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { session.setMediaType(index) }
                 }
 
@@ -129,7 +129,7 @@ Window {
                     labels: session.qualityTierLabels
                     reasons: session.qualityReasons
                     selected: session.qualityTierIndex
-                    Layout.preferredWidth: Theme.toolbarTierSelectWidth
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { session.setQualityTier(index) }
                 }
 
@@ -146,9 +146,7 @@ Window {
                     codecIndex: session.formatCodecIndex
                     summary: session.formatSummary
                     disabledReason: session.formatEnabled ? "" : session.formatReason
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: Theme.toolbarFormatSelectWidth
-                    Layout.minimumWidth: Theme.toolbarSelectMinWidth
+                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onContainerChosen: function (index) { session.setFormatContainer(index) }
                     onCodecChosen: function (index) { session.setFormatCodec(index) }
                 }
