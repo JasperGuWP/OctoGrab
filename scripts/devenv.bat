@@ -1,6 +1,9 @@
 @echo off
 setlocal
 
+REM UTF-8 code page so Chinese tool output isn't mojibake in UTF-8 terminals.
+chcp 65001 >nul
+
 REM MSVC + Qt 6.8 development environment.
 REM   scripts\devenv.bat                             open an interactive shell
 REM   scripts\devenv.bat cmake --preset msvc-ninja   run one command in this environment
