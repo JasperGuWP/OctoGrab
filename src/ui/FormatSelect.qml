@@ -4,7 +4,8 @@ import QtQuick.Window
 
 // 工具条「格式」下拉（票 22，ADR-0014）：标准底盒子与类型/档位两颗下拉同款
 //（buttonDefaultBg + 1px buttonDefaultBorder + radiusMd，悬停底纹），盒面显示当前选择
-// 摘要（「保持原样」/「MP4 · H.265」）+ 常驻下拉箭头，点击 / Enter / 空格就地展开菜单，
+// 摘要（只报封装：「保持原样」/「MP4」，编码详情在子菜单里）+ 常驻下拉箭头，
+// 点击 / Enter / 空格就地展开菜单，
 // 菜单里两个子菜单：封装格式 ▸ / 编码格式 ▸（参考 4K Video Downloader 的形状，用户定案）。
 // 容器=保持原样时编码子菜单灰掉（没有目标容器，编码无从附着）；ffmpeg 缺失或类型=音频
 // 时整个盒子灰掉，tooltip 说原因（disabledReason 由会话叠好递进来）。

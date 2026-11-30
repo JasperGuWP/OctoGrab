@@ -875,7 +875,7 @@ TestCase {
         compare(menu.topMargin, Theme.space2)
         compare(menu.bottomMargin, Theme.space2)
 
-        // 盒宽窄于可读下限（工具条 88 档）时弹层不跟着缩：菜单项全文是省略摘要的唯一去处。
+        // 盒宽窄于可读下限（工具条 88 档）时弹层不跟着缩：菜单项全文（勾槽/箭头槽）要 100。
         var wideWidth = formatSelect.width
         formatSelect.width = Theme.toolbarSelectWidth
         compare(menu.width, Theme.selectPopupMinWidth)

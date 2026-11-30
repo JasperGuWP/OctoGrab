@@ -1060,7 +1060,7 @@ TestCase {
                     codecLabels: ["跟随源", "H.264", "H.265"]
                     containerIndex: 1
                     codecIndex: 2
-                    summary: "MP4 · H.265"
+                    summary: "MP4"
                 }
             }
         }
@@ -1085,7 +1085,7 @@ TestCase {
                     codecLabels: ["跟随源", "H.264", "H.265"]
                     containerIndex: 1
                     codecIndex: 2
-                    summary: "MP4 · H.265"
+                    summary: "MP4"
                     disabledReason: "缺少 ffmpeg"
                 }
             }

@@ -21,11 +21,11 @@ std::optional<VideoCodec> videoCodecAt(int index);
 int containerFormatIndexFor(ContainerFormat container);
 int videoCodecIndexFor(VideoCodec codec);
 
-// 单项的显示名。盒面摘要（「MP4 · H.265」）要拿它拼，与子菜单里的字出自同一张表。
+// 单项的显示名。盒面摘要要拿它拼，与子菜单里的字出自同一张表。
 QString containerFormatLabel(ContainerFormat container);
-QString videoCodecLabel(VideoCodec codec);
 
-// 盒面摘要：保持原样时只有「保持原样」四个字；选了目标就是「MP4 · H.265」这种两维拼法。
+// 盒面摘要只报封装（「保持原样」/「MP4」/「MKV」）；编码详情不上盒面，
+// 留在子菜单的勾里（2026-11-30 用户反馈「格式菜单不需要显示详情」）。
 QString formatSummary(const FormatSelection &format);
 
 } // namespace octograb

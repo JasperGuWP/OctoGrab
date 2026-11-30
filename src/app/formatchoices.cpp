@@ -95,18 +95,9 @@ QString containerFormatLabel(ContainerFormat container)
                      : kContainerChoices[static_cast<std::size_t>(index)].label.toString();
 }
 
-QString videoCodecLabel(VideoCodec codec)
-{
-    const int index = videoCodecIndexFor(codec);
-    return index < 0 ? QString() : kCodecChoices[static_cast<std::size_t>(index)].label.toString();
-}
-
 QString formatSummary(const FormatSelection &format)
 {
-    if (format.container == ContainerFormat::Keep)
-        return containerFormatLabel(ContainerFormat::Keep);
-    return containerFormatLabel(format.container) + QStringLiteral(" · ")
-           + videoCodecLabel(format.codec);
+    return containerFormatLabel(format.container);
 }
 
 } // namespace octograb

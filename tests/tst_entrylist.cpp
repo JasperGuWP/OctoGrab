@@ -1886,17 +1886,16 @@ void TstEntryList::formatLabelsIndicesAndSummaryAgree()
         const auto codec = videoCodecAt(index);
         QVERIFY(codec.has_value());
         QCOMPARE(videoCodecIndexFor(*codec), index);
-        QCOMPARE(videoCodecLabel(*codec), codecs.at(index));
     }
     QVERIFY(!containerFormatAt(3).has_value());
     QVERIFY(!videoCodecAt(-1).has_value());
 
-    // 盒面摘要：保持原样只有四个字；选了目标就是两维拼法。
+    // 盒面摘要只报封装，编码详情不上盒面、留在子菜单里（2026-11-30 用户反馈）。
     QCOMPARE(formatSummary(FormatSelection{}), QStringLiteral("保持原样"));
     QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mp4, VideoCodec::H265}),
-             QStringLiteral("MP4 · H.265"));
+             QStringLiteral("MP4"));
     QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mkv, VideoCodec::Source}),
-             QStringLiteral("MKV · 跟随源"));
+             QStringLiteral("MKV"));
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)
