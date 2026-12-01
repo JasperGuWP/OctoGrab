@@ -17,13 +17,8 @@ Window {
     title: qsTr("OctoGrab")
     color: Theme.canvasDefault
 
-    // 设置页整窗替换主区（ui.md 屏幕骨架 6）：tabs 与工具条一起藏起来，左上出现返回。
-    // 用 visible 而不是 Loader：设置页里有正在飞的下载进度与环境探针，
-    // 每次进出都重建一遍会把它们打断。
-    property bool settingsVisible: false
-
-    // 关主窗口就是退应用。解析窗关即藏、凑不出 last-window-closed，所以显式 quit；
-    // quit 前的 closeAllWindows() 会把解析窗一并收掉（它的 onClosing 接受关闭，见那边注释）。
+    // 关主窗口就是退应用。解析窗与设置窗都关即藏、凑不出 last-window-closed，所以显式 quit；
+    // quit 前的 closeAllWindows() 会把它们一并收掉（它们的 onClosing 接受关闭，见那边注释）。
     onClosing: Qt.quit()
 
     AppSession {
@@ -39,11 +34,22 @@ Window {
         hostWindow: window
     }
 
+    // 设置窗（v0.2 票 02）：设置的唯一住所，主窗推入式设置页随票退役。
+    // 与解析窗同一包语义：非模态、关即藏、开时居中于主窗；显隐与分类选中态在 AppSession。
+    // 设置窗开着时主窗照常可用（非模态），所以主区没有 enabled 门禁。
+    SettingsWindow {
+        id: settingsWindow
+
+        session: app
+        hostWindow: window
+    }
+
     // ui.md 无障碍：Ctrl+V 直接触发粘贴（v0.2 票 01，等于点「粘贴链接」）。
-    // 搜索框聚焦时不抢——那一下是真粘贴进搜索框；设置页开着时也不抢。
+    // 搜索框聚焦时不抢——那一下是真粘贴进搜索框。设置窗非模态、有自己的焦点域，
+    // 主窗这份快捷键不再因设置而禁。
     Shortcut {
         sequence: "Ctrl+V"
-        enabled: !window.settingsVisible && !searchField.activeFocus
+        enabled: !searchField.activeFocus
         onActivated: {
             if (pasteButton.enabled)
                 app.pasteAndResolve()
@@ -53,40 +59,26 @@ Window {
     // Ctrl+F 聚焦搜索。已经聚焦时再按一次全选，方便直接换一个新词。
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: !window.settingsVisible
         onActivated: {
             searchField.forceActiveFocus()
             searchField.selectAll()
         }
     }
 
-    // ui.md 无障碍：Ctrl+, 打开设置。已经在设置页时它是返回——
-    // 同一个快捷键在两页之间来回，比"进了设置页快捷键就失灵"好记。
+    // ui.md 无障碍：Ctrl+, 打开设置窗（幂等开 + 置前）；设置窗持有键盘焦点时同一个键是
+    // 藏窗——老肌肉记忆「来回切」的精神保留。全应用只注册这一份应用作用域快捷键，按
+    // activeFocusItem 分岔：嵌套 Window 的激活上报不可靠（Window.active 藏后仍 true、
+    // focusWindow 不跟实际焦点走，真窗口日志实测；票 18 解析窗 Ctrl+F 同款根因），
+    // 而 activeFocusItem 由真焦点进出事件置/清，不经过那条坏上报。两窗都无焦点项
+    // （用户在别的程序里）时不动作。
     Shortcut {
         sequence: "Ctrl+,"
-        onActivated: window.settingsVisible = !window.settingsVisible
-    }
-
-    // 设置页本身没有内容要预加载，但要在窗口根上声明，遮罩与对话框才居中在窗口内容区。
-    SettingsPage {
-        id: settingsPage
-
-        anchors.fill: parent
-        // 推入/推出而不是 visible 硬切（ui.md「动效」）：整页是不透明大幅面，从右边缘
-        // 平移进出，主区反向让 space6 做视差；不透明对不透明，没有交叉淡入的重影。
-        // z 抬到主区上面才推得动它。仍然不用 Loader：设置页里有正在飞的下载进度与
-        // 环境探针，每次进出都重建一遍会把它们打断（屏幕骨架 6 的同一条理由）。
-        z: 1
-        enabled: window.settingsVisible
-        session: app
-        onBackClicked: window.settingsVisible = false
-
-        transform: Translate {
-            x: window.settingsVisible ? 0 : window.width
-
-            Behavior on x {
-                NumberAnimation { duration: Theme.durationSlow; easing.bezierCurve: Theme.easingBezier }
-            }
+        context: Qt.ApplicationShortcut
+        onActivated: {
+            if (settingsWindow.activeFocusItem)
+                app.hideSettingsWindow()
+            else if (window.activeFocusItem)
+                app.showSettingsWindow()
         }
     }
 
@@ -109,17 +101,6 @@ Window {
 
         anchors.fill: parent
         spacing: 0
-        // 设置页推入时主区反向让 space6 做视差，换页才有方向感；主区不淡出——
-        // 两页都是不透明大幅面，交叉淡入会重影。设置页开着时主区不可点也不可 Tab 进。
-        enabled: !window.settingsVisible
-
-        transform: Translate {
-            x: window.settingsVisible ? -Theme.space6 : 0
-
-            Behavior on x {
-                NumberAnimation { duration: Theme.durationSlow; easing.bezierCurve: Theme.easingBezier }
-            }
-        }
 
         // ---- 工具条：粘贴链接 / 自动下载 / 类型 / 档位 / 格式 / 保存位置 ----
         //
@@ -221,7 +202,7 @@ Window {
                     onCodecChosen: function (index) { app.setFormatCodec(index) }
                 }
 
-                // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置页状态卡有「现在生效的是」，
+                // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置窗状态卡有「现在生效的是」，
                 // 摆在这里只是多一条没人读的路径。留下的是缺 yt-dlp 的内联提示：
                 // 找不到时「粘贴链接」按钮直接禁用，没有这一行就没人解释为什么。
                 RowLayout {
@@ -245,7 +226,7 @@ Window {
                     MetaLabel {
                         Layout.fillWidth: true
                         visible: !app.ytdlpReady
-                        text: qsTr("未找到。到设置页下载一份，或指定 yt-dlp.exe 的位置。")
+                        text: qsTr("未找到。到设置窗下载一份，或指定 yt-dlp.exe 的位置。")
                         color: Theme.severeFg
                         elide: Text.ElideMiddle
                     }
@@ -263,25 +244,23 @@ Window {
                     }
 
                     // 微信代理的常驻芯片（ui.md 屏幕骨架 7）。系统代理会被别的程序改掉，
-                    // 所以它一直可见；点进去落到设置页的微信状态卡（第三张），起停在那儿做
-                    //（要过提权确认，工具条上放不下那一层）。
+                    // 所以它一直可见；点进去开设置窗并落到「微信视频号」类（v0.2 票 02 起
+                    // 分类本身就是定位，旧的滚动定位退役），起停在那儿做（要过提权确认）。
                     ProxyChip {
                         Layout.alignment: Qt.AlignVCenter
                         Layout.leftMargin: Theme.space3
                         stateLabel: app.proxyStateLabel
                         tone: app.proxyStateTone
-                        onClicked: {
-                            window.settingsVisible = true
-                            settingsPage.revealBackendCard(2)
-                        }
+                        onClicked: app.showSettingsCategory("wechat")
                     }
 
                     // 设置入口（spec 主窗口形态）。ui.md 不做菜单栏，所以它挂在工具条右端。
-                    // ToolTip 票 19 已首建（SaveLocationPath 在用），图标按钮还没接，暂时只有字形；键盘那条路是 Ctrl+,。
+                    // ToolTip 票 19 已首建（SaveLocationPath 在用），图标按钮还没接，暂时只有字形；
+                    // 键盘那条路是 Ctrl+,。点击幂等开 + 置前（设置窗非模态，被压底时该捞上来）。
                     IconButton {
                         Layout.alignment: Qt.AlignVCenter
                         glyph: Theme.iconSettings
-                        onClicked: window.settingsVisible = true
+                        onClicked: app.showSettingsWindow()
                     }
                 }
             }

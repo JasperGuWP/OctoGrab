@@ -62,7 +62,7 @@ public:
                   QObject *parent = nullptr);
     ~WeChatAdapter() override;
 
-    // 供给那一半刚装好、或用户在设置页换了路径时换掉可执行文件。
+    // 供给那一半刚装好、或用户在设置窗换了路径时换掉可执行文件。
     void setExecutablePath(const QString &executablePath);
     const QString &executablePath() const;
     const QString &stagingDirectory() const;

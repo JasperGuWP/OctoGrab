@@ -42,7 +42,7 @@ const QLatin1StringView kKeyRoutePrefix{"route/"};
 const QLatin1StringView kKeyTierMediaType{"tier/mediaType"};
 const QLatin1StringView kKeyTierQuality{"tier/quality"};
 // 格式选择（票 22）。与档位同一条规则：存名字不存下标。工具条是唯一入口，
-// 选择本身即默认（设置页不另设入口，ADR-0014）。
+// 选择本身即默认（设置窗不另设入口，ADR-0014）。
 const QLatin1StringView kKeyFormatContainer{"format/container"};
 const QLatin1StringView kKeyFormatCodec{"format/codec"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
@@ -80,7 +80,7 @@ QString resolvedLibraryDirectory()
 }
 
 // 自备目录的取值顺序：已持久化的值 → 环境变量。环境变量留着是给验收与临时切换用的覆盖，
-// 不是主入口——设置页才是。
+// 不是主入口——设置窗才是。
 QString resolvedDouyinDirectory()
 {
     const QString stored = storedValue(QString::fromLatin1(kKeyDouyinDirectory));
@@ -158,6 +158,28 @@ int firstAvailableIndex(const QStringList &reasons)
             return index;
     }
     return -1;
+}
+
+// 设置窗分类（v0.2 票 02）：顺序即左栏顺序，0 = 常规。key 是深链的稳定名字，
+// 与档位存名字不存下标同一条规则——左栏重排不会让芯片深链指错类。
+const QStringList kSettingsCategoryLabels = {
+    QStringLiteral("常规"),
+    QStringLiteral("yt-dlp"),
+    QStringLiteral("抖音"),
+    QStringLiteral("微信视频号"),
+    QStringLiteral("dtk"),
+};
+
+int settingsCategoryIndexForKey(const QString &key)
+{
+    static const QStringList keys = {
+        QStringLiteral("general"),
+        QStringLiteral("ytdlp"),
+        QStringLiteral("douyin"),
+        QStringLiteral("wechat"),
+        QStringLiteral("dtk"),
+    };
+    return keys.indexOf(key);
 }
 
 } // namespace
@@ -329,8 +351,9 @@ AppSession::AppSession(QObject *parent)
 
         refreshBackendCards();
         emit proxyStateChanged();
-        // 启动失败要在设置页顶上说一句：卡上那句在设置页里，而用户点完「启动代理」
-        // 可能已经切回主屏去等微信那边了。重试成功（或放弃）时这句必须走，
+        // 启动失败要在设置窗顶上说一句：卡上那句在设置窗里，而用户点完「启动代理」
+        // 可能已经切回主屏去等微信那边了（设置窗非模态，主屏照常可用）。
+        // 重试成功（或放弃）时这句必须走，
         // 不然界面会一边说"运行中"一边留着上一次的失败原因。
         if (state == ProxyState::Failed) {
             m_proxyFailureNotice = m_wechat.detail();
@@ -550,8 +573,8 @@ QStringList AppSession::qualityReasons() const
     return m_qualityReasons;
 }
 
-// 设置页那一节显示的是持久化的偏好，不是工具条上的当前选择：两者常常不是同一个值
-//（当前选择被这一批链接的可用性改过），把它们混成一个属性，用户就会看到设置页
+// 设置窗那一节显示的是持久化的偏好，不是工具条上的当前选择：两者常常不是同一个值
+//（当前选择被这一批链接的可用性改过），把它们混成一个属性，用户就会看到设置窗
 // 跟着他粘的链接变。
 int AppSession::defaultMediaTypeIndex() const
 {
@@ -668,6 +691,21 @@ QString AppSession::resolveChipTone() const
 QString AppSession::batchSearchText() const
 {
     return m_batchSearchText;
+}
+
+bool AppSession::settingsWindowVisible() const
+{
+    return m_settingsWindowVisible;
+}
+
+int AppSession::settingsCategoryIndex() const
+{
+    return m_settingsCategoryIndex;
+}
+
+QStringList AppSession::settingsCategoryLabels() const
+{
+    return kSettingsCategoryLabels;
 }
 
 bool AppSession::resolveUrl(const QString &pastedText)
@@ -827,6 +865,43 @@ void AppSession::setResolveWindowVisible(bool visible)
         return;
     m_resolveWindowVisible = visible;
     emit resolveWindowChanged();
+}
+
+void AppSession::showSettingsWindow()
+{
+    setSettingsWindowVisible(true);
+    emit settingsWindowRaiseRequested();
+}
+
+void AppSession::showSettingsCategory(const QString &key)
+{
+    const int index = settingsCategoryIndexForKey(key);
+    if (index < 0)
+        return;
+    setSettingsCategoryIndex(index);
+    setSettingsWindowVisible(true);
+    emit settingsWindowRaiseRequested();
+}
+
+void AppSession::hideSettingsWindow()
+{
+    setSettingsWindowVisible(false);
+}
+
+void AppSession::setSettingsCategoryIndex(int index)
+{
+    if (m_settingsCategoryIndex == index)
+        return;
+    m_settingsCategoryIndex = index;
+    emit settingsWindowChanged();
+}
+
+void AppSession::setSettingsWindowVisible(bool visible)
+{
+    if (m_settingsWindowVisible == visible)
+        return;
+    m_settingsWindowVisible = visible;
+    emit settingsWindowChanged();
 }
 
 void AppSession::setAutoDownload(bool enabled)
@@ -1040,7 +1115,7 @@ bool AppSession::removeEntry(const QString &libraryPath)
     return true;
 }
 
-// ---- 设置页 ----
+// ---- 设置窗 ----
 
 void AppSession::installBackend(int row)
 {
@@ -1181,7 +1256,7 @@ void AppSession::testDtkConnection()
     m_dtkAdapter.testConnection();
 }
 
-void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsPage)
+void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsWindow)
 {
     const QString trimmed = path.trimmed();
     if (trimmed.isEmpty() || trimmed == libraryDirectory())
@@ -1193,7 +1268,7 @@ void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsPage)
     emit libraryDirectoryChanged();
     // 换目录不搬文件，这件事得说出来：不说，用户会以为旧目录里那批跟着过来了。
     const QString message = QStringLiteral("库目录换好了，媒体文件没有跟着搬。旧目录里的条目要在原地找。");
-    if (fromSettingsPage)
+    if (fromSettingsWindow)
         setSettingsNotice(message);
     else
         setNotice(message, QStringLiteral("accent"));

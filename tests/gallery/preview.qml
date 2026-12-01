@@ -1294,6 +1294,103 @@ TestCase {
         }
     }
 
+    Column {
+        id: ticket02Demos
+        x: -5000
+        y: 60
+        spacing: Theme.space3
+
+        // 设置窗外壳（v0.2 票 02）：左栏五类导航 + 右 pane 顶行。真窗住 app 层
+        //（SettingsWindow.qml，依赖 AppSession），进不了只链 UI 模块的样张；外壳用基础组件
+        // 拼，整体组合由真窗口验收兜（票 01 同款先例）。
+        Rectangle {
+            width: settingsChrome.implicitWidth + Theme.space4 * 2
+            height: settingsChrome.implicitHeight + Theme.space3 * 2
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+            radius: Theme.radiusSm
+
+            RowLayout {
+                id: settingsChrome
+
+                anchors.centerIn: parent
+                spacing: 0
+
+                Rectangle {
+                    Layout.preferredWidth: 176
+                    // Rectangle 没有隐式高，RowLayout 的高度账要自己报：nav 列高 + 上下边距。
+                    Layout.preferredHeight: settingsNavColumn.implicitHeight + Theme.space2 * 2
+                    color: Theme.canvasSubtle
+
+                    Rectangle {
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.right: parent.right
+                        width: Theme.borderWidth
+                        color: Theme.borderDefault
+                    }
+
+                    ColumnLayout {
+                        id: settingsNavColumn
+
+                        anchors.fill: parent
+                        anchors.margins: Theme.space2
+                        spacing: Theme.space1
+
+                        NavItem { Layout.fillWidth: true; text: "常规"; checked: true }
+                        NavItem { Layout.fillWidth: true; text: "yt-dlp" }
+                        NavItem { Layout.fillWidth: true; text: "抖音" }
+                        NavItem { Layout.fillWidth: true; text: "微信视频号" }
+                        NavItem { Layout.fillWidth: true; text: "dtk" }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.preferredWidth: 460
+                    Layout.margins: Theme.space5
+                    Layout.alignment: Qt.AlignTop
+                    spacing: Theme.space3
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.space3
+
+                        Text {
+                            text: "常规"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizePageTitle
+                            font.weight: Theme.fontWeightSemibold
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightPageTitle
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+
+                        Button {
+                            text: "检查后端更新"
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "库目录是媒体库唯一的事实来源：条目按统一命名存放在这里，旁边一个同主名的元数据文件。"
+                        color: Theme.fgMuted
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.weight: Theme.fontWeightRegular
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
+    }
+
     ListModel {
         id: tierModel
         ListElement { text: "1080p · 245 MB" }
@@ -1439,6 +1536,9 @@ TestCase {
             // v0.2 票 01：工具条左段新形状（粘贴按钮 + 勾选框）两态。
             grabItem(ticket01Demos, "ticket01-paste-entry-" + schemes[s].name + ".png")
 
+            // v0.2 票 02：设置窗外壳（左栏五类导航 + 右 pane 顶行）。
+            grabItem(ticket02Demos, "ticket02-settings-window-" + schemes[s].name + ".png")
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1458,12 +1558,13 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 44  // 每主题二十二张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 46  // 每主题二十三张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
-                           // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列
+                           // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
+                           // v0.2 票 02 设置窗外壳
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

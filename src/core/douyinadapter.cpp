@@ -19,12 +19,12 @@ namespace octograb {
 
 namespace {
 
-// 设置页是这两个目录的唯一编辑处，所以原因里指的是设置页而不是环境变量名：
+// 设置窗是这两个目录的唯一编辑处，所以原因里指的是设置窗而不是环境变量名：
 // 环境变量还在（OCTOGRAB_DOUYIN），但它是覆盖用的，不该出现在给用户看的那一句里。
 const QString kReasonNoDirectory =
-    QStringLiteral("还没指向 douyin-downloader 目录。到设置页选一个它的仓库根目录。");
+    QStringLiteral("还没指向 douyin-downloader 目录。到设置里选一个它的仓库根目录。");
 const QString kReasonNotStarted = QStringLiteral("douyin-downloader 没能启动。"
-                                                 "到设置页看它的状态卡缺什么，补齐再试一次。");
+                                                 "到设置里看它的状态卡缺什么，补齐再试一次。");
 const QString kReasonStagingFailed = QStringLiteral("临时区建不出来。清一清磁盘再试一次。");
 const QString kConfigFileName = QStringLiteral("config.yml");
 

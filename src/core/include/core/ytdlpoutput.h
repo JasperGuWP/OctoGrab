@@ -52,7 +52,7 @@ enum class FailureKind {
 FailureKind classifyFailure(QStringView backendOutput);
 
 // 两个动作各有一句翻译好的原因（ui.md：<出了什么>。<你可以怎么办>，两句封顶，禁贴 stderr）。
-// platform 影响"你可以怎么办"那半句：抖音的登录态在本应用里有入口（设置页的状态卡），
+// platform 影响"你可以怎么办"那半句：抖音的登录态在本应用里有入口（设置窗的状态卡），
 // 别的平台没有，那种情况下不给一个走不通的指引。
 QString resolveFailureReason(QStringView backendOutput, const QString &platform);
 QString downloadFailureReason(QStringView backendOutput, const QString &platform);

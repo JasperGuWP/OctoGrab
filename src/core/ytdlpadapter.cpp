@@ -17,7 +17,7 @@ namespace {
 // 后端自己说了什么进日志，不进界面——人工验收时看日志，用户看这一句。
 // "要登录态"与"内容不可见"分开翻译在 ytdlpoutput 里，那里是纯函数、能拿真实 stderr 测。
 const QString kReasonNotStarted =
-    QStringLiteral("yt-dlp 没能启动。到设置页检查它的可执行文件路径。");
+    QStringLiteral("yt-dlp 没能启动。到设置里检查它的可执行文件路径。");
 const QString kReasonProductMissing =
     QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
 

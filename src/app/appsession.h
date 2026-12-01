@@ -39,10 +39,10 @@ class AppSession : public QObject
     // 工具条下面那一行内联提示（v0.2 票 01 起住工具条下方）。ui.md：用户能就地修复的走内联，文案两句封顶。
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     // danger = 这句是失败、要用户动手；accent = 一句进展或确认（档位被可用性改掉那种）。
-    // 同一行文字两种颜色，所以色调单独一个属性，不靠 QML 猜内容——与设置页那句同一个分法。
+    // 同一行文字两种颜色，所以色调单独一个属性，不靠 QML 猜内容——与设置窗那句同一个分法。
     Q_PROPERTY(QString noticeTone READ noticeTone NOTIFY noticeChanged)
-    // 设置页顶上那一行内联提示。与 notice 分开：那是主屏工具条下面的，两页整窗替换，
-    // 混用会让主屏留下的一句话跑到设置页上来。
+    // 设置窗顶上那一行内联提示（v0.2 票 02 起住设置窗右 pane 顶行下方，跨分类可见）。
+    // 与 notice 分开：那是主屏工具条下面的，混用会让主屏留下的一句话跑到设置窗上来。
     Q_PROPERTY(QString settingsNotice READ settingsNotice NOTIFY settingsNoticeChanged)
     // accent = 一句进展/确认，severe = 这句是失败、要用户动手。同一行文字两种颜色，
     // 所以色调单独一个属性，不靠 QML 猜内容。
@@ -60,7 +60,7 @@ class AppSession : public QObject
     // 这一层只递，不判断"这是哪一种后端"。
     Q_PROPERTY(QStringList mediaTypeReasons READ mediaTypeReasons NOTIFY tierSupportChanged)
     Q_PROPERTY(QStringList qualityReasons READ qualityReasons NOTIFY tierSupportChanged)
-    // 设置页那一节「默认档位」：持久化的偏好，工具条的初值取自它。
+    // 设置窗那一节「默认档位」：持久化的偏好，工具条的初值取自它。
     // 它不按可用性灰：默认值是对"下次粘进来的随便什么链接"说的，那时还没有路由上下文。
     Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex NOTIFY defaultTierChanged)
     Q_PROPERTY(int defaultQualityTierIndex READ defaultQualityTierIndex NOTIFY defaultTierChanged)
@@ -68,7 +68,7 @@ class AppSession : public QObject
     // ---- 格式选择（票 22，ADR-0014）----
     //
     // 工具条「格式」盒子的两维选择与盒面摘要。与档位不同：没有「默认 vs 当前」两份——
-    // 工具条是唯一入口，选择本身即默认（持久化），设置页不另设入口。
+    // 工具条是唯一入口，选择本身即默认（持久化），设置窗不另设入口。
     // 可用性两条原因：类型=音频（会话自己的选择）与 ffmpeg 缺失（服务层给），
     // 灰掉时盒子点不开，tooltip 说原因（照档位灰掉项的先例）。
     Q_PROPERTY(QStringList formatContainerLabels READ formatContainerLabels CONSTANT)
@@ -129,7 +129,17 @@ class AppSession : public QObject
     // 窗口搜索框的词：过滤本批（标题 / 作者），勾选跨过滤保留。新批换旧批时清空。
     Q_PROPERTY(QString batchSearchText READ batchSearchText NOTIFY batchSearchTextChanged)
 
-    // ---- 设置页（票 07）----
+    // ---- 设置窗（v0.2 票 02）----
+    //
+    // 显隐与分类选中态住这一层（照解析窗的分工：QML 只画与转发）。关即藏：窗体常驻，
+    // 关闭只把显隐设假，分类选中态与未提交输入留在窗体里。不持久化：尺寸、位置、
+    // 选中态跨重启都回默认（注册表零新增）。
+
+    Q_PROPERTY(bool settingsWindowVisible READ settingsWindowVisible NOTIFY settingsWindowChanged)
+    Q_PROPERTY(int settingsCategoryIndex READ settingsCategoryIndex NOTIFY settingsWindowChanged)
+    Q_PROPERTY(QStringList settingsCategoryLabels READ settingsCategoryLabels CONSTANT)
+
+    // ---- 设置（票 07；v0.2 票 02 起住设置窗）----
 
     Q_PROPERTY(QAbstractItemModel *backendCards READ backendCards CONSTANT)
     // 生效的那个 yt-dlp：设置项 → 环境变量 → 托管副本 → PATH，第一个非空的赢。
@@ -203,6 +213,10 @@ public:
     QString resolveChipTone() const;
     QString batchSearchText() const;
 
+    bool settingsWindowVisible() const;
+    int settingsCategoryIndex() const;
+    QStringList settingsCategoryLabels() const;
+
     QAbstractItemModel *backendCards();
     QString ytdlpPath() const;
     bool ytdlpReady() const;
@@ -244,6 +258,14 @@ public:
     Q_INVOKABLE void hideResolveWindow();
     Q_INVOKABLE void reopenResolveWindow();
 
+    // 设置窗的显隐（v0.2 票 02）。齿轮 / Ctrl+, 走 showSettingsWindow：幂等开 + 置前，
+    // 分类不动（非模态下「可见但被压底」该捞上来，不是藏掉）。showSettingsCategory 是
+    // 代理芯片的深链：切到指定分类再开 + 置前（骨架 7 的承诺，滚动定位退役）。
+    Q_INVOKABLE void showSettingsWindow();
+    Q_INVOKABLE void showSettingsCategory(const QString &key);
+    Q_INVOKABLE void hideSettingsWindow();
+    Q_INVOKABLE void setSettingsCategoryIndex(int index);
+
     // 工具条上「解析后自动下载」那颗勾选框（票 16）。即时生效、不会失败，所以是个简单开关；
     // 改完立刻持久化，重启后记住上次的选择。
     Q_INVOKABLE void setAutoDownload(bool enabled);
@@ -256,7 +278,7 @@ public:
     // 灰掉的盒子递上来会被拒绝（与档位同一条理由）。
     Q_INVOKABLE void setFormatContainer(int index);
     Q_INVOKABLE void setFormatCodec(int index);
-    // 设置页那一节「默认档位」。改完立刻也在工具条上生效：用户改完看不到工具条跟着动，
+    // 设置窗那一节「默认档位」。改完立刻也在工具条上生效：用户改完看不到工具条跟着动，
     // 会以为没存上。当前上下文兑现不了它时，可用性重算会把它改回来并说明原因。
     Q_INVOKABLE void setDefaultMediaType(int index);
     Q_INVOKABLE void setDefaultQualityTier(int index);
@@ -276,7 +298,7 @@ public:
     // 模型可能重排，行号会指错人。删不掉时返回 false 并在 notice 里说一句。
     Q_INVOKABLE bool removeEntry(const QString &libraryPath);
 
-    // ---- 设置页的动作 ----
+    // ---- 设置窗的动作 ----
 
     // row 一律是状态卡模型里的行号，认后端靠它换出来的 BackendId，不把 id 穿过 QML 边界。
     Q_INVOKABLE void installBackend(int row);
@@ -290,9 +312,9 @@ public:
     Q_INVOKABLE void setDtkAddress(const QString &address);
     Q_INVOKABLE void setDtkApiKey(const QString &apiKey);
     Q_INVOKABLE void testDtkConnection();
-    // fromSettingsPage 只决定「文件没跟着搬」那句提示说给哪个面：设置页改的留在设置页，
+    // fromSettingsWindow 只决定「文件没跟着搬」那句提示说给哪个面：设置窗改的留在设置窗，
     // 工具条 / 解析窗改的走主窗 notice——改目录时用户站在哪个面，话就说给哪个面。
-    Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsPage);
+    Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsWindow);
     Q_INVOKABLE void setThemeMode(int mode);
     Q_INVOKABLE void setRouteDefault(int row, int choice);
     Q_INVOKABLE void acceptProvisioningOffer();
@@ -330,6 +352,12 @@ signals:
     // 置前是单独一个动作：结果到达时无条件执行（票 18 取代票 15 的滚动），芯片点击也走它。
     void resolveWindowRaiseRequested();
     void batchSearchTextChanged();
+    // 设置窗显隐与分类选中态共用的通知（理由同 resolveWindowChanged：它们在开关窗 /
+    // 深链边界上一起变，拆两个信号只会让 QML 绑两遍同一件事）。
+    void settingsWindowChanged();
+    // 把设置窗置前（raise + requestActivate）。显隐由 settingsWindowVisible 驱动，
+    // 置前是单独一个动作：齿轮 / Ctrl+, / 芯片深链都走它。
+    void settingsWindowRaiseRequested();
     void backendsChanged();
     void libraryDirectoryChanged();
     void themeModeChanged();
@@ -350,6 +378,7 @@ private:
     // 收下之后的统一收尾：领走行移回主列表、标排队、行全被领走时藏窗。
     void enqueueAccepted(const QList<DownloadRequest> &accepted);
     void setResolveWindowVisible(bool visible);
+    void setSettingsWindowVisible(bool visible);
     void setNotice(const QString &notice, const QString &tone = QStringLiteral("danger"));
     void setSettingsNotice(const QString &notice);
     void setSettingsWarning(const QString &notice);
@@ -427,7 +456,7 @@ private:
     QProcess *m_versionProbe = nullptr;
     QString m_notice;
     QString m_settingsNotice;
-    // 上一次代理启动失败时顶上去的那句。记着它才分得清"设置页顶上这句是代理的失败原因"
+    // 上一次代理启动失败时顶上去的那句。记着它才分得清"设置窗顶上这句是代理的失败原因"
     // 与"别的操作留下的提示"，后者不该被代理的重试成功清掉。
     QString m_proxyFailureNotice;
     QString m_settingsNoticeTone = QStringLiteral("accent");
@@ -446,7 +475,12 @@ private:
     QString m_resolveUrlText;
     QString m_batchSearchText;
 
-    // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置页那一节），
+    // ---- 设置窗的状态（v0.2 票 02）----
+    bool m_settingsWindowVisible = false;
+    // 左栏分类的下标，0 = 常规。深链认 key 不认下标（翻译表在 .cpp），重排不会指错类。
+    int m_settingsCategoryIndex = 0;
+
+    // 档位（票 06）。两个值刻意分开：默认档位是持久化的偏好（设置窗那一节），
     // 当前选择是这一次会话的、会被可用性改掉的那一个。解析到 douyin 这类后端时，
     // 灰掉的档要改到能用的档上，而偏好不动——否则用户为一条抖音链接改一次档，
     // 下次粘 YouTube 链接就发现偏好被悄悄改了。

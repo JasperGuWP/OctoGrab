@@ -197,7 +197,7 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
 // 所以指引不是「去登录」而是「换回那个后端」。
 //
 // 直投之后这一条分支仍然可达（票 17，ADR-0010）：抖音链接默认不再经过 yt-dlp，
-// 但用户可以把行上「出处」那一格覆盖成 yt-dlp、或在设置页把路由默认表改过去——
+// 但用户可以把行上「出处」那一格覆盖成 yt-dlp、或在设置窗把路由默认表改过去——
 // 那是逃生门，也是平台门禁松动时的恢复口。走到这里就说明那条门当时没走通。
 QString loginRequiredReason(const QString &platform)
 {
@@ -389,7 +389,7 @@ QString productMissingReason(QStringView backendOutput)
     if (backendOutput.toString().toLower().contains(
             QLatin1StringView{"merging of multiple formats but ffmpeg is not installed"}))
         return QStringLiteral("这台机器上没有 ffmpeg，多流视频合不起来。"
-                              "到设置页看 ffmpeg 的供给状态，供给完成后再试一次。");
+                              "到设置里看 ffmpeg 的供给状态，供给完成后再试一次。");
     return QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
 }
 

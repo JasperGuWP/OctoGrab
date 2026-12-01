@@ -36,6 +36,8 @@ qt_add_qml_module(octograb_ui
         TabButton.qml
         TextField.qml
         ToolTip.qml
+        # v0.2 票 02 建 NavItem（设置窗左栏竖向导航行：持久选中态，基础层新形状）。
+        NavItem.qml
         # 领域层（ui.md 组件归属表）：票 02 首建前三个，票 03 建 EmptyState 并扩展 EntryRow，
         # 票 04 扩展 ProvenanceBadge（出处那一格未入库时可点、就地展开覆盖下拉），
         # 票 05 建 SelectionBar（批量勾选的全选与操作条）并给 EntryRow 加勾选框、

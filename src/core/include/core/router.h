@@ -24,7 +24,7 @@ public:
     BackendId backendForPlatform(const QString &platform) const;
 
     // 认不出的平台返回 false、表不变：凭空造一个键等于往表里添一条永远查不到的行，
-    // 而设置页显示的路由表就会多出一行假平台。
+    // 而设置窗显示的路由表就会多出一行假平台。
     bool setDefaultBackend(const QString &platform, BackendId backend);
 
 private:

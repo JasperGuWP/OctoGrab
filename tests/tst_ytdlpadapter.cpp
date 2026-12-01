@@ -357,7 +357,7 @@ void TstYtDlpAdapter::missingProductBlamesFfmpegOnlyWhenTheMergeWarningIsThere()
         QStringLiteral("WARNING: You have requested merging of multiple formats but ffmpeg is not "
                        "installed. The formats won't be merged"));
     QVERIFY(reason.contains(QStringLiteral("ffmpeg")));
-    QVERIFY(reason.contains(QStringLiteral("设置页")));
+    QVERIFY(reason.contains(QStringLiteral("设置里")));
     // 两句封顶：<出了什么>。<你可以怎么办>。（ui.md）
     QCOMPARE(reason.count(u'。'), 2);
 
@@ -393,7 +393,7 @@ void TstYtDlpAdapter::resolveArgumentsAskForTheWholeCollection()
 // 在本机实测到的 yt-dlp 原文，不是拼出来的。
 //
 // 抖音那一句的出路在票 17 改过：直投之后抖音链接默认不再经过 yt-dlp，走到这里说明用户
-// 手动把行上出处覆盖成了 yt-dlp、或在设置页把路由默认表改了过去。所以指引不是「去设置页
+// 手动把行上出处覆盖成了 yt-dlp、或在设置窗把路由默认表改了过去。所以指引不是「去设置里
 // 登录」（那份登录态在抖音那侧，yt-dlp 拿不到），而是「把出处换回 douyin-downloader」。
 void TstYtDlpAdapter::loginRequirementIsNotReportedAsInvisibleContent()
 {

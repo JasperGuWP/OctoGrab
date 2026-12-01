@@ -80,7 +80,7 @@ QString composeSummary(const DouyinEnvironment &environment)
         parts << QStringLiteral("有缺失项，照着下面的命令补");
 
     // 句号不能写 QLatin1Char('。')：QLatin1Char 只收单字节 Latin-1，多字节字符字面量
-    // 截出来是一个垃圾字节，设置页上显示成方框。
+    // 截出来是一个垃圾字节，设置窗上显示成方框。
     return parts.join(QStringLiteral("，")) + QStringLiteral("。");
 }
 
@@ -448,7 +448,7 @@ QString cookieLoginBatchScript(const QString &douyinDirectory, const QString &py
     // 上游按相对路径找它自己的 config/cookies.json 与模块，所以第一件事是切到仓库根。
     //
     // 全文保持 ASCII：cmd.exe 按 OEM 代码页解析 .bat，UTF-8 中文行即使先 chcp 65001 也会被
-    // 它按错行边界、把半句中文当命令执行（实测）。中文的分步说明改由设置页那句通知给
+    // 它按错行边界、把半句中文当命令执行（实测）。中文的分步说明改由设置窗那句通知给
     // （appsession.startDouyinCookieLogin），终端里只留 ASCII 的硬步骤。
     //
     // 上游的 cookie_fetcher 开浏览器后阻塞在 input()：登录完必须回这个终端按一次回车才写
@@ -543,7 +543,7 @@ QString startCookieLogin(const QString &douyinDirectory, const QString &pythonEx
     process->setArguments({QStringLiteral("/c"), QDir::toNativeSeparators(scriptPath)});
 
     // 窗口关掉之前这个进程一直活着，所以不能在启动后立刻删它；
-    // 也不挂在任何对象下——它比设置页活得久。
+    // 也不挂在任何对象下——它比设置窗活得久。
     QObject::connect(process,
                      &QProcess::finished,
                      process,

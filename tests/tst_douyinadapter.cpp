@@ -476,8 +476,8 @@ void TstDouyinAdapter::missingDirectoryFailsWithoutStartingAProcess()
     QCOMPARE(reported.platform, kDouyinPlatform);
     QCOMPARE(reported.contentId, kDouyinContentId);
     // 原因是「怎么办」而不是「哪出错了」：得指出那个能改的地方，用户才改得动。
-    // 票 07 之后那是设置页，不再是环境变量名——环境变量还在，但它是覆盖用的。
-    QVERIFY(reported.reason.contains(QStringLiteral("设置页")));
+    // 票 07 之后那是设置窗，不再是环境变量名——环境变量还在，但它是覆盖用的。
+    QVERIFY(reported.reason.contains(QStringLiteral("设置里")));
     // 临时区里连一个子目录都不该建出来。
     QCOMPARE(QDir(staging.path()).entryList(QDir::Dirs | QDir::NoDotAndDotDot).size(), 0);
 }

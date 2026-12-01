@@ -309,7 +309,7 @@ void WeChatAdapter::start()
 
     if (m_executablePath.isEmpty() || !QFileInfo::exists(m_executablePath)) {
         setState(ProxyState::Failed,
-                 QStringLiteral("微信后端还没装好。到设置页它的状态卡上点「下载」。"));
+                 QStringLiteral("微信后端还没装好。到设置里它的状态卡上点「下载」。"));
         return;
     }
     if (!QDir().mkpath(m_runtimeDirectory) || !QDir().mkpath(m_stagingDirectory)) {
@@ -381,7 +381,7 @@ void WeChatAdapter::start()
                 if (generation != m_requestGeneration || error != QProcess::FailedToStart)
                     return;
                 qWarning() << "微信后端起不来:" << process->program() << process->errorString();
-                failStart(QStringLiteral("微信后端起不来。到设置页看它的状态卡，然后再试一次。"));
+                failStart(QStringLiteral("微信后端起不来。到设置里看它的状态卡，然后再试一次。"));
             });
 
     // 上一个进程还在（比如刚点过停止）就先收掉，别留两个抢同一个端口。
@@ -508,7 +508,7 @@ void WeChatAdapter::tick()
             return;
         }
         if (m_certificate.pem.isEmpty()) {
-            failStart(QStringLiteral("拿不到要安装的根证书。到设置页重新检测一次，然后再试。"));
+            failStart(QStringLiteral("拿不到要安装的根证书。到设置里重新检测一次，然后再试。"));
             return;
         }
         installCertificate(m_certificate.pem);

@@ -33,6 +33,13 @@ TestCase {
     MenuItem { id: menuItemChecked; text: "yt-dlp"; checkable: true; checked: true }
     MenuItem { id: menuItemDisabled; text: "wx_channels_download"; enabled: false }
 
+    // v0.2 票 02：NavItem（设置窗左栏竖向导航行）。持久选中是基础层新形状，
+    // treatment 照 MenuItem checked：accentMuted 底 + accentFg 半粗。
+    // 摆 y=800 空区横向排开：悬停门要真鼠标逐格移上去（真控件 hovered 只读）。
+    NavItem { id: navItemRest; text: "常规"; x: 0; y: 800; width: 160; property int clicks: 0; onClicked: clicks++ }
+    NavItem { id: navItemChecked; text: "yt-dlp"; x: 170; y: 800; width: 160; checked: true; property int clicks: 0; onClicked: clicks++ }
+    NavItem { id: navItemDisabled; text: "dtk"; x: 340; y: 800; width: 160; enabled: false }
+
     // 对话框进出 Transition 的断言对象：slow 档不许再当死 token（只有定义与断言、零控件用）。
     Dialog { id: dialogDemo; title: "删除这条？" }
 
@@ -601,6 +608,64 @@ TestCase {
         // 命中区下限 24：菜单项比它矮就点不准。
         verify(menuItemRest.implicitHeight >= Theme.hitAreaIcon,
                "菜单项高 " + menuItemRest.implicitHeight + " < " + Theme.hitAreaIcon)
+    }
+
+    // 设置窗左栏导航行（v0.2 票 02）：选中照 MenuItem checked 的 treatment，
+    // 悬停/按下走既有叠加层淡入，行高 32、文字左对齐。
+    function test_nav_item_states() {
+        // 选中项的底是 accent.muted，静置项透明：左栏当前选的是哪一类要一眼看得出。
+        verify(Qt.colorEqual(navItemChecked.background.color, Theme.accentMuted))
+        compare(navItemRest.background.color.a, 0, "静置的导航行不许有底")
+        compare(navItemRest.background.radius, Theme.radiusSm)
+        compare(navItemRest.background.overlay.opacity, 0)
+
+        // 选中文字 accent.fg + 半粗（中文不用 700），静置 fg.default。
+        verify(Qt.colorEqual(navItemChecked.contentItem.color, Theme.accentFg))
+        compare(navItemChecked.font.weight, Theme.fontWeightSemibold)
+        verify(Qt.colorEqual(navItemRest.contentItem.color, Theme.fgDefault))
+        compare(navItemRest.font.weight, Theme.fontWeightRegular)
+        compare(navItemRest.contentItem.horizontalAlignment, Text.AlignLeft)
+
+        // 按下用按钮那套 invisible 叠加色，淡入不许硬切（与 MenuItem 同源）。
+        navItemRest.down = true
+        compare(navItemRest.background.overlay.opacity, 0, "按下必须淡入，不许硬切")
+        tryVerify(function () { return navItemRest.background.overlay.opacity === 1 })
+        verify(Qt.colorEqual(navItemRest.background.overlay.color, Theme.buttonInvisibleBgActive))
+        navItemRest.down = false
+        tryVerify(function () { return navItemRest.background.overlay.opacity === 0 })
+
+        // 选中项不叠悬停底（同 TabButton 的理由）：它已经有持久底与 accent 字色。
+        compare(navItemChecked.background.overlay.opacity, 0)
+
+        verify(Qt.colorEqual(navItemDisabled.contentItem.color, Theme.fgDisabled))
+
+        // 行高是控件高度档 32；焦点环跟底走，静置不显。
+        compare(navItemRest.implicitHeight, Theme.controlHeight)
+        compare(navItemRest.background.ring.opacity, 0)
+
+        // 焦点环跟底走：Tab 聚焦亮环（NavItem 把 visualFocus 绑给 ControlSurface.focused）。
+        navItemRest.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return navItemRest.background.ring.opacity === 1 })
+        navItemRest.focus = false
+        tryVerify(function () { return navItemRest.background.ring.opacity === 0 })
+
+        // 选中以 clicked 递出：鼠标点一下计数（键盘那路见下注）。
+        mouseClick(navItemRest, 80, 16)
+        compare(navItemRest.clicks, 1)
+        // 键盘路（Tab 聚焦 + Space/Enter 选中）在本机 QTest 里验不了：keyClick 对
+        // QQuickItem 递任何键都 qasciikey ASSERT（Qt 6.8 Windows 平台限制，票 18 Ctrl+F
+        // 同款代价）。焦点环那半上面已钉；Space/Enter 选中由真窗口 SendInput 验收兜。
+        navItemRest.focus = false
+
+        // 悬停门真鼠标验：静置行悬停淡入 invisible 悬停色；选中行不叠悬停底。
+        mouseMove(navItemRest, 80, 16)
+        tryVerify(function () { return navItemRest.background.overlay.opacity === 1 })
+        verify(Qt.colorEqual(navItemRest.background.overlay.color, Theme.buttonInvisibleBgHover))
+        mouseMove(navItemChecked, 80, 16)
+        wait(250)
+        compare(navItemChecked.background.overlay.opacity, 0, "选中项不许再叠悬停底")
+        tryVerify(function () { return navItemRest.background.overlay.opacity === 0 })
+        mouseMove(testCase, 700, 900)
     }
 
     // 按压只缩 contentItem 与 background 两个子项：Control 自身 scale 必须恒为 1。

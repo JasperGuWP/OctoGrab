@@ -199,10 +199,10 @@ TierSupport qualitySupport(QualityTier quality)
 QString failureReason(const QString &errorCode, int httpStatus)
 {
     if (httpStatus == 0)
-        return QStringLiteral("连不上 dtk 服务。确认它在运行，设置页里的地址正确。");
+        return QStringLiteral("连不上 dtk 服务。确认它在运行，设置里的地址正确。");
 
     if (errorCode == QLatin1StringView{"UNAUTHENTICATED"})
-        return QStringLiteral("dtk 服务不认这个 API key。到设置页核对 key 再试一次。");
+        return QStringLiteral("dtk 服务不认这个 API key。到设置里核对 key 再试一次。");
     if (errorCode == QLatin1StringView{"FORBIDDEN"})
         return QStringLiteral("这个 API key 权限不够。到 dtk 控制台给它补上权限。");
     if (errorCode == QLatin1StringView{"NOT_FOUND"})
@@ -223,7 +223,7 @@ QString failureReason(const QString &errorCode, int httpStatus)
         return QStringLiteral("dtk 上的任务已过期。再解析一次。");
 
     if (httpStatus == 401)
-        return QStringLiteral("dtk 服务不认这个 API key。到设置页核对 key 再试一次。");
+        return QStringLiteral("dtk 服务不认这个 API key。到设置里核对 key 再试一次。");
     if (httpStatus == 403)
         return QStringLiteral("这个 API key 权限不够。到 dtk 控制台给它补上权限。");
     if (httpStatus == 404)
@@ -244,7 +244,7 @@ QString downloadStateFailureReason(const QString &state)
 
 QString notConfiguredReason()
 {
-    return QStringLiteral("还没配置 dtk 服务地址。到设置页填上地址再试一次。");
+    return QStringLiteral("还没配置 dtk 服务地址。到设置里填上地址再试一次。");
 }
 
 QString imageAlbumReason()

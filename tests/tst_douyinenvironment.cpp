@@ -194,7 +194,7 @@ void TstDouyinEnvironment::completeDirectoryReportsUsableEnvironment()
     QVERIFY(environment.requiredPackages.contains(QStringLiteral("pyyaml")));
     QVERIFY(environment.probePending);
     // 总述要以真句号收尾：句尾曾用 QLatin1Char('。')，多字节字符字面量截出的垃圾字节
-    // 在设置页上显示成一个方框，而手动赋 summary 的测试看不见它。
+    // 在设置窗上显示成一个方框，而手动赋 summary 的测试看不见它。
     QVERIFY(environment.summary.endsWith(QStringLiteral("。")));
 
     for (const QString &item : {QStringLiteral("run.py"), QStringLiteral("Python 解释器")}) {
@@ -354,7 +354,7 @@ void TstDouyinEnvironment::probeInterpretationReportsFailureWithoutJson()
 }
 
 // 探针脚本与它的解释器要一起验：真起一个 python 跑仓库里那份脚本，输出再喂回纯函数。
-// 这样"脚本里的引号写错了"会在测试里红，而不是在用户的设置页上显示成"检测失败"。
+// 这样"脚本里的引号写错了"会在测试里红，而不是在用户的设置窗上显示成"检测失败"。
 void TstDouyinEnvironment::probeScriptRunByRealPythonProducesUsableResult()
 {
     const QString python = QStandardPaths::findExecutable(QStringLiteral("python"));

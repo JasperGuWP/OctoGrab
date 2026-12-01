@@ -7,7 +7,7 @@ import QtQuick
 QtObject {
     // ---- 主题 ----
 
-    // 跟随系统 colorScheme；设置页要覆盖时直接给 Qt.styleHints.colorScheme 赋值（Qt 6.8 起可写）。
+    // 跟随系统 colorScheme；设置窗要覆盖时直接给 Qt.styleHints.colorScheme 赋值（Qt 6.8 起可写）。
     // 该属性带 NOTIFY，所以下面每个 token 都是活绑定：切主题不用重启窗口。
     readonly property bool dark: Qt.styleHints.colorScheme === Qt.ColorScheme.Dark
 

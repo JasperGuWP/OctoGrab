@@ -52,7 +52,7 @@ public:
     // 完成事件里带的是这次 run 的**全部**视频产物，每条配它自己从 _data.json 读出来的元数据。
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
-    // 用户在设置页换了自备目录、或那边刚建好 venv 时换掉这两个值。
+    // 用户在设置窗换了自备目录、或那边刚建好 venv 时换掉这两个值。
     // 目录与解释器要一起换：解释器是按目录推出来的（.venv 在里面），只换一个就会跑错 Python。
     void setEnvironment(const QString &douyinDirectory, const QString &pythonExecutable);
     const QString &douyinDirectory() const;

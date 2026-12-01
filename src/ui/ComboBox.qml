@@ -143,7 +143,7 @@ Basic.ComboBox {
     }
 
     popup: T.Popup {
-        // 贴不下就翻到控件上面去：设置页最后一节的下拉贴着窗口底边，
+        // 贴不下就翻到控件上面去：设置窗最后一节的下拉贴着窗口底边，
         // 不翻的话弹层被裁成一条，一项都点不到（路由默认表最后一行同一个坑）。
         // 窗口还没建好时 mapToItem 没有目标，那时照原样贴下面。
         readonly property real controlBottomInWindow: control.Window

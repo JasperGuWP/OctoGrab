@@ -9,7 +9,7 @@ import QtQuick.Window
 // （换目录… / 打开库目录）。四次反馈的账：纯路径静置与只读文本无异→加箭头改下拉；
 // 透明底加箭头仍不够明显→盒子照 ComboBox 的标准底；弹层与旁边两颗下拉的弹层
 // 样式/动画/默认聚焦不一致→弹层照 ComboBox 弹层的契约（见下方 Menu 实例）。
-// 换目录走与设置页同一个 FolderDialog 语义，改同一份全局状态（QSettings library/directory）；
+// 换目录走与设置窗同一个 FolderDialog 语义，改同一份全局状态（QSettings library/directory）；
 // 主窗与解析窗各摆一份，镜像关系与类型/档位两颗下拉相同（ADR-0011 的「只读」条款随票 19 修订）。
 //
 // session 用 var：OctoGrab.UI 不 import 应用模块（方向反了会成环），与 ResolveWindow 同一个分工。
@@ -117,7 +117,7 @@ T.AbstractButton {
             leftPadding: Theme.space3
             rightPadding: Theme.space3
             onTriggered: {
-                // 已经指着某个目录就从那里开始选（与设置页 douyin 卡同一个做法）。
+                // 已经指着某个目录就从那里开始选（与设置窗 douyin 卡同一个做法）。
                 if (control.session && control.session.libraryDirectory.length > 0)
                     folderDialog.currentFolder = "file:///" + control.session.libraryDirectory.replace(/\\/g, "/")
                 folderDialog.open()
@@ -137,7 +137,7 @@ T.AbstractButton {
 
         onAccepted: {
             // 目录 URL 恒以 / 结尾，去掉尾斜杠再交给会话，避免与已存路径比出假差异
-            // （与设置页那个 FolderDialog 同一条处理）。
+            // （与设置窗那个 FolderDialog 同一条处理）。
             const path = selectedFolder.toString().replace(/^file:\/*/, "").replace(/\/+$/, "")
             if (control.session)
                 control.session.setLibraryDirectory(path, false)

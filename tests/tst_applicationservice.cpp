@@ -1552,7 +1552,7 @@ void TstApplicationService::routeDefaultChangeAppliesToTheNextPaste()
     QCOMPARE(ingested.provenance->watermarkFree, false);
 }
 
-// 表只接受认得出名字的平台：凭空造一个键，设置页上就会多出一行永远查不到的假平台。
+// 表只接受认得出名字的平台：凭空造一个键，设置窗上就会多出一行永远查不到的假平台。
 void TstApplicationService::routeDefaultForAnUnknownPlatformIsRejected()
 {
     DouyinSeam seam;

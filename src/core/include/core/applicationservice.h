@@ -39,7 +39,7 @@ public:
     // 它没有"解析 URL / 下载条目"这两个动作，所以进不了上面那个接口，也不参与路由：
     // 视频号没有 URL 入口，粘进来的链接一条也不会分派给它。服务层从它这儿只收一件事——
     // 临时区里出现了一个写完的产物，收到就入库（规范命名 + sidecar + 哈希去重键）。
-    // 代理的起停与状态不经过服务层，那是设置页与工具条直接问适配器的事。
+    // 代理的起停与状态不经过服务层，那是设置窗与工具条直接问适配器的事。
     void addWeChatAdapter(WeChatAdapter *adapter);
 
     const MediaLibrary &library() const;
@@ -58,7 +58,7 @@ public:
     // 重算能走哪些后端，之后的每一次解析也按新表走。
     bool setRouteDefault(const QString &platform, BackendId backend);
 
-    // 现在这个平台的默认后端是谁。设置页的路由表要显示它，持久化也要按平台存。
+    // 现在这个平台的默认后端是谁。设置窗的路由表要显示它，持久化也要按平台存。
     BackendId routeDefault(const QString &platform) const;
 
     // 路由表编辑器要的候选：接得了这个平台的后端，按注册顺序。
@@ -82,7 +82,7 @@ public:
     // 换完立刻按新目录重建索引，所以界面上看到的库会整个换掉。
     void setLibraryDirectory(const QString &directory);
 
-    // 适配器背后的可执行文件与自备目录换了（设置页改的、或供给刚装好）。
+    // 适配器背后的可执行文件与自备目录换了（设置窗改的、或供给刚装好）。
     // 路由与"哪个后端能用"随之变，所以要重算已经解析出来的那些条目。
     void backendsChanged();
 

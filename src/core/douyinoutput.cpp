@@ -188,7 +188,7 @@ QStringList downloadArguments(const QString &douyinDirectory, const QString &con
 
 QString failureReason(QStringView backendOutput)
 {
-    // 登录态不可用要指向修复入口（spec 故事 32）。入口是设置页 douyin-downloader 状态卡上的
+    // 登录态不可用要指向修复入口（spec 故事 32）。入口是设置窗 douyin-downloader 状态卡上的
     // 「登录 / 刷新 cookie」：它拉起的正是上游自己的 cookie 获取工具，所以这条指引是真的能走通的，
     // 不像"刷一下 cookie 再试"那样把活儿丢回给用户自己想。
     //
@@ -199,7 +199,7 @@ QString failureReason(QStringView backendOutput)
         || backendOutput.contains(u"获取用户信息失败")
         || backendOutput.contains(u"Cookies may be invalid or incomplete"))
         return QStringLiteral("douyin-downloader 的登录态缺失或已过期。"
-                              "到设置页它的状态卡上点「登录 / 刷新 cookie」，再重试。");
+                              "到设置里它的状态卡上点「登录 / 刷新 cookie」，再重试。");
 
     // 单条视频链接的 aweme/detail 自 2026-09-14 起被 ArgusSecurityPlugin 门禁，而签名组件
     // page_bridge 只存在于上游桌面版、CLI 恒为 None，被门禁后落回 aiohttp 恒 403

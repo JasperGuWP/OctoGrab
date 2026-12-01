@@ -34,7 +34,7 @@ class DtkAdapter : public BackendAdapter
 {
     Q_OBJECT
 public:
-    // 地址与 key 由设置页给（QSettings 明文）；地址空是合法状态（还没配），动作可读失败。
+    // 地址与 key 由设置窗给（QSettings 明文）；地址空是合法状态（还没配），动作可读失败。
     // 轮询间隔与两个超时留给测试注短值（照 MediaTranscoder 先例）。
     DtkAdapter(QString baseUrl,
                QString apiKey,
@@ -58,10 +58,10 @@ public:
     void resolve(const QUrl &url) override;
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
-    // 设置页改了地址 / key 时换掉。在飞的请求用的是发起那一刻的配置快照，不受影响。
+    // 设置窗改了地址 / key 时换掉。在飞的请求用的是发起那一刻的配置快照，不受影响。
     void setConfiguration(const QString &baseUrl, const QString &apiKey);
 
-    // 设置页「测试连接」：拿当前 key 打 GET /system/status，如实报连通/鉴权/版本。
+    // 设置窗「测试连接」：拿当前 key 打 GET /system/status，如实报连通/鉴权/版本。
     // 结果由 connectionTested 送达（ok + 一句可直接显示的话）。
     void testConnection();
 
@@ -97,7 +97,7 @@ private:
     QUrl apiUrl(const Config &config, const QString &path) const;
 
     // 解析链的各步。配置快照存在 job 里（发起那一刻的 m_config），各步读它，
-    // 于是设置页中途改地址/key 不会混进在飞的这一次。job 同时是所有连接的 context。
+    // 于是设置窗中途改地址/key 不会混进在飞的这一次。job 同时是所有连接的 context。
     void identifyLink(ResolveJob *job);
     // 数据端点共用的一步：postBody 空 = GET、非空 = POST；wait=30，202 回落 pollTask，
     // 成功把 data 交 onDone，失败整次解析失败。expandShortLink/fetchVideo/fetchPostsPage 共用。

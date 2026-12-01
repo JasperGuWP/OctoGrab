@@ -10,7 +10,7 @@ import QtQuick.Templates as T
 // 行全被下载领走时自动藏（显隐状态机在 AppSession，这里只画与转发）。
 //
 // session 用 var 而不是 AppSession：OctoGrab.UI 不 import 应用模块（方向反了会成环），
-// 绑定走动态查找。与 SettingsPage 的 property AppSession session 是同一个分工的两种写法。
+// 绑定走动态查找。与 SettingsWindow 的 property AppSession session 是同一个分工的两种写法。
 Window {
     id: resolveWindow
 

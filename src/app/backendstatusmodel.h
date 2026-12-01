@@ -39,7 +39,7 @@ struct DtkCardStatus {
 };
 
 // 代理状态 → 界面用的 key、文案与配色档。
-// 工具条上那颗常驻芯片与设置页的状态卡共用这一份：两边各写一张表，
+// 工具条上那颗常驻芯片与设置窗的状态卡共用这一份：两边各写一张表，
 // 迟早会一个说"运行中"、另一个说"代理已启动"。
 struct ProxyText {
     QString key;    // stopped / starting / running / failed
@@ -48,7 +48,7 @@ struct ProxyText {
 };
 ProxyText proxyTextFor(ProxyState state);
 
-// 设置页一张状态卡上会出现的全部内容。
+// 设置窗一张状态卡上会出现的全部内容。
 //
 // 三个后端的版本与可用性来自完全不同的地方：yt-dlp 与微信后端是托管副本，版本来自安装清单；
 // douyin-downloader 是用户自备，版本从上游的 pyproject.toml 读，可用性是环境检测的结论。

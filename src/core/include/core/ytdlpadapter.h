@@ -31,7 +31,7 @@ public:
     void resolve(const QUrl &url) override;
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
-    // 供给刚装好一份托管副本、或用户在设置页改了路径时换掉它。
+    // 供给刚装好一份托管副本、或用户在设置窗改了路径时换掉它。
     // 已经起来的进程不受影响（它们的程序名早就传给了系统），改的是下一次起哪个。
     void setExecutablePath(const QString &executablePath);
     const QString &executablePath() const;
