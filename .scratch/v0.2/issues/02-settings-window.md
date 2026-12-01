@@ -9,7 +9,7 @@
 
 **Blocked by:** 无（v0.2 票 01 已收口）
 
-**Status:** claimed
+**Status:** done
 
 - [x] AppSession 加设置窗状态机：`settingsWindowVisible`、分类选中态（首次默认常规）、
       `showSettingsWindow()` / `showSettingsCategory(key)`（深链）/ `hideSettingsWindow()` /
@@ -130,4 +130,4 @@ pageIndex + cpp key/labels 表 + backendPageColumns 三处、加一类动三处�
 
 **未做照票面**：分类图标、roving focus、尺寸位置持久化、窗口级 Esc、模态、解析窗设置入口。
 **记一笔不在本票修**：嵌套 Window 激活上报坏同样影响解析窗 Ctrl+F（票 18 已记未机器验），
-本票只修设置窗这条键路。**提交待用户指令**。
+本票只修设置窗这条键路。**提交 d64272a 已推送**（2026-12-01 用户指令；推送前 L3 深度安全评审无发现）。
