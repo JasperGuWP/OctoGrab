@@ -92,6 +92,8 @@ QtObject {
     // 环形箭头与圆圈问号，齿轮是 E713、警告三角是 E7BA。钉死断言在 tst_visualfoundation.qml。
     readonly property string iconSettings: "\ue713"
     readonly property string iconWarning: "\ue7ba"
+    // Smart Mode 灯泡（v0.3 票 03）：E82F 两族栅格化比对确认是灯泡（2026-12-10）。
+    readonly property string iconLightbulb: "\ue82f"
 
     // ---- 字号五档 / 字重两档 / 行高 ----
 
@@ -142,6 +144,10 @@ QtObject {
     readonly property int indicatorDashThickness: 2
     readonly property int trackHeight: 4
     readonly property int scrollBarThickness: 16
+    // Smart Mode 开关（v0.3 票 03）：轨道 40×20、拇指 16（上下各 2 内缩，由差值算出）。
+    readonly property int switchTrackWidth: 40
+    readonly property int switchTrackHeight: 20
+    readonly property int switchThumbSize: 16
 
     // 命中区下限：视觉尺寸可以更小，命中区不许缩。
     readonly property int hitAreaIcon: 24
@@ -258,6 +264,15 @@ QtObject {
     readonly property color buttonDangerBgHover: Qt.darker(dangerFg, 1.15)
     readonly property color buttonDangerBgActive: Qt.darker(dangerFg, 1.3)
     readonly property color buttonDangerFg: fgOnEmphasis
+
+    // Switch 开态绿（v0.3 票 03，对齐 4KVD+ 的绿开关）：取 Primer button-primary 的绿值，
+    // 但语义是状态显示（「开着」）不是动作按钮——主按钮避绿的理由（与状态绿抢注意力）在这里
+    // 不成立：开关的绿本身就是「开」状态。白拇指对轨道三态都不低于 3:1
+    //（浅 rest 4.51 / 深 rest 4.64、hover 3.37、active 3.21），tst_visualfoundation 盯着。
+    // 深色 hover/active 显式给值（向白混合），不用 Qt.lighter——与主按钮同一条理由。
+    readonly property color switchOnBg: dark ? "#238636" : "#1f883d"
+    readonly property color switchOnBgHover: dark ? "#2ea043" : Qt.darker(switchOnBg, 1.15)
+    readonly property color switchOnBgActive: dark ? "#2da44e" : Qt.darker(switchOnBg, 1.3)
 
     // 禁用态一律降到 fg.disabled（填充型换底，非填充型只换字色）。
     readonly property color buttonBgDisabled: fgDisabled

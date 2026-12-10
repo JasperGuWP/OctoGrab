@@ -103,12 +103,12 @@ class AppSession : public QObject
     // 一行可勾的都没有时整条批量条不出现：一条永远点不动的操作条只是在占地方。
     Q_PROPERTY(bool selectionBarVisible READ selectionBarVisible NOTIFY selectionChanged)
 
-    // ---- 单条链接一步下载（票 16，ADR-0009）----
+    // ---- Smart Mode（票 16，ADR-0009；v0.3 票 03 升级为 Smart Mode 开关）----
 
-    // 工具条右端那颗常驻勾选框「解析后自动下载」。开着时，解析结果恰好一条且无合集就自动
-    // 入队，用户不再点第二次；关掉就完整回到两步流，行上「出处」那一格的覆盖入口随之回来。
-    // 合集永远两步，不受它影响。是偏好不是会话状态，所以持久化（QSettings）。
-    Q_PROPERTY(bool autoDownload READ autoDownload NOTIFY autoDownloadChanged)
+    // 工具条上紧跟「粘贴链接」按钮的常驻开关「智能模式」。开着时粘贴即按工具条预设直下：
+    // 单条照旧，合集解析完去重后全入队、解析窗不开；关掉就完整回到两步流（单条也开窗挑选），
+    // 行上「出处」那一格的覆盖入口随之回来。是偏好不是会话状态，所以持久化（QSettings）。
+    Q_PROPERTY(bool smartMode READ smartMode NOTIFY smartModeChanged)
 
     // ---- 解析窗（票 18，ADR-0011）----
     //
@@ -207,7 +207,7 @@ public:
     bool allVisibleSelected() const;
     bool someVisibleSelected() const;
     bool selectionBarVisible() const;
-    bool autoDownload() const;
+    bool smartMode() const;
 
     bool resolveWindowVisible() const;
     QString resolveWindowTitle() const;
@@ -271,9 +271,9 @@ public:
     Q_INVOKABLE void hideSettingsWindow();
     Q_INVOKABLE void setSettingsCategoryIndex(int index);
 
-    // 工具条上「解析后自动下载」那颗勾选框（票 16）。即时生效、不会失败，所以是个简单开关；
+    // 工具条上「智能模式」那颗开关（票 16；v0.3 票 03）。即时生效、不会失败，所以是个简单开关；
     // 改完立刻持久化，重启后记住上次的选择。
-    Q_INVOKABLE void setAutoDownload(bool enabled);
+    Q_INVOKABLE void setSmartMode(bool enabled);
 
     // 工具条上换档。灰掉的项递上来会被拒绝：界面上它点不动，但键盘那一路仍可能送到这里，
     // 而"选了却兑现不了"正是票面要避免的那件事。
@@ -352,7 +352,7 @@ signals:
     void formatSupportChanged();
     // 转发批次模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
-    void autoDownloadChanged();
+    void smartModeChanged();
     // 解析窗那一组属性（显隐 / 标题 / 芯片 / 失败原因）共用的通知，理由见属性声明处。
     void resolveWindowChanged();
     // 把解析窗置前（raise + requestActivate）。显隐由 resolveWindowVisible 驱动，
@@ -390,10 +390,11 @@ private:
     void setSettingsNotice(const QString &notice);
     void setSettingsWarning(const QString &notice);
 
-    // 单条链接一步下载（票 16，ADR-0009）：一次解析收尾后，若开关开着且这批恰好一条无合集，
-    // 就把它自动入队。走 downloadBatch 同一条路——排队、并发上限、专用后端优先与回退、失败态、
-    // 入库与 sidecar 全部照旧，不新起一条下载路径。判定是 core 侧的 isSingleVideoResolve。
-    void maybeAutoDownload();
+    // Smart Mode 直下（票 16，ADR-0009；v0.3 票 03）：一次解析收尾后，若开关开着，就把这批里
+    // 全部未处理的条目自动入队（单条 / 合集 / dtk 主页批 / 直投载体行一视同仁）。走 downloadBatch
+    // 同一条路——排队、并发上限、专用后端优先与回退、失败态、入库与 sidecar 全部照旧，
+    // 不新起一条下载路径。判定是 core 侧的 smartModeRequests。
+    void maybeSmartModeDownload();
 
     // 重算档位的可用性（票 06），并在当前选择落到灰掉的档上时把它改到能用的档。
     // 解析出新的一批、路由表改了、后端换了都要跑一次：可用性是"这批链接会走哪个后端"的函数。
@@ -472,8 +473,9 @@ private:
     QString m_searchText;
     // 上一次的 resolving：分得清「这一次通知是解析收尾」与「是解析开始」（票 15）。
     bool m_wasResolving = false;
-    // 工具条上「解析后自动下载」那颗开关的状态（票 16）。默认开，启动时从 QSettings 读回。
-    bool m_autoDownload = true;
+    // 工具条上「智能模式」那颗开关的状态（票 16；v0.3 票 03）。默认开，启动时从 QSettings 读回
+    //（旧键 download/autoAfterResolve 一次性迁移）。
+    bool m_smartMode = true;
 
     // ---- 解析窗的状态（票 18）----
     // 当前 / 最近一次解析是不是「拥有窗口的」那种（非直投）。直投不开窗，芯片也不出现。

@@ -46,8 +46,10 @@ const QLatin1StringView kKeyTierQuality{"tier/quality"};
 const QLatin1StringView kKeyFormatContainer{"format/container"};
 const QLatin1StringView kKeyFormatCodec{"format/codec"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
-// 工具条上「解析后自动下载」那颗开关（票 16）。是偏好不是会话状态，所以持久化。
-const QLatin1StringView kKeyAutoDownload{"download/autoAfterResolve"};
+// 工具条上「智能模式」那颗开关（票 16；v0.3 票 03）。是偏好不是会话状态，所以持久化。
+const QLatin1StringView kKeySmartMode{"download/smartMode"};
+// 旧键（票 16 的「解析后自动下载」）：只在启动迁移时读一次，读旧写新后删除。
+const QLatin1StringView kKeyAutoDownloadLegacy{"download/autoAfterResolve"};
 // 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
 // 接过来的代理不是我们的子进程，杀不到，只能按记下来的 pid 找它。
 const QLatin1StringView kKeyWeChatProxyPid{"backend/wechat/proxyPid"};
@@ -251,13 +253,14 @@ AppSession::AppSession(QObject *parent)
                                           + routed.entry.contentId);
             });
             syncModels();
-            // 单条自动下载（票 16）与直投的自动入队都走这里；单条被领走时行移进主列表。
-            maybeAutoDownload();
+            // Smart Mode 直下（票 16；v0.3 票 03 含合集整批）与直投的自动入队都走这里；
+            // 行被领走时移进主列表。
+            maybeSmartModeDownload();
             if (m_windowResolve) {
                 // 结果到达时无条件置前窗口（票 18 取代票 15 的滚动，理由原样继承：
                 // 解析是用户主动发起的动作，那一批就是他要的答案）。解析期间窗口被藏了
-                // 也照样显形置前。唯一的例外是单条自动下载：行已被领走，窗口自动藏。
-                if (resolveOpensWindow(m_service.resolvedEntries(), m_autoDownload)) {
+                // 也照样显形置前。唯一的例外是直下领走了全部未处理行：没有挑选发生，窗口自动藏。
+                if (resolveOpensWindow(m_service.resolvedEntries(), m_smartMode)) {
                     setResolveWindowVisible(true);
                     emit resolveWindowRaiseRequested();
                 } else {
@@ -626,9 +629,9 @@ bool AppSession::selectionBarVisible() const
     return m_batchModel.hasVisibleSelectableRows();
 }
 
-bool AppSession::autoDownload() const
+bool AppSession::smartMode() const
 {
-    return m_autoDownload;
+    return m_smartMode;
 }
 
 bool AppSession::resolveWindowVisible() const
@@ -729,9 +732,9 @@ bool AppSession::resolveUrl(const QString &pastedText)
     // 新批换旧批：上一批的过滤词不带进新批，否则新批可能整批被一个旧词藏起来。
     setBatchSearchText(QString());
     if (m_windowResolve) {
-        if (m_autoDownload) {
-            // 开关开时不先开窗：单条与否解析后才知道（ADR-0009），而单条+自动下载要求
-            // 窗口全程不出现。解析期间芯片报「正在解析…」，结果到达时是合集才开窗置前
+        if (m_smartMode) {
+            // 开关开时不先开窗：直下要求窗口全程不出现（v0.3 票 03 起合集也一样）。
+            // 解析期间芯片报「正在解析…」，结果到达时只有全已处理 / 零条才开窗
             // （resolvingChanged 收尾分支）。开关关才解析一开始就开窗看骨架。
             setResolveWindowVisible(false);
         } else {
@@ -904,14 +907,14 @@ void AppSession::setSettingsWindowVisible(bool visible)
     emit settingsWindowChanged();
 }
 
-void AppSession::setAutoDownload(bool enabled)
+void AppSession::setSmartMode(bool enabled)
 {
-    if (m_autoDownload == enabled)
+    if (m_smartMode == enabled)
         return;
 
-    m_autoDownload = enabled;
-    QSettings().setValue(QString::fromLatin1(kKeyAutoDownload), enabled);
-    emit autoDownloadChanged();
+    m_smartMode = enabled;
+    QSettings().setValue(QString::fromLatin1(kKeySmartMode), enabled);
+    emit smartModeChanged();
 }
 
 void AppSession::setMediaType(int index)
@@ -1536,8 +1539,17 @@ void AppSession::loadPersistedSettings()
     m_themeMode = qBound(0, QSettings().value(QString::fromLatin1(kKeyThemeMode), 0).toInt(), 2);
     applyThemeMode(m_themeMode);
 
-    // 「解析后自动下载」默认开（票 16）：没存过就是第一次用，按 ADR-0009 的默认走一步下载。
-    m_autoDownload = QSettings().value(QString::fromLatin1(kKeyAutoDownload), true).toBool();
+    // 「智能模式」默认开（票 16；v0.3 票 03）：没存过就是第一次用，按 ADR-0009 的默认走直下。
+    // 旧键一次性迁移：读旧写新、删旧键——旧键留着会让注册表终态验收分不清哪份是真相。
+    QSettings smartModeSettings;
+    if (smartModeSettings.contains(QString::fromLatin1(kKeyAutoDownloadLegacy))) {
+        m_smartMode = smartModeSettings.value(QString::fromLatin1(kKeyAutoDownloadLegacy)).toBool();
+        smartModeSettings.setValue(QString::fromLatin1(kKeySmartMode), m_smartMode);
+        smartModeSettings.remove(QString::fromLatin1(kKeyAutoDownloadLegacy));
+    } else {
+        m_smartMode =
+            smartModeSettings.value(QString::fromLatin1(kKeySmartMode), true).toBool();
+    }
 
     // 路由默认表：只恢复认得出来的后端名。认不出来的（枚举改了、或存过别的字符串）
     // 一律留在内置默认上，不猜。
@@ -1665,29 +1677,26 @@ void AppSession::adoptDefaultTier()
     refreshTierSupport();
 }
 
-void AppSession::maybeAutoDownload()
+void AppSession::maybeSmartModeDownload()
 {
-    // 开关关、或这批不是「恰好一条无合集」，就什么都不做：合集永远两步，单视频关掉开关
-    // 也回到两步流（ADR-0009 留的唯一逃生门——关掉它，行上「出处」那一格的覆盖才回得来）。
-    // 直投的载体行也是「恰好一条无合集」，开关同样管辖它（票 17）。
-    const QList<RoutedEntry> &entries = m_service.resolvedEntries();
-    if (!m_autoDownload || !isSingleVideoResolve(entries))
+    // 开关关就什么都不做：全部回到两步流（ADR-0009 留的唯一逃生门——关掉它，
+    // 行上「出处」那一格的覆盖才回得来）。开着时领走全部未处理条目：单条、合集、
+    // dtk 主页批一视同仁（v0.3 票 03）；直投的载体行也是未处理行，开关同样管辖它（票 17）。
+    const QList<DownloadRequest> requests = smartModeRequests(m_service.resolvedEntries());
+    if (!m_smartMode || requests.isEmpty())
         return;
 
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
-    const QList<DownloadRequest> accepted =
-        m_service.downloadBatch({DownloadRequest{entries.first().entry}}, m_tier, m_format);
+    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
     // 收不下（没有后端接）就什么都不记：行留在原处（窗口或主列表），用户还能手动下。
     if (accepted.isEmpty())
         return;
 
-    // 单条自动下载的行移进主列表（票 18）；载体行不记——它住在 resolvedEntries 里，
-    // run 结束时由服务层的退役信号收走（票 17），记进 m_taken 反而会留下一条僵尸。
-    if (!entries.first().urlOnly) {
-        takeEntries(accepted);
-        syncModels();
-    }
+    // 被领走的行移进主列表（票 18）；载体行不记——takeEntries 内部跳过 urlOnly，
+    // 它住在 resolvedEntries 里，run 结束时由服务层的退役信号收走（票 17）。
+    takeEntries(accepted);
+    syncModels();
     // 界面不为自动下载加任何额外说明：那行直接进排队态，失败走现有失败态（票 16 的 E1）。
     m_model.markQueuedFor(accepted);
 }

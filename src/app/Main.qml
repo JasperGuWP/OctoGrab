@@ -102,11 +102,11 @@ Window {
         anchors.fill: parent
         spacing: 0
 
-        // ---- 工具条：粘贴链接 / 自动下载 / 类型 / 档位 / 格式 / 保存位置 ----
+        // ---- 工具条：粘贴链接 / 智能模式 / 类型 / 档位 / 格式 / 保存位置 ----
         //
         // 粘贴入口是工具条最左端的一颗按钮（v0.2 票 01 反转骨架 1 的常驻输入框定案）：
         // 读剪贴板、提取第一条链接、走既有解析链路，一键流程优先，就地修复让位。
-        // 「解析后自动下载」紧跟按钮——它管的就是按钮那一下的行为，摆在一起关系最直白。
+        // 「智能模式」紧跟按钮——它管的就是按钮那一下的行为，摆在一起关系最直白。
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
@@ -138,18 +138,30 @@ Window {
                     onClicked: app.pasteAndResolve()
                 }
 
-                // 「解析后自动下载」常驻勾选框（票 16，ui.md 屏幕骨架 9；v0.2 票 01 挪到按钮旁）。
-                // 它管的就是粘贴那一下的行为，紧跟按钮关系最直白。它是单条链接一步下载唯一的
-                // 开关，也是它唯一的逃生门——关掉，单视频行上「出处」那一格的覆盖入口才回得来。
-                // 用 CheckBox 不用 Switch（理由见 ui.md）。
-                CheckBox {
+                // 「智能模式」常驻开关（票 16，ui.md 屏幕骨架 9；v0.3 票 03 从勾选框升级为
+                // 灯泡 Switch，对齐 4KVD+）。它管的就是粘贴那一下的行为，紧跟按钮关系最直白。
+                // 它是直下唯一的开关，也是它唯一的逃生门——关掉，行上「出处」那一格的
+                // 覆盖入口才回得来。灯泡是领域装饰，基础层 Switch 不带领域知识。
+                RowLayout {
                     Layout.alignment: Qt.AlignVCenter
-                    // 工具条按钮那一档的命中区下限（ui.md 无障碍：32×32）。CheckBox 自己的
-                    // implicitHeight 走图标按钮那一档（24），在工具条上撑到 32 才够点。
-                    Layout.preferredHeight: Theme.hitAreaToolbar
-                    text: qsTr("解析后自动下载")
-                    checked: app.autoDownload
-                    onToggled: app.setAutoDownload(checked)
+                    spacing: Theme.space1
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Theme.iconLightbulb
+                        font.family: Theme.fontFamilyIcon
+                        font.pixelSize: Theme.fontSizeSection
+                        color: app.smartMode ? Theme.successFg : Theme.fgMuted
+                    }
+
+                    Switch {
+                        // 工具条按钮那一档的命中区下限（ui.md 无障碍：32×32）。Switch 自己的
+                        // implicitHeight 走图标按钮那一档（24），在工具条上撑到 32 才够点。
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: qsTr("智能模式")
+                        checked: app.smartMode
+                        onToggled: app.setSmartMode(checked)
+                    }
                 }
 
                 MetaLabel {

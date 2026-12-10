@@ -1274,7 +1274,7 @@ TestCase {
     }
 
     // v0.2 票 01 的样张：工具条左段新形状——「粘贴链接」Primary 按钮 + 紧跟的
-    // 「解析后自动下载」勾选框 + 类型下拉。两态：静置（开关勾上）与解析中（按钮内联 loading）。
+    // 「智能模式」灯泡 Switch（v0.3 票 03 起）+ 类型下拉。两态：静置（开关开着）与解析中（按钮内联 loading）。
     Column {
         id: ticket01Demos
         x: -5000
@@ -1295,11 +1295,22 @@ TestCase {
                     text: "粘贴链接"
                     role: Button.Primary
                 }
-                CheckBox {
+                RowLayout {
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.preferredHeight: Theme.hitAreaToolbar
-                    text: "解析后自动下载"
-                    checked: true
+                    spacing: Theme.space1
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Theme.iconLightbulb
+                        font.family: Theme.fontFamilyIcon
+                        font.pixelSize: Theme.fontSizeSection
+                        color: Theme.successFg
+                    }
+                    Switch {
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: "智能模式"
+                        checked: true
+                    }
                 }
                 StripLabel {
                     Layout.alignment: Qt.AlignVCenter
@@ -1329,11 +1340,22 @@ TestCase {
                     role: Button.Primary
                     enabled: false
                 }
-                CheckBox {
+                RowLayout {
                     Layout.alignment: Qt.AlignVCenter
-                    Layout.preferredHeight: Theme.hitAreaToolbar
-                    text: "解析后自动下载"
-                    checked: true
+                    spacing: Theme.space1
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Theme.iconLightbulb
+                        font.family: Theme.fontFamilyIcon
+                        font.pixelSize: Theme.fontSizeSection
+                        color: Theme.successFg
+                    }
+                    Switch {
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: "智能模式"
+                        checked: true
+                    }
                 }
                 StripLabel {
                     Layout.alignment: Qt.AlignVCenter
@@ -1344,6 +1366,68 @@ TestCase {
                     labels: ["视频", "音频"]
                     reasons: ["", ""]
                     selected: 0
+                }
+            }
+        }
+    }
+
+    // v0.3 票 03 的样张：Smart Mode 开关（灯泡 + Switch）开 / 关 / 禁用三态。
+    // 灯泡是领域装饰：开 = success 绿、关 = 次要灰，与轨道同一条状态语言。
+    Column {
+        id: v03ticket03Demos
+        x: -5000
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: smartModeRow.implicitWidth + Theme.space4 * 2
+            height: smartModeRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: smartModeRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space4
+
+                RowLayout {
+                    spacing: Theme.space1
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Theme.iconLightbulb
+                        font.family: Theme.fontFamilyIcon
+                        font.pixelSize: Theme.fontSizeSection
+                        color: Theme.successFg
+                    }
+                    Switch {
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: "智能模式"
+                        checked: true
+                    }
+                }
+
+                RowLayout {
+                    spacing: Theme.space1
+
+                    Text {
+                        Layout.alignment: Qt.AlignVCenter
+                        text: Theme.iconLightbulb
+                        font.family: Theme.fontFamilyIcon
+                        font.pixelSize: Theme.fontSizeSection
+                        color: Theme.fgMuted
+                    }
+                    Switch {
+                        Layout.preferredHeight: Theme.hitAreaToolbar
+                        text: "智能模式"
+                        checked: false
+                    }
+                }
+
+                Switch {
+                    Layout.preferredHeight: Theme.hitAreaToolbar
+                    text: "智能模式"
+                    checked: true
+                    enabled: false
                 }
             }
         }
@@ -1588,7 +1672,7 @@ TestCase {
             dtkTierPopupDemo.popup.close()
             wait(300)
 
-            // v0.2 票 01：工具条左段新形状（粘贴按钮 + 勾选框）两态。
+            // v0.2 票 01：工具条左段新形状（粘贴按钮 + 智能模式灯泡 Switch）两态。
             grabItem(ticket01Demos, "ticket01-paste-entry-" + schemes[s].name + ".png")
 
             // v0.2 票 02：设置窗外壳（左栏五类导航 + 右 pane 顶行）。
@@ -1596,6 +1680,9 @@ TestCase {
 
             // v0.3 票 01：帧率列与播放叠层三行混排。
             grabItem(v03ticket01Demos, "v03ticket01-list-info-" + schemes[s].name + ".png")
+
+            // v0.3 票 03：Smart Mode 开关开 / 关 / 禁用三态。
+            grabItem(v03ticket03Demos, "v03ticket03-smart-mode-" + schemes[s].name + ".png")
 
             startProxyDialogDemo.open()
             wait(500)
@@ -1616,13 +1703,14 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 48  // 每主题二十四张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 50  // 每主题二十五张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
-                           // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层
+                           // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
+                           // v0.3 票 03 Smart Mode 开关三态
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

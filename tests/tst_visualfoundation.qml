@@ -40,6 +40,10 @@ TestCase {
     NavItem { id: navItemChecked; text: "yt-dlp"; x: 170; y: 800; width: 160; checked: true; property int clicks: 0; onClicked: clicks++ }
     NavItem { id: navItemDisabled; text: "dtk"; x: 340; y: 800; width: 160; enabled: false }
 
+    // v0.3 票 03：Switch（Smart Mode 开关，基础层新形状）。摆 y=850 空区，
+    // 与 NavItem 同一理由：真控件 hovered 只读，悬停那半归样张与真窗口。
+    Switch { id: smartSwitch; text: "智能模式"; checked: true; x: 0; y: 850 }
+
     // 对话框进出 Transition 的断言对象：slow 档不许再当死 token（只有定义与断言、零控件用）。
     Dialog { id: dialogDemo; title: "删除这条？" }
 
@@ -756,6 +760,69 @@ TestCase {
         compare(Theme.iconSettings, "\ue713", "设置是齿轮 E713；E777 是逆时针环形箭头")
         compare(Theme.iconWarning, "\ue7ba", "警告是三角 E7BA；E9CE 是圆圈问号")
         compare(Theme.iconSort, "\ue8cb", "排序是上下箭头 E8CB（v0.3 票 01），字形经栅格化比对")
+        compare(Theme.iconLightbulb, "\ue82f", "Smart Mode 灯泡 E82F（v0.3 票 03），字形经两族栅格化比对")
+    }
+
+    // Smart Mode 开关（v0.3 票 03）：轨道 40×20 全圆、拇指 16；开态绿轨道白拇指、
+    // 关态白底灰边灰拇指；拇指位移走 transform 补间不许硬切；焦点环跟着底走；
+    // 白拇指对绿轨道三态都不低于 3:1（与填充按钮同一档）。Switch 与 CheckBox 一样不缩。
+    function test_switch_states() {
+        var schemes = [Qt.ColorScheme.Light, Qt.ColorScheme.Dark]
+        for (var s = 0; s < schemes.length; ++s) {
+            Qt.styleHints.colorScheme = schemes[s]
+            var fills = [[Theme.switchOnBg, "switch rest"], [Theme.switchOnBgHover, "switch hover"],
+                [Theme.switchOnBgActive, "switch active"]]
+            for (var i = 0; i < fills.length; ++i) {
+                verify(contrastWithWhite(fills[i][0]) >= 3.0,
+                       fills[i][0] + " 上的白拇指对比度 " + contrastWithWhite(fills[i][0]).toFixed(2) + " 低于 3:1")
+            }
+        }
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Light
+
+        compare(smartSwitch.track.implicitWidth, Theme.switchTrackWidth)
+        compare(smartSwitch.track.implicitHeight, Theme.switchTrackHeight)
+        compare(smartSwitch.track.radius, Theme.radiusFull)
+        compare(smartSwitch.thumb.width, Theme.switchThumbSize)
+        compare(smartSwitch.thumb.height, Theme.switchThumbSize)
+
+        // 开：绿轨道白拇指，拇指钉在轨道右端（内缩由差值算出）。
+        smartSwitch.checked = true
+        verify(Qt.colorEqual(smartSwitch.track.fill, Theme.switchOnBg))
+        verify(Qt.colorEqual(smartSwitch.thumb.color, Theme.fgOnEmphasis))
+        var inset = (Theme.switchTrackHeight - Theme.switchThumbSize) / 2
+        tryVerify(function () { return smartSwitch.thumbShift.x === Theme.switchTrackWidth - Theme.switchThumbSize - inset })
+
+        // 关：拇指滑回左端——补间没起步时还该停在右端，硬切会当场到左端。
+        smartSwitch.checked = false
+        compare(smartSwitch.thumbShift.x, Theme.switchTrackWidth - Theme.switchThumbSize - inset,
+                "拇指必须滑动，不许硬切")
+        tryVerify(function () { return smartSwitch.thumbShift.x === inset })
+        verify(Qt.colorEqual(smartSwitch.track.fill, Theme.canvasDefault))
+        verify(Qt.colorEqual(smartSwitch.track.edge, Theme.borderDefault))
+        verify(Qt.colorEqual(smartSwitch.thumb.color, Theme.fgMuted))
+        verify(Qt.colorEqual(smartSwitch.contentItem.color, Theme.fgDefault))
+
+        // 焦点环跟着底走（ControlSurface 同款）；宿主边框仍是 1px。
+        smartSwitch.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return smartSwitch.track.ring.opacity === 1 })
+        compare(smartSwitch.track.border.width, Theme.borderWidth)
+        smartSwitch.focus = false
+
+        // 禁用：底降 canvasSubtle、拇指与字降 fg.disabled。
+        smartSwitch.enabled = false
+        verify(Qt.colorEqual(smartSwitch.track.fill, Theme.canvasSubtle))
+        verify(Qt.colorEqual(smartSwitch.thumb.color, Theme.fgDisabled))
+        verify(Qt.colorEqual(smartSwitch.contentItem.color, Theme.fgDisabled))
+        smartSwitch.enabled = true
+
+        // 按压不缩（与 CheckBox 同一档：小控件叠缩放就打架）。
+        smartSwitch.down = true
+        compare(smartSwitch.scale, 1)
+        compare(smartSwitch.contentItem.scale, 1)
+        smartSwitch.down = false
+        smartSwitch.checked = true
+
+        Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
     }
 
     // ToolTip 是弹出层：1px border.default + canvas.default，不套 ControlSurface

@@ -61,26 +61,35 @@ struct DownloadRequest {
     std::optional<BackendId> backend;
 };
 
-// 单条链接一步下载的判定（票 16，ADR-0009）：解析结果恰好一条、且那一条不属于任何合集，
-// 才算「单视频链接」，解析收尾即自动入队。
+// Smart Mode 直下的入队判定（票 16，ADR-0009；v0.3 票 03 修订：合集不再豁免）。
+// 开关开着时领走解析结果里**全部未处理**的条目——单条、合集、dtk 主页批、直投载体行
+// 一视同仁，去重后全入队。已处理（去重键已在库）不领：与批量勾选「已处理行不可勾」
+// 同一口径，重粘已在库的链接不悄悄重下。
 //
-// 判定只能在解析之后：collection 由后端输出填，CONTEXT.md「合集」词条明文规定种类由后端输出
-// 判定、不靠 URL 形状猜。所以这条规则自己就兜住了边界情况——只有一个视频的播放列表、只有一条
-// 的频道，collection 有值，不算单视频，照旧两步。零条与多条也都不是。
-inline bool isSingleVideoResolve(const QList<RoutedEntry> &entries)
+// backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定。
+inline QList<DownloadRequest> smartModeRequests(const QList<RoutedEntry> &entries)
 {
-    return entries.size() == 1 && !entries.first().entry.collection.has_value();
+    QList<DownloadRequest> requests;
+    for (const RoutedEntry &routed : entries) {
+        if (!routed.processed)
+            requests.append(DownloadRequest{routed.entry});
+    }
+    return requests;
 }
 
-// 解析结果的住所判定（票 18，ADR-0011）：需要挑选的解析结果才开解析窗。
-// 合集与多条永远开；单条看「解析后自动下载」开关——开着直达主列表排队态、不开窗，
-// 关掉则一行也是批次（批次只住窗口）；直投的载体行永不进窗。零条也算开：
+// 解析结果的住所判定（票 18，ADR-0011；v0.3 票 03 随 Smart Mode 放宽）：需要挑选的
+// 解析结果才开解析窗。开关开着时未处理行全被直下领走（单条 / 合集一视同仁），没有挑选
+// 发生、不开窗；关掉则全是批次（批次只住窗口）。全已处理（无行可领）开着也开——
+// 「都已在库」是用户该看到的信息。直投的载体行永不进窗。零条也算开：
 // 失败原因与「没解析出条目」的空态住窗口里，窗口留着等用户手动关。
-inline bool resolveOpensWindow(const QList<RoutedEntry> &entries, bool autoDownload)
+inline bool resolveOpensWindow(const QList<RoutedEntry> &entries, bool smartMode)
 {
     if (std::ranges::any_of(entries, [](const RoutedEntry &entry) { return entry.urlOnly; }))
         return false;
-    return !(autoDownload && isSingleVideoResolve(entries));
+    if (!smartMode)
+        return true;
+    // 与 smartModeRequests 共享同一判据：无行可领（全已处理 / 零条）才开。
+    return smartModeRequests(entries).isEmpty();
 }
 
 } // namespace octograb

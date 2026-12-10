@@ -97,15 +97,15 @@ QList<DownloadRequest> requestsFor(const QList<MediaEntry> &entries)
     return QList<DownloadRequest>{entries.begin(), entries.end()};
 }
 
-// AppSession::maybeAutoDownload 的判定那半步（票 16）。开关开着、且这批是单视频，才给出
-// 要自动入队的那一条；否则空表。用的是 core 侧同一个 isSingleVideoResolve，所以这里断言的
-// 就是生产里的判定而不是一份抄本——「开关」只是它外面那一层 `enabled &&`。
-QList<DownloadRequest> autoDownloadRequests(bool enabled, const QList<RoutedEntry> &entries)
+// AppSession::maybeSmartModeDownload 的判定那半步（票 16；v0.3 票 03 放宽成 Smart Mode）。
+// 开关开着就给出这批里全部未处理的条目（单条 / 合集 / 直投载体行一视同仁），否则空表。
+// 用的是 core 侧同一个 smartModeRequests，所以这里断言的就是生产里的判定而不是一份抄本
+// ——「开关」只是它外面那一层 `enabled &&`。
+QList<DownloadRequest> smartRequests(bool enabled, const QList<RoutedEntry> &entries)
 {
-    if (!enabled || !isSingleVideoResolve(entries))
+    if (!enabled)
         return {};
-    // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定。
-    return {DownloadRequest{entries.first().entry}};
+    return smartModeRequests(entries);
 }
 
 // 一次完整的用户动作：粘贴链接 → 条目出现 → 下载 → 入库。
@@ -666,19 +666,20 @@ private slots:
     void differentBytesFromTheProxyBecomeASecondEntry();
     void proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRemoved();
 
-    // 票 16：单条链接一步下载。判定是 core 侧纯函数，直接单测；自动入队走 downloadBatch
-    // 同一条路，所以「开关开/关 → 在不在队列里」在主接缝上验（AppSession 不进无 GUI 测试，
-    // 见票 16 的 G1：判定抽成纯函数，主接缝直接测它）。
-    void singleVideoResolveIsExactlyOneEntryWithoutCollection();
-    void autoDownloadOnQueuesTheSingleVideo();
-    void autoDownloadOffLeavesTheSingleVideoPending();
-    void autoDownloadNeverFiresForACollectionOrMultipleEntries();
-    void autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend();
+    // 票 16 / v0.3 票 03：Smart Mode 直下（ADR-0009 修订）。判定是 core 侧纯函数，直接单测；
+    // 自动入队走 downloadBatch 同一条路，所以「开关开/关 → 在不在队列里」在主接缝上验
+    //（AppSession 不进无 GUI 测试，见票 16 的 G1：判定抽成纯函数，主接缝直接测它）。
+    void smartModeRequestsTakesEveryUnprocessedEntry();
+    void smartModeOnQueuesTheSingleVideo();
+    void smartModeOffLeavesTheSingleVideoPending();
+    void smartModeOnQueuesTheWholeCollection();
+    void smartModeSkipsProcessedEntries();
+    void smartModeDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend();
 
     // 票 18：解析结果的住所判定。开窗与否是 core 侧纯函数（AppSession 不进无 GUI 测试，
     // 与票 16 的 G1 同一个分工）；直投在解析开始之前就要认得出来——窗口在解析一开始就开，
     // 等结果到达再决定就晚了。载体行的 urlOnly 标记由服务层按承担解析的那个适配器打。
-    void resolveOpensWindowUnlessSingleAutoDownloadOrDirectInject();
+    void resolveOpensWindowOnlyForPickableResults();
     void directInjectionIsKnownBeforeTheResolveStarts();
     void carrierEntriesAreMarkedUrlOnly();
 
@@ -732,6 +733,9 @@ private slots:
     void dtkDownloadFailureDoesNotFallBack();
     void dtkRouteGraysAllQualityTiers();
     void dtkPerEntryDownloadFailureIsIsolated();
+    // v0.3 票 03：Smart Mode 的合集直下覆盖 dtk 主页批——「零回归」指路由分岔不变，
+    // 解析之后的自动入队统一受开关管辖（dtk 单条早已如此，ADR-0015）。
+    void smartModeOnQueuesTheDtkHomepageBatch();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -1358,8 +1362,8 @@ void TstApplicationService::douyinLinkIsDirectInjectedWithoutAnyResolveRequest()
     QCOMPARE(routed.routes.at(0).watermarkFree, true);
     QCOMPARE(backendName(routed.routes.at(1).backend), kGenericBackendName);
 
-    // 恰好一条且没有合集，所以票 16 的判据认它是「单条」：开关开着就自动入队直投。
-    QVERIFY(isSingleVideoResolve(seam.service.resolvedEntries()));
+    // 未处理的载体行，Smart Mode 开着就自动入队直投（v0.3 票 03 判定不看合集与条数）。
+    QCOMPARE(smartModeRequests(seam.service.resolvedEntries()).size(), qsizetype{1});
 }
 
 // 路由表是门禁松动时的恢复口（ADR-0010）：把抖音改回 yt-dlp，解析就回到「真去问元数据」
@@ -2125,26 +2129,34 @@ void TstApplicationService::proxyArtifactIsIngestedAgainAfterTheLibraryEntryIsRe
     QCOMPARE(again->contentId, first->contentId);
 }
 
-// 票 16 判定：恰好一条且无合集才算单视频。collection 由后端输出填，所以「只有一个视频的
-// 播放列表」「只有一条的频道」都有 collection、不算单视频，照旧两步。
-void TstApplicationService::singleVideoResolveIsExactlyOneEntryWithoutCollection()
+// v0.3 票 03 判定：Smart Mode 领走全部未处理条目——单条、多条、带合集、直投载体行
+// 一视同仁；已处理（去重键已在库）不领，与批量勾选「已处理行不可勾」同一口径。零条空表。
+void TstApplicationService::smartModeRequestsTakesEveryUnprocessedEntry()
 {
-    QVERIFY(isSingleVideoResolve({RoutedEntry{candidate()}}));
+    const RoutedEntry single{candidate()};
+    const RoutedEntry second{candidate(kTitle, kAuthor, QStringLiteral("b"))};
+    const RoutedEntry fromCollection{
+        collectionCandidate(CollectionKind::Playlist, QStringLiteral("只有一个视频的播放列表"))};
+    RoutedEntry carrier{douyinCandidate()};
+    carrier.urlOnly = true;
+    RoutedEntry processed{candidate()};
+    processed.processed = true;
 
-    QVERIFY(!isSingleVideoResolve({RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("a"))},
-                                   RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("b"))}}));
-
-    QVERIFY(!isSingleVideoResolve({RoutedEntry{collectionCandidate(
-        CollectionKind::Playlist, QStringLiteral("只有一个视频的播放列表"))}}));
-    QVERIFY(!isSingleVideoResolve({RoutedEntry{collectionCandidate(
-        CollectionKind::Channel, QStringLiteral("只有一条的频道"))}}));
-
-    QVERIFY(!isSingleVideoResolve({}));
+    QCOMPARE(smartModeRequests({single}).size(), qsizetype{1});
+    QCOMPARE(smartModeRequests({single, second}).size(), qsizetype{2});
+    QCOMPARE(smartModeRequests({fromCollection}).size(), qsizetype{1});
+    QCOMPARE(smartModeRequests({carrier}).size(), qsizetype{1});
+    QCOMPARE(smartModeRequests({processed}).size(), qsizetype{0});
+    QCOMPARE(smartModeRequests({processed, second}).size(), qsizetype{1});
+    QCOMPARE(smartModeRequests({processed, second}).first().entry.contentId, QStringLiteral("b"));
+    QVERIFY(smartModeRequests({}).isEmpty());
+    // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定。
+    QVERIFY(!smartModeRequests({single}).first().backend.has_value());
 }
 
 // 开关开：解析收尾即自动入队，走 downloadBatch 同一条路——排队、并发上限、专用后端优先与
 // 回退、失败态、入库与 sidecar 全部照旧。挂住下载才看得见「在队列里」：起了一个子进程。
-void TstApplicationService::autoDownloadOnQueuesTheSingleVideo()
+void TstApplicationService::smartModeOnQueuesTheSingleVideo()
 {
     MainSeam seam;
     seam.adapter.scriptResolution({candidate()});
@@ -2152,7 +2164,7 @@ void TstApplicationService::autoDownloadOnQueuesTheSingleVideo()
     seam.adapter.holdDownload(true);
 
     const QList<DownloadRequest> requests =
-        autoDownloadRequests(true, seam.service.resolvedEntries());
+        smartRequests(true, seam.service.resolvedEntries());
     QCOMPARE(requests.size(), 1);
     QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), 1);
 
@@ -2162,42 +2174,67 @@ void TstApplicationService::autoDownloadOnQueuesTheSingleVideo()
 
 // 开关关：判定给出空表，一条都不入队，完整回到今天的两步流——那一条还在解析结果里等着
 // 用户手动下载，行上「出处」那一格的覆盖入口也还在。
-void TstApplicationService::autoDownloadOffLeavesTheSingleVideoPending()
+void TstApplicationService::smartModeOffLeavesTheSingleVideoPending()
 {
     MainSeam seam;
     seam.adapter.scriptResolution({candidate()});
     QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
     seam.adapter.holdDownload(true);
 
-    QVERIFY(autoDownloadRequests(false, seam.service.resolvedEntries()).isEmpty());
+    QVERIFY(smartRequests(false, seam.service.resolvedEntries()).isEmpty());
     QCOMPARE(seam.adapter.startedDownloads(), 0);
     QVERIFY(seam.service.library().entries().isEmpty());
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
 }
 
-// 合集永远两步，不受开关影响：多条、或只有一条但带合集，开关开着也不自动入队。
-void TstApplicationService::autoDownloadNeverFiresForACollectionOrMultipleEntries()
+// v0.3 票 03 反转「合集永远两步」（ADR-0009 修订）：开关开着时合集解析完去重后全入队，
+// 只有一个视频的播放列表也不再豁免——collection 有值照样直下。
+void TstApplicationService::smartModeOnQueuesTheWholeCollection()
 {
     MainSeam seam;
     seam.adapter.holdDownload(true);
 
-    const QList<MediaEntry> batch{candidate(kTitle, kAuthor, QStringLiteral("one")),
-                                  candidate(kTitle, kAuthor, QStringLiteral("two"))};
+    const QList<MediaEntry> batch{
+        collectionCandidate(CollectionKind::Playlist, QStringLiteral("合集"), QStringLiteral("one")),
+        collectionCandidate(CollectionKind::Playlist, QStringLiteral("合集"), QStringLiteral("two"))};
     seam.adapter.scriptResolution(batch);
     QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
-    QVERIFY(autoDownloadRequests(true, seam.service.resolvedEntries()).isEmpty());
-    QCOMPARE(seam.adapter.startedDownloads(), 0);
+
+    const QList<DownloadRequest> requests =
+        smartRequests(true, seam.service.resolvedEntries());
+    QCOMPARE(requests.size(), qsizetype{2});
+    QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), qsizetype{2});
+    QCOMPARE(seam.adapter.startedDownloads(), 2);
 
     seam.adapter.scriptResolution(
         {collectionCandidate(CollectionKind::Playlist, QStringLiteral("单视频播放列表"))});
     QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
-    QVERIFY(autoDownloadRequests(true, seam.service.resolvedEntries()).isEmpty());
-    QCOMPARE(seam.adapter.startedDownloads(), 0);
+    QCOMPARE(smartRequests(true, seam.service.resolvedEntries()).size(), qsizetype{1});
+}
+
+// 去重口径：去重键已在库的条目不自动入队——重粘已在库的链接不再悄悄重下
+//（旧单视频判定不看 processed，v0.3 票 03 统一到批量勾选「已处理行不可勾」的口径）。
+void TstApplicationService::smartModeSkipsProcessedEntries()
+{
+    MainSeam seam;
+    const auto ingested = ingestThroughService(seam.service, seam.adapter, candidate());
+    QVERIFY(ingested.has_value());
+
+    seam.adapter.holdDownload(true);
+    seam.adapter.scriptResolution({candidate(), candidate(kTitle, kAuthor, QStringLiteral("fresh"))});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QList<RoutedEntry> &entries = seam.service.resolvedEntries();
+    QCOMPARE(entries.size(), qsizetype{2});
+    QVERIFY(entries.at(0).processed);
+    const QList<DownloadRequest> requests = smartRequests(true, entries);
+    QCOMPARE(requests.size(), qsizetype{1});
+    QCOMPARE(requests.first().entry.contentId, QStringLiteral("fresh"));
 }
 
 // 抖音单条：解析走通用后端，但自动下载按路由表落到专用后端上，出处徽章显示 douyin-downloader
 // 而不是 yt-dlp。backend 传 nullopt（此刻没有行、没有覆盖可言），路由由服务层决定。
-void TstApplicationService::autoDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend()
+void TstApplicationService::smartModeDownloadedDouyinSingleVideoRoutesToTheSpecializedBackend()
 {
     DouyinSeam seam;
     seam.specialized.scriptResolution({douyinCandidate()});
@@ -2205,7 +2242,7 @@ void TstApplicationService::autoDownloadedDouyinSingleVideoRoutesToTheSpecialize
     QVERIFY(seam.service.resolveUrl(kDouyinUrl));
 
     const QList<DownloadRequest> requests =
-        autoDownloadRequests(true, seam.service.resolvedEntries());
+        smartRequests(true, seam.service.resolvedEntries());
     QCOMPARE(requests.size(), 1);
     QVERIFY(!requests.first().backend.has_value());
     QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), 1);
@@ -2217,22 +2254,29 @@ void TstApplicationService::autoDownloadedDouyinSingleVideoRoutesToTheSpecialize
     QCOMPARE(ingested.provenance->watermarkFree, true);
 }
 
-// 票 18 判定：需要挑选的解析结果才开窗。合集与多条永远开；单条看开关（开 → 直达主列表，
-// 关 → 一行也是批次）；直投载体行永不进窗；零条 / 失败也开——空态与失败原因住窗口里。
-void TstApplicationService::resolveOpensWindowUnlessSingleAutoDownloadOrDirectInject()
+// 票 18 / v0.3 票 03 判定：需要挑选的解析结果才开解析窗。开关开着时未处理行全被直下领走
+//（单条 / 合集一视同仁），不开窗；关着时全开（一行也是批次）；全已处理（无行可领）开着也开
+// ——「都已在库」是用户该看到的信息；直投载体行永不进窗；零条 / 失败也开——空态与失败原因住窗口里。
+void TstApplicationService::resolveOpensWindowOnlyForPickableResults()
 {
     const RoutedEntry single{candidate()};
     const RoutedEntry fromCollection{
         collectionCandidate(CollectionKind::Playlist, QStringLiteral("合集"))};
     RoutedEntry carrier{douyinCandidate()};
     carrier.urlOnly = true;
+    RoutedEntry processed{candidate()};
+    processed.processed = true;
 
-    QVERIFY(resolveOpensWindow({fromCollection}, true));
-    QVERIFY(resolveOpensWindow(
+    QVERIFY(!resolveOpensWindow({fromCollection}, true));
+    QVERIFY(!resolveOpensWindow(
         {single, RoutedEntry{candidate(kTitle, kAuthor, QStringLiteral("b"))}}, true));
-
     QVERIFY(!resolveOpensWindow({single}, true));
+
+    QVERIFY(resolveOpensWindow({fromCollection}, false));
     QVERIFY(resolveOpensWindow({single}, false));
+
+    QVERIFY(resolveOpensWindow({processed}, true));
+    QVERIFY(!resolveOpensWindow({processed, single}, true));
 
     QVERIFY(!resolveOpensWindow({carrier}, true));
     QVERIFY(!resolveOpensWindow({carrier}, false));
@@ -3055,6 +3099,82 @@ void TstApplicationService::dtkPerEntryDownloadFailureIsIsolated()
     QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
     QCOMPARE(seam.service.library().entries().first().contentId, QStringLiteral("good"));
     QCOMPARE(failed.first().at(0).value<DownloadFailure>().contentId, QStringLiteral("bad"));
+}
+
+// v0.3 票 03：Smart Mode 的合集直下覆盖 dtk 主页批——「零回归」指路由分岔不变（dtk 仍真解析），
+// 解析之后的自动入队统一受开关管辖（dtk 单条早已如此，ADR-0015）。整批走 dtk 下载入库。
+void TstApplicationService::smartModeOnQueuesTheDtkHomepageBatch()
+{
+    DtkSeam seam;
+    QVERIFY(seam.service.setRouteDefault(kDouyinPlatform, BackendId::Dtk));
+    const QByteArray bytes = QByteArrayLiteral("dtk-batch-video-bytes");
+    seam.server.setHandler([&bytes](const FakeDtkServer::Request &request) -> FakeDtkServer::Response {
+        if (request.path == QStringLiteral("/api/v1/tools/parse-url")) {
+            QJsonObject data;
+            data.insert(QStringLiteral("allowed"), true);
+            data.insert(QStringLiteral("resource"), QStringLiteral("user"));
+            data.insert(QStringLiteral("resource_id"), QStringLiteral("MS4wLjABAAAAsec"));
+            return {200, dtkSuccessEnvelope(data)};
+        }
+        if (request.path == QStringLiteral("/api/v1/douyin/user/posts")) {
+            QJsonArray items;
+            for (const QString &id : {QStringLiteral("one"), QStringLiteral("two")}) {
+                QJsonObject author;
+                author.insert(QStringLiteral("nickname"), QStringLiteral("抖音作者"));
+                QJsonObject content;
+                content.insert(QStringLiteral("kind"), QStringLiteral("video"));
+                content.insert(QStringLiteral("content_id"), id);
+                content.insert(QStringLiteral("title"), QStringLiteral("抖音作品"));
+                content.insert(QStringLiteral("author"), author);
+                content.insert(QStringLiteral("platform"), QStringLiteral("douyin"));
+                content.insert(QStringLiteral("web_url"),
+                               QStringLiteral("https://www.douyin.com/video/") + id);
+                items.append(content);
+            }
+            QJsonObject page;
+            page.insert(QStringLiteral("items"), items);
+            page.insert(QStringLiteral("has_more"), false);
+            return {200, dtkSuccessEnvelope(page)};
+        }
+        if (request.path == QStringLiteral("/api/v1/downloads")
+            && request.method == QByteArrayLiteral("POST")) {
+            const QJsonObject body = QJsonDocument::fromJson(request.body).object();
+            QJsonObject data;
+            data.insert(QStringLiteral("download_id"),
+                        QStringLiteral("dl-") + body.value(QStringLiteral("content_id")).toString());
+            return {202, dtkSuccessEnvelope(data)};
+        }
+        if (request.path.contains(QStringLiteral("/files/")))
+            return {200, bytes, QByteArrayLiteral("video/mp4")};
+        if (request.path.startsWith(QStringLiteral("/api/v1/downloads/"))) {
+            QJsonObject file;
+            file.insert(QStringLiteral("kind"), QStringLiteral("video"));
+            file.insert(QStringLiteral("name"), QStringLiteral("video.mp4"));
+            file.insert(QStringLiteral("state"), QStringLiteral("done"));
+            QJsonObject record;
+            record.insert(QStringLiteral("state"), QStringLiteral("done"));
+            record.insert(QStringLiteral("on_disk"), true);
+            record.insert(QStringLiteral("files"), QJsonArray{file});
+            return {200, dtkSuccessEnvelope(record)};
+        }
+        return {404, dtkErrorEnvelope(QStringLiteral("NOT_FOUND"))};
+    });
+
+    QVERIFY(seam.service.resolveUrl(
+        QUrl(QStringLiteral("https://www.douyin.com/user/MS4wLjABAAAAsec"))));
+    QTRY_VERIFY_WITH_TIMEOUT(!seam.service.isResolving(), 5000);
+    const QList<RoutedEntry> &entries = seam.service.resolvedEntries();
+    QCOMPARE(entries.size(), qsizetype{2});
+    QVERIFY(entries.at(0).entry.collection.has_value());
+
+    const QList<DownloadRequest> requests = smartRequests(true, entries);
+    QCOMPARE(requests.size(), qsizetype{2});
+    QCOMPARE(seam.service.downloadBatch(requests, TierSelection{}).size(), qsizetype{2});
+    QTRY_VERIFY_WITH_TIMEOUT(seam.service.library().entries().size() == 2, 5000);
+    for (const MediaEntry &ingested : seam.service.library().entries()) {
+        QVERIFY(ingested.provenance.has_value());
+        QCOMPARE(backendName(ingested.provenance->backend), QStringLiteral("dtk"));
+    }
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

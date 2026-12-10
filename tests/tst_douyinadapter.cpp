@@ -371,7 +371,7 @@ void TstDouyinAdapter::resolveSynthesisesAUrlOnlyRowWithoutAskingAnyone()
     QVERIFY(!row.sizeBytes.has_value());
     QVERIFY(!row.resolutionHeight.has_value());
     QVERIFY(!row.uploadDate.has_value());
-    // 没有合集信息，所以票 16 的 isSingleVideoResolve() 认它是「单条」，开关开着就自动入队。
+    // 没有合集信息、也未处理，Smart Mode 的 smartModeRequests() 会领走它自动入队（v0.3 票 03）。
     QVERIFY(!row.collection.has_value());
 }
 
