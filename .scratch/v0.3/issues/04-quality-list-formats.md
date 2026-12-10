@@ -7,7 +7,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 服务层：yt-dlp 解析返回 format 级元数据（每档候选的编码/帧率/预估大小），
       纯函数可测；解析耗时预算实测（--dump-single-json 已含 formats，优先复用不二次起进程）
@@ -113,4 +113,4 @@ takeEntries 记下的派发承诺），四派发点置标记；TierSelect `detai
 增量构建曾致 MediaEntry 布局 ODR 段错误，干净重建复绿（非代码缺陷）；
 D 阶段前两轮杀进程时机错过致下载完成，改 watcher 后精确成立。
 文档：ui.md 骨架 1 / ComboBox 弹层节 / 组件表 TierSelect、CONTEXT.md +格式候选与钉死、
-AGENTS.md 现状行、不立新 ADR。提交哈希待用户指令提交后补。
+AGENTS.md 现状行、不立新 ADR。提交：9f6df2b（2026-12-10 用户指令「提交」，未推送）。
