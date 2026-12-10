@@ -256,12 +256,10 @@ AppSession::AppSession(QObject *parent)
             QSet<QString> freshKeys;
             for (const RoutedEntry &routed : m_service.resolvedEntries()) {
                 if (!routed.urlOnly)
-                    freshKeys.insert(routed.entry.platform + QLatin1Char('\n')
-                                     + routed.entry.contentId);
+                    freshKeys.insert(dedupeKey(routed.entry));
             }
             m_taken.removeIf([&freshKeys](const RoutedEntry &routed) {
-                return freshKeys.contains(routed.entry.platform + QLatin1Char('\n')
-                                          + routed.entry.contentId);
+                return freshKeys.contains(dedupeKey(routed.entry));
             });
             syncModels();
             // Smart Mode 直下（票 16；v0.3 票 03 含合集整批）与直投的自动入队都走这里；
@@ -1552,6 +1550,50 @@ void AppSession::setLibraryDirectory(const QString &path, bool fromSettingsWindo
         setNotice(message, QStringLiteral("accent"));
 }
 
+void AppSession::exportList(const QString &path)
+{
+    if (!m_service.exportLibrary(path)) {
+        setSettingsWarning(QStringLiteral("导出没写成。检查保存位置是否可写。"));
+        return;
+    }
+    setSettingsNotice(QStringLiteral("导出了 %1 条库条目。")
+                          .arg(m_service.library().entries().size()));
+}
+
+void AppSession::importList(const QString &path)
+{
+    const auto imported = m_service.importLibrary(path);
+    if (!imported.ok) {
+        setSettingsWarning(imported.failureReason);
+        return;
+    }
+
+    // 撞既有非库行（解析 / 在飞 / 失败 / 已导入）静默吸收：不生第二行、不覆盖其状态
+    //（定案 4，行身份本来就是去重键）。服务层已吸收「已在库」，这里吸收「已在主列表/批次」。
+    QSet<QString> existingKeys;
+    for (const RoutedEntry &routed : m_taken)
+        existingKeys.insert(dedupeKey(routed.entry));
+    for (const RoutedEntry &routed : m_service.resolvedEntries())
+        existingKeys.insert(dedupeKey(routed.entry));
+
+    int added = 0;
+    for (const RoutedEntry &routed : imported.entries) {
+        const QString key = dedupeKey(routed.entry);
+        if (existingKeys.contains(key))
+            continue;
+        existingKeys.insert(key);
+        // 导入行住主列表待下载桶（m_taken）：与解析结果同待遇，走既有 sync 吸收与下载/重试。
+        m_taken.append(routed);
+        ++added;
+    }
+    syncModels();
+    // 成功路也报三段计数（定案 5）；空文件 / 全吸收报 0 条不算失败。
+    setSettingsNotice(QStringLiteral("导入 %1 条新条目，吸收 %2 条已在库，跳过 %3 条坏条目。")
+                          .arg(added)
+                          .arg(imported.absorbed)
+                          .arg(imported.skipped));
+}
+
 void AppSession::setThemeMode(int mode)
 {
     const int clamped = qBound(0, mode, 2);
@@ -2002,7 +2044,7 @@ void AppSession::syncModels()
 
     QSet<QString> takenKeys;
     for (const RoutedEntry &routed : m_taken)
-        takenKeys.insert(routed.entry.platform + QLatin1Char('\n') + routed.entry.contentId);
+        takenKeys.insert(dedupeKey(routed.entry));
 
     QList<RoutedEntry> mainInput = m_taken;
     QList<RoutedEntry> batchInput;
@@ -2010,8 +2052,7 @@ void AppSession::syncModels()
         // 直投的载体行住主列表（票 17 / ADR-0010）：它是下载的替身，不是可挑选的解析结果。
         if (routed.urlOnly)
             mainInput.append(routed);
-        else if (!takenKeys.contains(routed.entry.platform + QLatin1Char('\n')
-                                     + routed.entry.contentId))
+        else if (!takenKeys.contains(dedupeKey(routed.entry)))
             batchInput.append(routed);
     }
 

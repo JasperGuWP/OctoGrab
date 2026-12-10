@@ -5,6 +5,11 @@
 #include <QDebug>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QSet>
 
 #include <core/platform.h>
 
@@ -676,6 +681,77 @@ bool ApplicationService::removeFromLibrary(const QString &libraryPath)
     recomputeProcessed();
     emit libraryChanged();
     return true;
+}
+
+bool ApplicationService::exportLibrary(const QString &filePath) const
+{
+    // 顶层信封（定案 7）：version 必须是 1，entries 是库条目的 sidecar 形状数组。
+    QJsonObject envelope;
+    envelope.insert(QStringLiteral("version"), 1);
+    envelope.insert(QStringLiteral("entries"), m_library.exportedEntries());
+
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly))
+        return false;
+    file.write(QJsonDocument(envelope).toJson(QJsonDocument::Indented));
+    return file.commit();
+}
+
+ApplicationService::LibraryImport ApplicationService::importLibrary(const QString &filePath) const
+{
+    LibraryImport result;
+
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        result.failureReason = QStringLiteral("读不出这个文件。检查它还在不在、能不能读。");
+        return result;
+    }
+
+    // 整文件坏才整败（定案 5）：不是 JSON、顶层不是对象、version 认不出、entries 不是数组。
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+        result.failureReason = QStringLiteral("这个文件不是 JSON。用 OctoGrab 导出的清单再试。");
+        return result;
+    }
+    const QJsonObject envelope = document.object();
+    if (envelope.value(QStringLiteral("version")).toInt() != 1
+        || !envelope.value(QStringLiteral("entries")).isArray()) {
+        result.failureReason = QStringLiteral("认不出这个清单的形状。用 OctoGrab 导出的清单再试。");
+        return result;
+    }
+
+    // 文件内同键收第一条、后面静默跳过（与解析去重同口径，定案 4）。
+    QSet<QString> seen;
+    const QJsonArray entries = envelope.value(QStringLiteral("entries")).toArray();
+    for (const QJsonValue &value : entries) {
+        // 个别条目坏跳过、好条照收（与库重建「弃那条不弃库」同构）。非对象值 toObject()
+        // 给空对象，硬门槛自然把它判坏。
+        const auto entry = entryFromSidecarObject(value.toObject());
+        if (!entry) {
+            ++result.skipped;
+            continue;
+        }
+        const QString key = dedupeKey(*entry);
+        if (seen.contains(key))
+            continue;
+        seen.insert(key);
+        // 键已在库不生第二行（定案 4）：计「吸收」。撞既有非库行的吸收归界面层与模型 sync。
+        if (m_library.contains(entry->platform, entry->contentId)) {
+            ++result.absorbed;
+            continue;
+        }
+        // 新条目是会话态待下载行：与解析结果同待遇——出处那一格显「照当前选择将会由谁完成」
+        // （routes，可覆盖），不是历史既成事实，所以清掉 sidecar 带来的 provenance。
+        // routes 按路由表算好（微信哈希键 sourceUrl 空 → routes 空，点下载走不通如实报失败，
+        // 不发明预检），processed=false、urlOnly=false。
+        MediaEntry pending = *entry;
+        pending.provenance.reset();
+        result.entries.append(
+            RoutedEntry{pending, routesFor(pending.sourceUrl, pending.platform), false});
+    }
+    result.ok = true;
+    return result;
 }
 
 BackendAdapter *ApplicationService::adapterForEntry(const MediaEntry &entry,

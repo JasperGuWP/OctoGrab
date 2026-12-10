@@ -379,6 +379,11 @@ public:
     // fromSettingsWindow 只决定「文件没跟着搬」那句提示说给哪个面：设置窗改的留在设置窗，
     // 工具条 / 解析窗改的走主窗 notice——改目录时用户站在哪个面，话就说给哪个面。
     Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsWindow);
+    // 导出 / 导入下载列表（v0.3 票 07，设置窗常规类媒体库节）。导出聚合全部库条目成单个
+    // JSON；导入产出主列表会话态待下载行（不触发下载、不建库记录），按去重键吸收。
+    // 两者的结果都走 settingsNotice 细行（票 19 按入口路由先例：用户站在设置窗，话说给设置窗）。
+    Q_INVOKABLE void exportList(const QString &path);
+    Q_INVOKABLE void importList(const QString &path);
     Q_INVOKABLE void setThemeMode(int mode);
     Q_INVOKABLE void setRouteDefault(int row, int choice);
     Q_INVOKABLE void acceptProvisioningOffer();
@@ -533,9 +538,10 @@ private:
     EntryListModel m_model;
     // 解析窗的批次模型（票 18）：选择状态、退役标志那套机制原样复用，只是不收库行。
     EntryListModel m_batchModel;
-    // 被下载领走、还没入库的行（票 18）。它们离开批次、住主列表，走既有进度 / 失败 / 重试；
-    // 入库那一刻由库行接手（sync 的吸收），这里随之 prune。新解析换批不丢它们——
-    // 丢弃的只是旧批**未下载**的行（服务层既有替换语义）。
+    // 被下载领走或导入（v0.3 票 07）、还没入库的行（票 18）。它们离开批次、住主列表，走既有
+    // 进度 / 失败 / 重试；入库那一刻由库行接手（sync 的吸收），这里随之 prune。新解析换批不丢
+    // 它们——丢弃的只是旧批**未下载**的行（服务层既有替换语义）。导入行与解析结果同待遇：
+    // 会话态待下载、不自动下载、重启即散。
     QList<RoutedEntry> m_taken;
     BackendStatusModel m_backendCards;
     QProcess *m_versionProbe = nullptr;

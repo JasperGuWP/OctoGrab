@@ -14,15 +14,8 @@ namespace octograb {
 
 namespace {
 
-// 去重键：平台 + 内容 ID（CONTEXT.md）。分隔符取换行：两者都不含它，拼起来才不会被
-// ("a", "bc") 与 ("ab", "c") 撞成同一个键。
-QString dedupeKey(const MediaEntry &entry)
-{
-    return entry.platform + QLatin1Char('\n') + entry.contentId;
-}
-
 // 行的身份。前缀把两种键分开：库路径与「平台 + 内容 ID」都是自由文本，
-// 不加前缀就可能撞上（库里那个文件名恰好等于另一个键的拼法）。
+// 不加前缀就可能撞上（库里那个文件名恰好等于另一个键的拼法）。去重键本身在 core（dedupeKey）。
 QString rowKey(const MediaEntry &entry)
 {
     if (!entry.libraryPath.isEmpty())

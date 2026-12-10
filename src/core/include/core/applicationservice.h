@@ -131,6 +131,28 @@ public:
     // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
     bool removeFromLibrary(const QString &libraryPath);
 
+    // ---- 导出 / 导入下载列表（v0.3 票 07，对齐 4KVD+）----
+    //
+    // 导出 = 聚合 sidecar：全部库条目按库序（最近入库在前）写进单个 JSON 信封
+    // {"version":1,"entries":[...]}，每条与盘上 sidecar 字节形状一致（缺值整段省略、
+    // 绝对路径不进）。无视 tab/搜索/排序，非库行不导。写失败返回 false。
+    bool exportLibrary(const QString &filePath) const;
+
+    // 导入的产出与三段计数（定案 5）。ok=false 是整文件坏（读不出 / 不是 JSON / 顶层形状
+    // 不对 / version 认不出），failureReason 是可直接显示的一句；个别条目坏只跳过那一条。
+    struct LibraryImport {
+        bool ok = false;
+        QString failureReason;
+        // 校验通过、去重键不在库里的新条目（文件内同键只收第一条）。routes 已按路由表算好，
+        // processed=false、urlOnly=false——它们是会话态待下载行，不是库记录、不触发下载。
+        QList<RoutedEntry> entries;
+        int absorbed = 0; // 去重键已在库（不生第二行）
+        int skipped = 0;  // 坏条目（硬门槛缺一）
+    };
+    // 导入：FileDialog 选中的 JSON → 校验形状 → 按去重键吸收。只读文件与库、算路由，
+    // 不改任何既有状态（注入主列表待下载行由界面层做，撞既有非库行在那里静默吸收）。
+    LibraryImport importLibrary(const QString &filePath) const;
+
 signals:
     void resolvingChanged();
     // 解析出的条目列表变了：一次新解析开始时清空、解析结果到达时重填。

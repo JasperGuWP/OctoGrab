@@ -759,6 +759,20 @@ private slots:
     // v0.3 票 03：Smart Mode 的合集直下覆盖 dtk 主页批——「零回归」指路由分岔不变，
     // 解析之后的自动入队统一受开关管辖（dtk 单条早已如此，ADR-0015）。
     void smartModeOnQueuesTheDtkHomepageBatch();
+
+    // v0.3 票 07：导出/导入下载列表（JSON）。导出聚合 sidecar 形状、导入按去重键吸收，
+    // 坏条跳过好条照收、整文件坏才整败。注入主列表待下载行由界面层做（真窗口验收兜）。
+    void exportWritesVersionedEnvelopeOfSidecarShapes();
+    void exportEmptyLibraryWritesEmptyEntries();
+    void exportToUnwritablePathFails();
+    void importRoundTripsExportedEntriesAsPendingRows();
+    void importAbsorbsKeysAlreadyInLibrary();
+    void importSkipsBadEntriesButKeepsGoodOnes();
+    void importWholeFileBadFailsMatrix();
+    void importEmptyEntriesSucceedsWithZeroCounts();
+    void importDedupesSameKeyWithinFile();
+    void importWeChatHashKeyEntryHasEmptyRoutes();
+    void importCreatesNoLibraryRecordsAndTriggersNoDownload();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -3626,6 +3640,350 @@ void TstApplicationService::smartModeOnQueuesTheDtkHomepageBatch()
         QVERIFY(ingested.provenance.has_value());
         QCOMPARE(backendName(ingested.provenance->backend), QStringLiteral("dtk"));
     }
+}
+
+// ---- 导出/导入下载列表（v0.3 票 07）----
+
+// 手写一条 sidecar 形状条目：硬门槛齐全（platform/contentId/fileName/mediaType/backend）。
+QJsonObject listEntryObject(const QString &contentId,
+                            const QString &title = kTitle,
+                            const QString &sourceUrl = kYouTubeUrl.toString())
+{
+    QJsonObject provenance;
+    provenance.insert(QStringLiteral("backend"), kGenericBackendName);
+    provenance.insert(QStringLiteral("watermarkFree"), true);
+    QJsonObject entry;
+    entry.insert(QStringLiteral("platform"), kPlatform);
+    entry.insert(QStringLiteral("contentId"), contentId);
+    entry.insert(QStringLiteral("title"), title);
+    entry.insert(QStringLiteral("sourceUrl"), sourceUrl);
+    entry.insert(QStringLiteral("mediaType"), QStringLiteral("video"));
+    entry.insert(QStringLiteral("fileName"), contentId + QStringLiteral(".mp4"));
+    entry.insert(QStringLiteral("provenance"), provenance);
+    return entry;
+}
+
+// 把顶层信封写进临时文件，返回路径；version 可配来造「认不出」的情况。
+QString writeListFile(const QString &directory, const QJsonArray &entries, int version = 1)
+{
+    QJsonObject envelope;
+    envelope.insert(QStringLiteral("version"), version);
+    envelope.insert(QStringLiteral("entries"), entries);
+    const QString path = QDir(directory).filePath(QStringLiteral("list.json"));
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write(QJsonDocument(envelope).toJson(QJsonDocument::Indented));
+    return path;
+}
+
+// 写原始字节（造「不是 JSON / 顶层形状不对」这类整文件坏的情况），返回路径。
+QString writeRawFile(const QString &directory, const QString &name, const QByteArray &bytes)
+{
+    const QString path = QDir(directory).filePath(name);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly))
+        return {};
+    file.write(bytes);
+    return path;
+}
+
+void TstApplicationService::exportWritesVersionedEnvelopeOfSidecarShapes()
+{
+    MainSeam seam;
+    QVERIFY(seam.libraryDir.isValid());
+    QTemporaryDir exportDir;
+    QVERIFY(exportDir.isValid());
+
+    // 两条入库条目：一条带字幕与可选字段，一条最小。库序 = 最近入库在前。
+    seam.adapter.scriptSubtitles({QStringLiteral("en"), QStringLiteral("zh-CN")});
+    MediaEntry rich = candidate();
+    rich.durationSeconds = 212;
+    rich.sizeBytes = 12345678;
+    rich.resolutionHeight = 1080;
+    rich.fps = 30;
+    rich.uploadDate = QDate(2009, 10, 25);
+    rich.collection = Collection{CollectionKind::Playlist, QStringLiteral("我的播放列表")};
+    const auto first = seam.ingest(rich);
+    QVERIFY(first.has_value());
+
+    seam.adapter.scriptSubtitles({});
+    const auto second = seam.ingest(
+        candidate(QStringLiteral("第二条"), kAuthor, kContentId + QStringLiteral("2")));
+    QVERIFY(second.has_value());
+
+    const QString path = QDir(exportDir.path()).filePath(QStringLiteral("export.json"));
+    QVERIFY(seam.service.exportLibrary(path));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject envelope = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(envelope.value(QStringLiteral("version")).toInt(), 1);
+    const QJsonArray entries = envelope.value(QStringLiteral("entries")).toArray();
+    QCOMPARE(entries.size(), qsizetype{2});
+
+    // 库序：最近入库的 second 在前。每条与盘上 sidecar 字节形状一致（零新序列化逻辑）。
+    QCOMPARE(entries.at(0).toObject(), readSidecar(*second));
+    QCOMPARE(entries.at(1).toObject(), readSidecar(*first));
+
+    // 富条目的可选字段与字幕清单都在；绝对路径从不进产物。
+    const QJsonObject richObject = entries.at(1).toObject();
+    QCOMPARE(richObject.value(QStringLiteral("fileName")).toString(),
+             QFileInfo(first->libraryPath).fileName());
+    QCOMPARE(richObject.value(QStringLiteral("subtitleLanguages")).toArray().size(), qsizetype{2});
+    QCOMPARE(richObject.value(QStringLiteral("fps")).toInt(), 30);
+    QVERIFY(!richObject.contains(QStringLiteral("libraryPath")));
+    QVERIFY(!richObject.contains(QStringLiteral("localThumbnailPath")));
+}
+
+void TstApplicationService::exportEmptyLibraryWritesEmptyEntries()
+{
+    MainSeam seam;
+    QVERIFY(seam.libraryDir.isValid());
+    QTemporaryDir exportDir;
+    QVERIFY(exportDir.isValid());
+
+    const QString path = QDir(exportDir.path()).filePath(QStringLiteral("export.json"));
+    QVERIFY(seam.service.exportLibrary(path));
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const QJsonObject envelope = QJsonDocument::fromJson(file.readAll()).object();
+    QCOMPARE(envelope.value(QStringLiteral("version")).toInt(), 1);
+    QVERIFY(envelope.value(QStringLiteral("entries")).isArray());
+    QCOMPARE(envelope.value(QStringLiteral("entries")).toArray().size(), qsizetype{0});
+}
+
+void TstApplicationService::exportToUnwritablePathFails()
+{
+    MainSeam seam;
+    QVERIFY(seam.libraryDir.isValid());
+    // 父目录不存在：QSaveFile 打不开，导出如实报失败。
+    const QString path =
+        QDir(seam.libraryDir.path()).filePath(QStringLiteral("no-such-dir/export.json"));
+    QVERIFY(!seam.service.exportLibrary(path));
+}
+
+void TstApplicationService::importRoundTripsExportedEntriesAsPendingRows()
+{
+    MainSeam source;
+    QVERIFY(source.libraryDir.isValid());
+    QTemporaryDir exportDir;
+    QVERIFY(exportDir.isValid());
+
+    MediaEntry rich = candidate();
+    rich.durationSeconds = 212;
+    rich.resolutionHeight = 1080;
+    rich.fps = 30;
+    rich.uploadDate = QDate(2009, 10, 25);
+    rich.collection = Collection{CollectionKind::Channel, QStringLiteral("我的频道")};
+    source.adapter.scriptSubtitles({QStringLiteral("en")});
+    const auto ingested = source.ingest(rich);
+    QVERIFY(ingested.has_value());
+
+    const QString path = QDir(exportDir.path()).filePath(QStringLiteral("export.json"));
+    QVERIFY(source.service.exportLibrary(path));
+
+    // 导入到一个全新的空库：全是新条目，无吸收、无跳过。
+    MainSeam target;
+    QVERIFY(target.libraryDir.isValid());
+    const auto imported = target.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QVERIFY(imported.failureReason.isEmpty());
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    QCOMPARE(imported.absorbed, 0);
+    QCOMPARE(imported.skipped, 0);
+
+    const RoutedEntry &routed = imported.entries.first();
+    QCOMPARE(routed.entry.platform, kPlatform);
+    QCOMPARE(routed.entry.contentId, kContentId);
+    QCOMPARE(routed.entry.title, kTitle);
+    QCOMPARE(routed.entry.sourceUrl, kYouTubeUrl);
+    QCOMPARE(routed.entry.mediaType, MediaType::Video);
+    QCOMPARE(routed.entry.durationSeconds, rich.durationSeconds);
+    QCOMPARE(routed.entry.resolutionHeight, rich.resolutionHeight);
+    QCOMPARE(routed.entry.fps, rich.fps);
+    QCOMPARE(routed.entry.uploadDate, rich.uploadDate);
+    QVERIFY(routed.entry.collection.has_value());
+    QCOMPARE(routed.entry.collection->title, QStringLiteral("我的频道"));
+    QCOMPARE(routed.entry.subtitleLanguages, QStringList{QStringLiteral("en")});
+    // 与解析结果同待遇：待下载行，provenance 清掉、routes 按路由表算好、未处理、非载体。
+    QVERIFY(!routed.entry.provenance.has_value());
+    QVERIFY(routed.entry.libraryPath.isEmpty());
+    QVERIFY(!routed.processed);
+    QVERIFY(!routed.urlOnly);
+    QVERIFY(!routed.routes.isEmpty());
+    QCOMPARE(routed.routes.first().backend, BackendId::YtDlp);
+}
+
+void TstApplicationService::importAbsorbsKeysAlreadyInLibrary()
+{
+    MainSeam seam;
+    QVERIFY(seam.libraryDir.isValid());
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+
+    // 库里已有一条（去重键 kContentId）。
+    QVERIFY(seam.ingest(candidate()).has_value());
+
+    // 文件里含那条键（吸收）+ 一条新键（新条目）。
+    const QJsonArray entries{listEntryObject(kContentId),
+                             listEntryObject(QStringLiteral("new-id"), QStringLiteral("新条目"))};
+    const QString path = writeListFile(listDir.path(), entries);
+    QVERIFY(!path.isEmpty());
+
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.absorbed, 1);
+    QCOMPARE(imported.skipped, 0);
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    QCOMPARE(imported.entries.first().entry.contentId, QStringLiteral("new-id"));
+    // 导入不建库记录：库还是原来那一条。
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+void TstApplicationService::importSkipsBadEntriesButKeepsGoodOnes()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+
+    QJsonObject missingContentId = listEntryObject(kContentId);
+    missingContentId.remove(QStringLiteral("contentId"));
+    QJsonObject missingFileName = listEntryObject(QStringLiteral("a"));
+    missingFileName.remove(QStringLiteral("fileName"));
+    QJsonObject badMediaType = listEntryObject(QStringLiteral("b"));
+    badMediaType.insert(QStringLiteral("mediaType"), QStringLiteral("hologram"));
+    QJsonObject badBackend = listEntryObject(QStringLiteral("c"));
+    QJsonObject provenance;
+    provenance.insert(QStringLiteral("backend"), QStringLiteral("no-such-backend"));
+    badBackend.insert(QStringLiteral("provenance"), provenance);
+
+    const QJsonArray entries{
+        listEntryObject(QStringLiteral("good")),
+        missingContentId,
+        missingFileName,
+        badMediaType,
+        badBackend,
+        QJsonValue(QStringLiteral("not-an-object")),
+    };
+    const QString path = writeListFile(listDir.path(), entries);
+    QVERIFY(!path.isEmpty());
+
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.skipped, 5);
+    QCOMPARE(imported.absorbed, 0);
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    QCOMPARE(imported.entries.first().entry.contentId, QStringLiteral("good"));
+}
+
+void TstApplicationService::importWholeFileBadFailsMatrix()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+    const QString dir = listDir.path();
+
+    // 读不出（文件不存在）。
+    const auto missing = seam.service.importLibrary(QDir(dir).filePath(QStringLiteral("nope.json")));
+    QVERIFY(!missing.ok);
+    QVERIFY(!missing.failureReason.isEmpty());
+
+    // 不是 JSON / 顶层是数组 / 缺 version / entries 不是数组：整文件坏才整败。
+    QVERIFY(!seam.service.importLibrary(writeRawFile(dir, QStringLiteral("notjson.json"),
+                                                     QByteArrayLiteral("this is not json {{{"))).ok);
+    QVERIFY(!seam.service.importLibrary(writeRawFile(dir, QStringLiteral("array.json"),
+                                                     QByteArrayLiteral("[1,2,3]"))).ok);
+    QVERIFY(!seam.service.importLibrary(writeRawFile(dir, QStringLiteral("noversion.json"),
+                                                     QByteArrayLiteral("{\"entries\":[]}"))).ok);
+    QVERIFY(!seam.service.importLibrary(
+                writeRawFile(dir, QStringLiteral("badentries.json"),
+                             QByteArrayLiteral("{\"version\":1,\"entries\":\"not-an-array\"}"))).ok);
+
+    // version 不是 1。
+    const QString wrongVersionPath = writeListFile(dir, QJsonArray{}, 2);
+    QVERIFY(!seam.service.importLibrary(wrongVersionPath).ok);
+}
+
+void TstApplicationService::importEmptyEntriesSucceedsWithZeroCounts()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+    const QString path = writeListFile(listDir.path(), QJsonArray{});
+    QVERIFY(!path.isEmpty());
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.entries.size(), qsizetype{0});
+    QCOMPARE(imported.absorbed, 0);
+    QCOMPARE(imported.skipped, 0);
+}
+
+void TstApplicationService::importDedupesSameKeyWithinFile()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+    const QJsonArray entries{
+        listEntryObject(kContentId, QStringLiteral("第一条")),
+        listEntryObject(kContentId, QStringLiteral("第二条")),
+    };
+    const QString path = writeListFile(listDir.path(), entries);
+    QVERIFY(!path.isEmpty());
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    QCOMPARE(imported.entries.first().entry.title, QStringLiteral("第一条"));
+    QCOMPARE(imported.skipped, 0);
+    QCOMPARE(imported.absorbed, 0);
+}
+
+void TstApplicationService::importWeChatHashKeyEntryHasEmptyRoutes()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+    QJsonObject provenance;
+    provenance.insert(QStringLiteral("backend"), QStringLiteral("wx_channels_download"));
+    provenance.insert(QStringLiteral("watermarkFree"), true);
+    QJsonObject entry;
+    entry.insert(QStringLiteral("platform"), platforms::kWeChatChannels);
+    entry.insert(QStringLiteral("contentId"), QStringLiteral("hash-key"));
+    entry.insert(QStringLiteral("title"), QStringLiteral("视频号视频"));
+    entry.insert(QStringLiteral("sourceUrl"), QString());
+    entry.insert(QStringLiteral("mediaType"), QStringLiteral("video"));
+    entry.insert(QStringLiteral("fileName"), QStringLiteral("hash-key.mp4"));
+    entry.insert(QStringLiteral("provenance"), provenance);
+    const QString path = writeListFile(listDir.path(), QJsonArray{entry});
+    QVERIFY(!path.isEmpty());
+
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    QCOMPARE(imported.skipped, 0);
+    const RoutedEntry &routed = imported.entries.first();
+    QCOMPARE(routed.entry.platform, platforms::kWeChatChannels);
+    QVERIFY(routed.entry.sourceUrl.isEmpty());
+    // sourceUrl 空 → 没有后端接 → routes 空：点下载走不通如实报失败，不发明预检。
+    QVERIFY(routed.routes.isEmpty());
+}
+
+void TstApplicationService::importCreatesNoLibraryRecordsAndTriggersNoDownload()
+{
+    MainSeam seam;
+    QTemporaryDir listDir;
+    QVERIFY(listDir.isValid());
+    const QString path = writeListFile(listDir.path(), QJsonArray{listEntryObject(kContentId)});
+    QVERIFY(!path.isEmpty());
+
+    const auto imported = seam.service.importLibrary(path);
+    QVERIFY(imported.ok);
+    QCOMPARE(imported.entries.size(), qsizetype{1});
+    // 导入只产出待下载行：不建库记录、不触发下载、不动解析批次。
+    QVERIFY(seam.service.library().entries().isEmpty());
+    QCOMPARE(seam.adapter.startedDownloads(), 0);
+    QVERIFY(seam.service.resolvedEntries().isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

@@ -129,6 +129,16 @@ Window {
     // 用一个 purpose 字符串分流，比摆两个几乎一样的 Dialog 少一处会跑偏的地方。
     property string folderPurpose: ""
 
+    // file:/// URL ↔ 本地路径（v0.3 票 07，导出/导入共用）。读选中结果必须解码：
+    // url.toString() 把空格等编码成 %20，不去掉就会把含空格的路径当成字面 %20 写错地方。
+    // 设起始目录反过来：反斜杠换正斜杠拼 file:///（QUrl 容忍空格，读侧 toLocalFile 自会解码）。
+    function urlToLocalPath(u) {
+        return decodeURIComponent(u.toString().replace(/^file:\/*/, ""))
+    }
+    function localPathToFolderUrl(p) {
+        return "file:///" + p.replace(/\\/g, "/")
+    }
+
     FolderDialog {
         id: folderDialog
 
@@ -142,6 +152,26 @@ Window {
             else if (settingsWindow.folderPurpose === "douyin")
                 settingsWindow.session.setDouyinDirectory(path)
         }
+    }
+
+    // 导出 / 导入下载列表（v0.3 票 07）。两个 FileDialog：导出走保存（覆盖确认交原生保存
+    // 对话框自带语义），导入走打开。起始目录都 = 库目录、每次开都重设（不记忆上次目录，
+    // 注册表零新增）。过滤器只认 JSON。选中结果 selectedFile 是 file:/// URL，解码交给会话。
+    FileDialog {
+        id: exportFileDialog
+
+        fileMode: FileDialog.SaveFile
+        nameFilters: [qsTr("JSON 文件 (*.json)")]
+        defaultSuffix: "json"
+        onAccepted: settingsWindow.session.exportList(settingsWindow.urlToLocalPath(selectedFile))
+    }
+
+    FileDialog {
+        id: importFileDialog
+
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("JSON 文件 (*.json)")]
+        onAccepted: settingsWindow.session.importList(settingsWindow.urlToLocalPath(selectedFile))
     }
 
     // 启动代理前的确认（ui.md 反馈三级：需要确认的走对话框——提权与改系统代理都在这一档）。
@@ -368,6 +398,34 @@ Window {
                                 onClicked: {
                                     settingsWindow.folderPurpose = "library"
                                     folderDialog.open()
+                                }
+                            }
+                        }
+
+                        // 导出 / 导入列表（v0.3 票 07）：紧挨库目录。空库照导（entries: []），
+                        // 按钮不灰。起始目录 = 库目录；导出默认文件名预填可改。
+                        RowLayout {
+                            spacing: Theme.space2
+
+                            Button {
+                                text: qsTr("导出列表…")
+                                onClicked: {
+                                    const folder = settingsWindow.localPathToFolderUrl(
+                                                       settingsWindow.session.libraryDirectory)
+                                    exportFileDialog.currentFolder = folder
+                                    exportFileDialog.currentFile = folder + "/octograb-export-"
+                                            + Qt.formatDate(new Date(), "yyyyMMdd") + ".json"
+                                    exportFileDialog.open()
+                                }
+                            }
+
+                            Button {
+                                text: qsTr("导入列表…")
+                                onClicked: {
+                                    importFileDialog.currentFolder =
+                                            settingsWindow.localPathToFolderUrl(
+                                                settingsWindow.session.libraryDirectory)
+                                    importFileDialog.open()
                                 }
                             }
                         }

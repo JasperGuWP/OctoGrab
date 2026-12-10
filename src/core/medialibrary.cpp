@@ -149,10 +149,11 @@ bool moveFile(const QString &from, const QString &to)
     return QFile::remove(from);
 }
 
-bool writeSidecar(const QString &sidecarPath,
-                  const MediaEntry &entry,
-                  const Provenance &provenance,
-                  const QString &mediaFileName)
+// sidecar 的键形状（v0.3 票 07 起写 sidecar 与导出清单共用）：缺的字段整段省略，
+// 不写 null——读回来的时候「没有这个键」就是「后端没报」。
+QJsonObject sidecarObjectFor(const MediaEntry &entry,
+                             const Provenance &provenance,
+                             const QString &mediaFileName)
 {
     QJsonObject sidecar;
     sidecar.insert(kKeyPlatform, entry.platform);
@@ -196,7 +197,15 @@ bool writeSidecar(const QString &sidecarPath,
     if (!entry.subtitleLanguages.isEmpty())
         sidecar.insert(kKeySubtitleLanguages, QJsonArray::fromStringList(entry.subtitleLanguages));
 
-    // 缺的字段整段省略，不写 null：读回来的时候「没有这个键」就是「后端没报」。
+    return sidecar;
+}
+
+bool writeSidecar(const QString &sidecarPath,
+                  const MediaEntry &entry,
+                  const Provenance &provenance,
+                  const QString &mediaFileName)
+{
+    const QJsonObject sidecar = sidecarObjectFor(entry, provenance, mediaFileName);
     QSaveFile file(sidecarPath);
     if (!file.open(QIODevice::WriteOnly))
         return false;
@@ -204,28 +213,24 @@ bool writeSidecar(const QString &sidecarPath,
     return file.commit();
 }
 
-// sidecar → 条目。键名与 writeSidecar 共用上面那一组常量。
+} // namespace
+
+// sidecar 对象 → 条目（v0.3 票 07 起库重建与导入清单共用）。键名与 sidecarObjectFor 共用
+// 上面那一组常量。硬门槛：platform / contentId / fileName / mediaType / backend 缺一即弃。
+// 定义在匿名命名空间之外，导入清单（applicationservice.cpp）才调得到。
 //
 // 读不出条目就返回 std::nullopt。「缺 sidecar」与「sidecar 读不懂」是同一种待遇：
 // 不索引、不报错、不猜——猜出来的字段会变成一个界面上看得见、库里其实没有的东西。
-std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
+// 这里只认对象形状，不查媒体文件在不在、不填 libraryPath / localThumbnailPath：
+// 那两件事是「库目录是事实来源」的产物，归下面那个按文件读的外壳做，导入清单免查文件存在。
+std::optional<MediaEntry> entryFromSidecarObject(const QJsonObject &sidecar)
 {
-    QFile file(sidecarFile.absoluteFilePath());
-    if (!file.open(QIODevice::ReadOnly))
-        return std::nullopt;
-    const QJsonObject sidecar = QJsonDocument::fromJson(file.readAll()).object();
-
     const QString platform = sidecar.value(kKeyPlatform).toString();
     const QString contentId = sidecar.value(kKeyContentId).toString();
     const QString fileName = sidecar.value(kKeyFileName).toString();
     // 平台与内容 ID 是去重键的两半，fileName 是找到媒体文件的唯一线索：缺一个就认不出
     // 这是哪条内容，索引里留着只会和别的条目撞键。
     if (platform.isEmpty() || contentId.isEmpty() || fileName.isEmpty())
-        return std::nullopt;
-
-    const QString libraryPath = sidecarFile.dir().absoluteFilePath(fileName);
-    // 媒体文件不在了（用户在文件管理器里删掉了）：库目录是事实来源，索引跟着它走。
-    if (!QFileInfo::exists(libraryPath))
         return std::nullopt;
 
     const auto mediaType = mediaTypeForName(sidecar.value(kKeyMediaType).toString());
@@ -281,15 +286,38 @@ std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
         kind && !collectionTitle.isEmpty())
         entry.collection = Collection{*kind, collectionTitle};
 
-    entry.libraryPath = libraryPath;
-    discoverLocalThumbnail(entry);
-
     // 外挂字幕语言清单（v0.3 票 05）：没有这个键就是没有字幕，字段留空。
     const QJsonArray subtitleArray = sidecar.value(kKeySubtitleLanguages).toArray();
     for (const QJsonValue &value : subtitleArray) {
         if (!value.toString().isEmpty())
             entry.subtitleLanguages.append(value.toString());
     }
+    return entry;
+}
+
+namespace {
+
+// 按文件读 sidecar 的外壳（库重建专用）：在对象形状之上再叠「库目录是事实来源」那两件事——
+// 媒体文件不在了就不索引，libraryPath 与本地首帧图按盘上事实填。导入清单不走这一层。
+std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
+{
+    QFile file(sidecarFile.absoluteFilePath());
+    if (!file.open(QIODevice::ReadOnly))
+        return std::nullopt;
+    const QJsonObject sidecar = QJsonDocument::fromJson(file.readAll()).object();
+
+    auto entry = entryFromSidecarObject(sidecar);
+    if (!entry)
+        return std::nullopt;
+
+    const QString libraryPath =
+        sidecarFile.dir().absoluteFilePath(sidecar.value(kKeyFileName).toString());
+    // 媒体文件不在了（用户在文件管理器里删掉了）：库目录是事实来源，索引跟着它走。
+    if (!QFileInfo::exists(libraryPath))
+        return std::nullopt;
+
+    entry->libraryPath = libraryPath;
+    discoverLocalThumbnail(*entry);
     return entry;
 }
 
@@ -315,6 +343,20 @@ void MediaLibrary::setDirectory(const QString &libraryDirectory)
 const QList<MediaEntry> &MediaLibrary::entries() const
 {
     return m_entries;
+}
+
+QJsonArray MediaLibrary::exportedEntries() const
+{
+    // 导出 = 聚合 sidecar（v0.3 票 07）：逐条复用写侧那一份键形状，零新序列化逻辑。
+    // 库序（最近入库在前）原样写，无视 tab/搜索/排序。库条目的 provenance 必有值
+    //（入库与重建的硬门槛），fileName 从库路径派生——绝对路径不进产物，只取文件名。
+    QJsonArray entries;
+    for (const MediaEntry &entry : m_entries) {
+        entries.append(sidecarObjectFor(entry,
+                                        *entry.provenance,
+                                        QFileInfo(entry.libraryPath).fileName()));
+    }
+    return entries;
 }
 
 bool MediaLibrary::contains(const QString &platform, const QString &contentId) const

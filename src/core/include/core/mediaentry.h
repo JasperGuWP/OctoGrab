@@ -117,4 +117,12 @@ struct MediaEntry {
     QStringList subtitleLanguages;
 };
 
+// 去重键：平台 + 内容 ID（CONTEXT.md）。分隔符取换行：两者都不含它，拼起来才不会被
+// ("a", "bc") 与 ("ab", "c") 撞成同一个键。全项目拼键只此一处（库吸收、模型行身份、
+// 导入吸收都走它），改分隔符不用散着改几文件。
+inline QString dedupeKey(const MediaEntry &entry)
+{
+    return entry.platform + QLatin1Char('\n') + entry.contentId;
+}
+
 } // namespace octograb

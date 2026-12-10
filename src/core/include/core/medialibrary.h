@@ -2,6 +2,8 @@
 
 #include <optional>
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -22,6 +24,12 @@ QString librarySubtitlePath(const QString &libraryPath, const QString &language)
 // 与库内名字同形状，取语言只此一处——改命名约定不用散着改三文件。
 QString subtitleLanguageFromFileName(const QString &fileName);
 
+// sidecar 对象 → 条目（v0.3 票 07）：库重建与导入清单共用的硬门槛与字段读法。
+// platform / contentId / fileName / mediaType / backend 缺一即弃，认不出返回 std::nullopt。
+// 只认对象形状，不查媒体文件存在、不填 libraryPath / localThumbnailPath——那两件事归
+// 库重建的按文件外壳做，导入清单免查文件存在（它产出的是待下载行，不是库记录）。
+std::optional<MediaEntry> entryFromSidecarObject(const QJsonObject &sidecar);
+
 // 媒体库。库目录是唯一物理事实来源，后端自己的输出目录一律视为临时区。
 // entries() 一律按最近入库在前。
 class MediaLibrary
@@ -31,6 +39,10 @@ public:
 
     const QString &directory() const;
     const QList<MediaEntry> &entries() const;
+
+    // 导出清单的条目数组（v0.3 票 07）：全部库条目按库序（最近入库在前），每条与盘上
+    // sidecar 字节形状一致（复用写侧序列化，缺值整段省略、绝对路径不进）。无视过滤与排序。
+    QJsonArray exportedEntries() const;
 
     // 去重键（平台 + 内容 ID，CONTEXT.md）在不在库里。
     // 两个调用方问的是同一件事：批量解析要据此标「已处理」（spec 故事 9），
