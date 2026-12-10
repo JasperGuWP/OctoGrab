@@ -5,7 +5,7 @@
 
 **Blocked by:** 无
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 导出：单 JSON 文件（FileDialog 保存），字段=sidecar 既有键集合原样（含 fileName、
       subtitleLanguages），缺值整段省略；绝对路径不进（libraryPath/localThumbnailPath
@@ -110,3 +110,5 @@ code-review 两轴：Standards 无硬违规，修三条判断性（去重键拼�
 真窗口含空格文件名双向复验），无 scope creep（defaultSuffix/导出成功 notice/清 provenance
 均定案推导）。文档：ui.md 新增骨架 17（设置窗媒体库节导出/导入，骨架 16 是字幕节故另立）、
 CONTEXT.md +下载清单词条、不立新 ADR（照票 01–06 先例）。
+
+落地提交 c5c5693（2026-12-10 /implement 指令「提交」，未推送），票面 Status 与本句随收口。
