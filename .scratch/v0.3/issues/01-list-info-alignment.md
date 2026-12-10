@@ -7,7 +7,7 @@
 
 **Blocked by:** 无
 
-**Status:** ready-for-human
+**Status:** done
 
 - [x] MediaEntry 加 `std::optional<int> fps`（yt-dlp `fps` 字段四舍五入；29.97→30）；
       sidecar 键 `fps` 写入/重建读回（照 sizeBytes 先例，缺省不写）；
@@ -88,3 +88,7 @@ Processed 分类认 downloadState）统一认 downloadState；② sidecar 读回
 跨父项 z 序做不到），ui.md 组件表/密度节随记；③ 在飞段参与排序与「重排进度行乱跳」的
 立票理由张力——定案排序只作用库段、在飞段恒原序（测试期望随改，ui.md 骨架 15 随校准）。
 修复后全量 ctest 16/16，样张浅深复看出角标完整压叠层。
+
+### 2026-12-10 — 收口
+
+提交 47c70e6（2026-12-10 用户指令「提交」，未推送）。票面置 done。
