@@ -6,7 +6,7 @@ SRT 落库目录、可选嵌入（ffmpeg mux，复用转换接缝）；字幕文
 
 **Blocked by:** 无
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] yt-dlp --write-subs/--sub-langs/--convert-subs srt；语言候选来自解析元数据
       （subtitles/automatic_captions 键），无字幕的条目不显入口
@@ -116,7 +116,7 @@ Windows.Graphics.Capture 偶留旧帧——Esc 后 a11y 已空但截图仍显弹
 文档：ui.md 骨架 1 补字幕段 / 骨架 16 设置字幕节 / 弹层节补自管理由 / 组件表
 +SubtitleSelect 与 ResolveWindow 修订 / 批量节补勾选∩候选；CONTEXT.md +外挂字幕/
 嵌入字幕/字幕预设三词条；AGENTS.md 现状行回写；不立新 ADR（照票 01–04 先例）。
-提交哈希收口时附。
+提交：a25f2e9（2026-12-10 用户指令「提交」，未推送）。
 
 ### 2026-12-10 — code-review 两轴与修后补验
 
