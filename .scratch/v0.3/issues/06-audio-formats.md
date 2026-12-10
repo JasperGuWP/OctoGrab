@@ -6,7 +6,7 @@
 
 **Blocked by:** 无
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] 现状核对：音频档下载产物实际封装/编码（yt-dlp bestaudio 原样 or 已转 MP3），如实记录
 - [x] MP3/M4A/OGG 可选；默认政策 grilling 定（保持原样 vs MP3）
@@ -82,3 +82,5 @@ element_index 点击落错项（索引与视觉序不一致），改坐标点击
 
 **文档**：ui.md 骨架 13 重写（音频单级菜单）/ 骨架 1 与组件表 FormatSelect 随记、CONTEXT.md +音频格式词条
 与格式/钉死校准、ADR-0014 修订段（反转音频不参与）、AGENTS.md 现状回写、不立新 ADR。
+
+**提交**：3246984（2026-12-10 /implement 指令「提交」，未推送），票面 Status 与本落地记随收口。
