@@ -200,6 +200,9 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
 
     entry.collection = collectionFromInfo(info);
 
+    // format 级候选（票 04）：--dump-json 本就带 formats，顺手算出，不二次起进程。
+    entry.tierFormats = tierFormatsFromInfo(info);
+
     return entry;
 }
 
@@ -224,29 +227,240 @@ QString heightCappedSelector(int maxHeight)
     return QStringLiteral("bestvideo%1+bestaudio/best%1").arg(cap);
 }
 
+int capFor(QualityTier quality)
+{
+    switch (quality) {
+    case QualityTier::Resolution2160:
+        return 2160;
+    case QualityTier::Resolution1080:
+        return 1080;
+    case QualityTier::Resolution720:
+        return 720;
+    case QualityTier::Original:
+    case QualityTier::BestAvailable:
+        return 0;
+    }
+    return 0;
+}
+
 QString formatSelector(const TierSelection &tier)
 {
     // 音频档不看画质档：分辨率对纯音频没有意义。哪一档该灰掉是票 06 的事。
     if (tier.mediaType == MediaType::Audio)
         return QStringLiteral("bestaudio/best");
 
-    switch (tier.quality) {
-    case QualityTier::Resolution2160:
-        return heightCappedSelector(2160);
-    case QualityTier::Resolution1080:
-        return heightCappedSelector(1080);
-    case QualityTier::Resolution720:
-        return heightCappedSelector(720);
-    case QualityTier::Original:
-    case QualityTier::BestAvailable:
-        // yt-dlp 自己的默认选择器就是「最高可用」，这两档在它这里同值。
-        // 区别只在别的后端上成立：douyin 的「原始」是上游一个独立选项（票 06）。
-        break;
-    }
+    // 档→上限的知识只此一份（票 04 的候选选择共用 capFor）。
+    const int cap = capFor(tier.quality);
+    if (cap > 0)
+        return heightCappedSelector(cap);
+    // yt-dlp 自己的默认选择器就是「最高可用」，原始与最高可用在它这里同值。
+    // 区别只在别的后端上成立：douyin 的「原始」是上游一个独立选项（票 06）。
     return QStringLiteral("bestvideo*+bestaudio/best");
 }
 
+// ---- v0.3 票 04：format 级候选 ----
+
+struct FormatFacts {
+    QString id;
+    QString vcodec;
+    QString acodec;
+    QString protocol;
+    int height = 0;
+    int fps = 0;
+    double tbr = 0;
+    double abr = 0;
+    std::optional<qint64> reportedSize;
+};
+
+FormatFacts factsOf(const QJsonObject &format)
+{
+    FormatFacts facts;
+    facts.id = format.value(QStringLiteral("format_id")).toString();
+    facts.vcodec = format.value(QStringLiteral("vcodec")).toString();
+    facts.acodec = format.value(QStringLiteral("acodec")).toString();
+    facts.protocol = format.value(QStringLiteral("protocol")).toString();
+    facts.height = format.value(QStringLiteral("height")).toInt();
+    if (const QJsonValue fps = format.value(QStringLiteral("fps")); fps.isDouble())
+        facts.fps = qRound(fps.toDouble());
+    facts.tbr = format.value(QStringLiteral("tbr")).toDouble();
+    facts.abr = format.value(QStringLiteral("abr")).toDouble();
+    for (const char *key : {"filesize", "filesize_approx"}) {
+        if (const QJsonValue size = format.value(QLatin1StringView{key}); size.isDouble()) {
+            facts.reportedSize = qRound64(size.toDouble());
+            break;
+        }
+    }
+    return facts;
+}
+
+bool hasVideo(const FormatFacts &facts)
+{
+    return !facts.vcodec.isEmpty() && facts.vcodec != QLatin1StringView{"none"}
+           && facts.vcodec != QLatin1StringView{"images"};
+}
+
+bool hasAudio(const FormatFacts &facts)
+{
+    return !facts.acodec.isEmpty() && facts.acodec != QLatin1StringView{"none"};
+}
+
+// storyboard 假格式（mhtml）不成其为候选；真视频格式也不会走 mhtml。
+bool isUsable(const FormatFacts &facts)
+{
+    return facts.protocol != QLatin1StringView{"mhtml"};
+}
+
+int codecRank(const QString &vcodec)
+{
+    if (vcodec.startsWith(QLatin1StringView{"av01"}))
+        return 0;
+    if (vcodec.startsWith(QLatin1StringView{"vp9"}) || vcodec.startsWith(QLatin1StringView{"vp09"}))
+        return 1;
+    if (vcodec.startsWith(QLatin1StringView{"avc1"}))
+        return 2;
+    return 3;
+}
+
+int protocolRank(const QString &protocol)
+{
+    return (protocol == QLatin1StringView{"https"} || protocol == QLatin1StringView{"http"}) ? 0 : 1;
+}
+
+bool betterVideo(const FormatFacts &a, const FormatFacts &b)
+{
+    if (a.height != b.height)
+        return a.height > b.height;
+    if (a.fps != b.fps)
+        return a.fps > b.fps;
+    if (codecRank(a.vcodec) != codecRank(b.vcodec))
+        return codecRank(a.vcodec) < codecRank(b.vcodec);
+    if (protocolRank(a.protocol) != protocolRank(b.protocol))
+        return protocolRank(a.protocol) < protocolRank(b.protocol);
+    if (a.tbr != b.tbr)
+        return a.tbr > b.tbr;
+    return a.id < b.id;
+}
+
+bool betterAudio(const FormatFacts &a, const FormatFacts &b)
+{
+    // drc 是压缩动态范围的替代混音，不是原声：abr 略高也不选（yt-dlp 真跑同口径）。
+    const bool aDrc = a.id.endsWith(QLatin1StringView{"-drc"});
+    const bool bDrc = b.id.endsWith(QLatin1StringView{"-drc"});
+    if (aDrc != bDrc)
+        return !aDrc;
+    if (a.abr != b.abr)
+        return a.abr > b.abr;
+    if (a.tbr != b.tbr)
+        return a.tbr > b.tbr;
+    return a.id < b.id;
+}
+
+// 实报优先；缺实报用 tbr×时长 估算；连 tbr 都没有就是 nullopt（大小整段省略）。
+std::optional<qint64> sizeOf(const FormatFacts &facts, double durationSeconds, bool &estimated)
+{
+    if (facts.reportedSize)
+        return facts.reportedSize;
+    const double bitrate = facts.tbr > 0 ? facts.tbr : facts.abr;
+    if (bitrate <= 0 || durationSeconds <= 0)
+        return std::nullopt;
+    estimated = true;
+    return qRound64(bitrate * 1000.0 / 8.0 * durationSeconds);
+}
+
+const FormatFacts *pickBest(const QList<FormatFacts> &pool, int maxHeight,
+                            bool (*better)(const FormatFacts &, const FormatFacts &))
+{
+    const FormatFacts *best = nullptr;
+    for (const FormatFacts &facts : pool) {
+        if (maxHeight > 0 && facts.height > maxHeight)
+            continue;
+        if (!best || better(facts, *best))
+            best = &facts;
+    }
+    return best;
+}
+
 } // namespace
+
+QHash<QualityTier, TierFormatCandidate> tierFormatsFromInfo(const QJsonObject &info)
+{
+    const QJsonArray formats = info.value(QStringLiteral("formats")).toArray();
+    if (formats.isEmpty())
+        return {};
+    const double duration = info.value(QStringLiteral("duration")).toDouble();
+
+    QList<FormatFacts> videoOnly;
+    QList<FormatFacts> combined;
+    QList<FormatFacts> audioOnly;
+    for (const QJsonValue &value : formats) {
+        const FormatFacts facts = factsOf(value.toObject());
+        if (!isUsable(facts))
+            continue;
+        if (hasVideo(facts) && !hasAudio(facts))
+            videoOnly.append(facts);
+        else if (hasVideo(facts) && hasAudio(facts))
+            combined.append(facts);
+        else if (!hasVideo(facts) && hasAudio(facts))
+            audioOnly.append(facts);
+    }
+    if (videoOnly.isEmpty() && combined.isEmpty())
+        return {};
+
+    const FormatFacts *bestAudio = pickBest(audioOnly, 0, betterAudio);
+
+    QHash<QualityTier, TierFormatCandidate> candidates;
+    for (const QualityTier quality : {QualityTier::Original,
+                                      QualityTier::BestAvailable,
+                                      QualityTier::Resolution2160,
+                                      QualityTier::Resolution1080,
+                                      QualityTier::Resolution720}) {
+        const int cap = capFor(quality);
+        // 没有纯音频流时 video-only 候选钉死会下成无声视频（id 有效不触发兜底）：
+        // 那种站点只认合流格式，合流也没有就不报候选。
+        const FormatFacts *video = bestAudio ? pickBest(videoOnly, cap, betterVideo) : nullptr;
+        // 只有合流格式的站点：候选就是那一条，不拼 +audio。
+        const bool isCombined = !video;
+        if (!video)
+            video = pickBest(combined, cap, betterVideo);
+        if (!video)
+            continue;
+
+        TierFormatCandidate candidate;
+        candidate.videoFormatId = video->id;
+        candidate.height = video->height;
+        candidate.fps = video->fps;
+        candidate.vcodec = video->vcodec;
+
+        bool estimated = false;
+        const auto videoSize = sizeOf(*video, duration, estimated);
+        if (isCombined) {
+            candidate.sizeBytes = videoSize.value_or(0);
+            candidate.sizeEstimated = estimated;
+        } else {
+            const FormatFacts *audio = bestAudio;
+            if (audio)
+                candidate.audioFormatId = audio->id;
+            const auto audioSize = audio ? sizeOf(*audio, duration, estimated) : std::optional<qint64>{0};
+            // 任一侧凑不出大小就不报总数：半截总数比没有更误导。
+            if (videoSize && audioSize) {
+                candidate.sizeBytes = *videoSize + *audioSize;
+                candidate.sizeEstimated = estimated;
+            }
+        }
+        candidates.insert(quality, candidate);
+    }
+    return candidates;
+}
+
+std::optional<TierFormatCandidate> pinnedFormatFor(const MediaEntry &entry, const TierSelection &tier)
+{
+    if (!entry.pinTierFormats || tier.mediaType != MediaType::Video)
+        return std::nullopt;
+    const auto it = entry.tierFormats.constFind(tier.quality);
+    if (it == entry.tierFormats.constEnd() || it->videoFormatId.isEmpty())
+        return std::nullopt;
+    return *it;
+}
 
 QList<MediaEntry> parseDumpJson(const QByteArray &output, const QUrl &requestUrl)
 {
@@ -445,8 +659,18 @@ QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
                               const QUrl &url,
-                              const QString &ffmpegLocation)
+                              const QString &ffmpegLocation,
+                              std::optional<TierFormatCandidate> pinned)
 {
+    // 钉死（票 04）：显示的那个格式排最前，既有档位表达式作兜底链——候选失效时
+    // yt-dlp 沿链静默回退，不新造失败态。音频档无视钉死（音频路不动）。
+    QString selector = formatSelector(tier);
+    if (pinned && tier.mediaType == MediaType::Video && !pinned->videoFormatId.isEmpty()) {
+        const QString ids = pinned->audioFormatId.isEmpty()
+                                ? pinned->videoFormatId
+                                : pinned->videoFormatId + QLatin1Char('+') + pinned->audioFormatId;
+        selector = ids + QLatin1Char('/') + selector;
+    }
     QStringList arguments{
         QStringLiteral("--no-playlist"),
         // 这里不像解析那样带 --no-warnings：缺 ffmpeg 时「合不起来」只以警告出现、
@@ -464,7 +688,7 @@ QStringList downloadArguments(const TierSelection &tier,
         QStringLiteral("-o"),
         QDir(stagingDirectory).filePath(QStringLiteral("%(id)s.%(ext)s")),
         QStringLiteral("-f"),
-        formatSelector(tier),
+        selector,
     };
     // 合并依赖：不传时 yt-dlp 自己在 PATH 上找 ffmpeg，找不到的机器上多流视频
     // 「下完了但合不起来」还以 0 退出（2026-11-04 实机）。空串 = 没有托管副本，

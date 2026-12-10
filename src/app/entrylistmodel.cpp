@@ -73,27 +73,6 @@ QString formatDuration(qint64 seconds)
 
 // 1024 进位，标签写 KB / MB / GB：下载器都这么显示，用户不按 SI 读这些数。
 // 小数位按数量级收：1.2 GB 与 21.4 MB 的那一位是有信息的，232.5 MB 的 .5 是噪音。
-QString formatBytes(qint64 bytes)
-{
-    static const QStringList units{
-        QStringLiteral("B"),
-        QStringLiteral("KB"),
-        QStringLiteral("MB"),
-        QStringLiteral("GB"),
-        QStringLiteral("TB"),
-    };
-
-    double value = static_cast<double>(bytes);
-    int unit = 0;
-    while (value >= 1024.0 && unit + 1 < units.size()) {
-        value /= 1024.0;
-        ++unit;
-    }
-
-    const int precision = (unit == 0 || value >= 100.0) ? 0 : 1;
-    return QStringLiteral("%1 %2").arg(value, 0, 'f', precision).arg(units.at(unit));
-}
-
 QString formatSpeed(double bytesPerSecond)
 {
     return formatBytes(static_cast<qint64>(bytesPerSecond)) + QStringLiteral("/s");
@@ -116,6 +95,30 @@ void putOnItsWay(bool &selected,
 }
 
 } // namespace
+
+// 1024 进位，标签写 KB / MB / GB：下载器都这么显示，用户不按 SI 读这些数。
+// 小数位按数量级收：1.2 GB 与 21.4 MB 的那一位是有信息的，232.5 MB 的 .5 是噪音。
+// 票 04 起档位附注的大小也用它：同一份数字两处显示不该有两种读法。
+QString formatBytes(qint64 bytes)
+{
+    static const QStringList units{
+        QStringLiteral("B"),
+        QStringLiteral("KB"),
+        QStringLiteral("MB"),
+        QStringLiteral("GB"),
+        QStringLiteral("TB"),
+    };
+
+    double value = static_cast<double>(bytes);
+    int unit = 0;
+    while (value >= 1024.0 && unit + 1 < units.size()) {
+        value /= 1024.0;
+        ++unit;
+    }
+
+    const int precision = (unit == 0 || value >= 100.0) ? 0 : 1;
+    return QStringLiteral("%1 %2").arg(value, 0, 'f', precision).arg(units.at(unit));
+}
 
 // 出处那一格显示什么：入库了是既成事实，还没入库是「照当前选择将会由谁完成」。
 // 两种情况走同一个返回值，界面上就不用分岔——区别只在于入库之后那一格不可点。

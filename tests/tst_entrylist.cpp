@@ -216,6 +216,9 @@ private slots:
     void sortByUploadDateNewestFirstMissingLast();
     void sortLabelsAndIndicesAgree();
     void sortSurvivesNewSyncAndFiltering();
+
+    // v0.3 票 04：附注拼装与编码友好名是纯函数，生成逻辑自己要有矩阵。
+    void tierFormatDetailAndCodecLabels();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -2014,6 +2017,37 @@ void TstEntryList::sortSurvivesNewSyncAndFiltering()
     QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("Aardvark"));
     QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), QStringLiteral("Alpha"));
     QCOMPARE(roleAt(model, 2, EntryListModel::TitleRole).toString(), QStringLiteral("Beta"));
+}
+
+void TstEntryList::tierFormatDetailAndCodecLabels()
+{
+    QCOMPARE(videoCodecLabel(QStringLiteral("av01.0.13M.10")), QStringLiteral("AV01"));
+    QCOMPARE(videoCodecLabel(QStringLiteral("vp9.2")), QStringLiteral("VP9"));
+    QCOMPARE(videoCodecLabel(QStringLiteral("vp09.02.51.10")), QStringLiteral("VP9"));
+    QCOMPARE(videoCodecLabel(QStringLiteral("avc1.64002A")), QStringLiteral("H.264"));
+    QCOMPARE(videoCodecLabel(QStringLiteral("hev1.1.6.L93.90")), QStringLiteral("H.265"));
+    QCOMPARE(videoCodecLabel(QStringLiteral("hvc1.1.6.L93.90")), QStringLiteral("H.265"));
+    // 认不出的取第一段原样，不猜；空进空出。
+    QCOMPARE(videoCodecLabel(QStringLiteral("mp4v.20.8")), QStringLiteral("mp4v"));
+    QVERIFY(videoCodecLabel(QString()).isEmpty());
+
+    TierFormatCandidate candidate;
+    candidate.height = 2160;
+    candidate.fps = 60;
+    candidate.vcodec = QStringLiteral("av01.0.13M.10");
+    candidate.sizeBytes = 971332472;
+    candidate.sizeEstimated = true;
+    QCOMPARE(tierFormatDetail(candidate), QStringLiteral("2160p · AV01 · 60fps · 约926 MB"));
+    candidate.sizeEstimated = false;
+    QCOMPARE(tierFormatDetail(candidate), QStringLiteral("2160p · AV01 · 60fps · 926 MB"));
+
+    // 缺字段整段省略：没帧率没大小只剩分辨率与编码；全缺就是空串。
+    candidate.fps = 0;
+    candidate.sizeBytes = 0;
+    QCOMPARE(tierFormatDetail(candidate), QStringLiteral("2160p · AV01"));
+    candidate.height = 0;
+    candidate.vcodec.clear();
+    QVERIFY(tierFormatDetail(candidate).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

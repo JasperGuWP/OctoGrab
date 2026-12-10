@@ -184,6 +184,12 @@ int settingsCategoryIndexForKey(const QString &key)
     return keys.indexOf(key);
 }
 
+// 去重键相等（平台 + 内容 ID，CONTEXT.md）。票 04 的两处判据共用，不再各写一份。
+bool sameDedupeKey(const MediaEntry &a, const MediaEntry &b)
+{
+    return a.platform == b.platform && a.contentId == b.contentId;
+}
+
 } // namespace
 
 AppSession::AppSession(QObject *parent)
@@ -576,6 +582,65 @@ QStringList AppSession::qualityReasons() const
     return m_qualityReasons;
 }
 
+std::optional<MediaEntry> AppSession::soleSelectableEntry() const
+{
+    if (m_batchModel.selectableRowCount() != 1)
+        return std::nullopt;
+    // 窗口里可勾的那一条 = 未处理、未被领走的解析行（模型 selectable 同判据）。
+    for (const RoutedEntry &routed : m_service.resolvedEntries()) {
+        if (routed.urlOnly || routed.processed)
+            continue;
+        const bool taken = std::ranges::any_of(m_taken, [&routed](const RoutedEntry &other) {
+            return sameDedupeKey(other.entry, routed.entry);
+        });
+        if (!taken)
+            return routed.entry;
+    }
+    return std::nullopt;
+}
+
+bool AppSession::pinFormatsFor(const MediaEntry &entry) const
+{
+    if (m_tier.mediaType != MediaType::Video || !entry.tierFormats.contains(m_tier.quality))
+        return false;
+    // 单条批：派发的就是待挑那一条（解析窗点下载 / 下载所选 / Smart Mode 单条直下）。
+    if (const auto sole = soleSelectableEntry(); sole && sameDedupeKey(*sole, entry))
+        return true;
+    // 重试路：认派发时记下的承诺（takeEntries 把标记随领走行记住），不事后反推——
+    // 批量领走的行标记是假，入库 prune 与新批待挑都改不了它当初有没有做过显示承诺。
+    return entry.pinTierFormats;
+}
+
+bool AppSession::qualityTierDetailsEnhanced() const
+{
+    return m_tier.mediaType == MediaType::Video && soleSelectableEntry().has_value();
+}
+
+QStringList AppSession::qualityTierDetails() const
+{
+    const auto sole = soleSelectableEntry();
+    const bool enhance = qualityTierDetailsEnhanced();
+    QStringList details;
+    const QStringList labels = octograb::qualityTierLabels();
+    for (int index = 0; index < labels.size(); ++index) {
+        // 灰档原因优先：附注与原因同槽（ComboBox detailTexts），灰项不许换字。
+        const QString reason = m_qualityReasons.value(index);
+        if (!reason.isEmpty()) {
+            details << reason;
+            continue;
+        }
+        const auto quality = qualityTierAt(index);
+        if (!enhance || !quality) {
+            details << QString();
+            continue;
+        }
+        const auto candidate = sole->tierFormats.constFind(*quality);
+        details << (candidate != sole->tierFormats.constEnd() ? tierFormatDetail(*candidate)
+                                                              : QString());
+    }
+    return details;
+}
+
 // 设置窗那一节显示的是持久化的偏好，不是工具条上的当前选择：两者常常不是同一个值
 //（当前选择被这一批链接的可用性改过），把它们混成一个属性，用户就会看到设置窗
 // 跟着他粘的链接变。
@@ -767,9 +832,12 @@ bool AppSession::download(int row)
     const auto entry = m_model.entryAt(row);
     if (!entry)
         return false;
+    // 钉死开关在派发点认（票 04）：单条批的承诺跟着这一条走，含失败后的重试。
+    MediaEntry dispatched = *entry;
+    dispatched.pinTierFormats = pinFormatsFor(dispatched);
     // 用户在出处那一格换选过后端就照他选的走（覆盖）；没换选、或这一行压根没有候选
     // （已入库的条目）就交给服务层按路由表决定。
-    if (!m_service.download(*entry, m_tier, m_model.backendChoiceAt(row), m_format))
+    if (!m_service.download(dispatched, m_tier, m_model.backendChoiceAt(row), m_format))
         return false;
 
     // 排队态而不是下载态：服务层有并发上限，这一条可能还在等名额。
@@ -795,9 +863,11 @@ void AppSession::invertSelection()
 
 bool AppSession::downloadSelected()
 {
-    const QList<DownloadRequest> requests = m_batchModel.selectedRequests();
+    QList<DownloadRequest> requests = m_batchModel.selectedRequests();
     if (requests.isEmpty())
         return false;
+    for (DownloadRequest &request : requests)
+        request.entry.pinTierFormats = pinFormatsFor(request.entry);
 
     const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
     if (accepted.isEmpty()) {
@@ -817,10 +887,12 @@ bool AppSession::downloadBatchRow(int row)
     const auto entry = m_batchModel.entryAt(row);
     if (!entry)
         return false;
-    if (!m_service.download(*entry, m_tier, m_batchModel.backendChoiceAt(row), m_format))
+    MediaEntry dispatched = *entry;
+    dispatched.pinTierFormats = pinFormatsFor(dispatched);
+    if (!m_service.download(dispatched, m_tier, m_batchModel.backendChoiceAt(row), m_format))
         return false;
 
-    enqueueAccepted({DownloadRequest{*entry}});
+    enqueueAccepted({DownloadRequest{dispatched}});
     return true;
 }
 
@@ -929,6 +1001,8 @@ void AppSession::setMediaType(int index)
 
     m_tier.mediaType = *mediaType;
     emit tierChanged();
+    // 类型切音频时附注整体退场（票 04 决策 5）。
+    emit qualityDetailsChanged();
     // 类型切到音频时格式盒子要灰掉（票 22：音频不参与转换），切回视频再亮回来。
     refreshFormatSupport();
 }
@@ -943,6 +1017,7 @@ void AppSession::setQualityTier(int index)
 
     m_tier.quality = *quality;
     emit tierChanged();
+    emit qualityDetailsChanged();
 }
 
 // ---- 格式选择（票 22，ADR-0014）----
@@ -1618,6 +1693,9 @@ void AppSession::refreshTierSupport()
     }
     if (supportChanged)
         emit tierSupportChanged();
+    // 原因列表是附注的同槽优先项（票 04）：它变了附注也要重算。
+    if (supportChanged)
+        emit qualityDetailsChanged();
 
     // 当前选择落在灰掉的档上时，改到能用的档并说一句为什么：工具条上留着一个下载时
     // 兑现不了的档位，比没有这一档更糟——用户点下载，拿到的是另一个东西。
@@ -1682,9 +1760,12 @@ void AppSession::maybeSmartModeDownload()
     // 开关关就什么都不做：全部回到两步流（ADR-0009 留的唯一逃生门——关掉它，
     // 行上「出处」那一格的覆盖才回得来）。开着时领走全部未处理条目：单条、合集、
     // dtk 主页批一视同仁（v0.3 票 03）；直投的载体行也是未处理行，开关同样管辖它（票 17）。
-    const QList<DownloadRequest> requests = smartModeRequests(m_service.resolvedEntries());
+    QList<DownloadRequest> requests = smartModeRequests(m_service.resolvedEntries());
     if (!m_smartMode || requests.isEmpty())
         return;
+    // 单条直下与解析窗单条同一判据（票 04）：显示承诺在哪，钉死就在哪。
+    for (DownloadRequest &request : requests)
+        request.entry.pinTierFormats = pinFormatsFor(request.entry);
 
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
@@ -1729,6 +1810,8 @@ void AppSession::syncModels()
     m_batchModel.sync(batchInput, m_service.library().entries(), false);
     // 批次大小与标题可能变了：芯片的 N 与窗口标题跟着重算。
     emit resolveWindowChanged();
+    // 待挑条数变了：档位附注的增强判据跟着变（票 04）。
+    emit qualityDetailsChanged();
 }
 
 void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
@@ -1745,8 +1828,12 @@ void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
                     return taken.entry.platform == routed.entry.platform
                            && taken.entry.contentId == routed.entry.contentId;
                 });
-            if (!alreadyTaken)
-                m_taken.append(routed);
+            if (!alreadyTaken) {
+                // 派发时认下的钉死承诺随领走行记住（票 04）：重试认它，不事后反推。
+                RoutedEntry taken = routed;
+                taken.entry.pinTierFormats = request.entry.pinTierFormats;
+                m_taken.append(taken);
+            }
             break;
         }
     }

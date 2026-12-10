@@ -137,6 +137,18 @@ TestCase {
         selected: 1
     }
 
+    // v0.3 票 04：增强附注（元数据与灰档原因同槽互斥）+ 弹层随最宽项撑开。
+    TierSelect {
+        id: ticket04TierSelect
+        labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+        reasons: ["", "", "", "抖音最高到 1440p", ""]
+        details: ["2160p · AV01 · 60fps · 约971 MB", "2160p · AV01 · 60fps · 约971 MB",
+                  "2160p · AV01 · 60fps · 约971 MB", "抖音最高到 1440p",
+                  "720p · AV01 · 60fps · 约129 MB"]
+        selected: 1
+        fitPopupToContent: true
+    }
+
     // 列位对齐（2026-11-12 真窗口复审）：徽章簇钉在行右端，出处列若取自然宽会被
     // 后端名长短推着走，已处理徽章与数值列逐行漂移。三条不同后端的库行同宽同左边界，
     // 列位必须逐一对上；中间那条数值列整段为空（缺字段整段省略），占位也不许缩。
@@ -1245,5 +1257,35 @@ TestCase {
             compare(delegate.detail, "dtk 下载没有质量参数")
         }
         dtkTierSelect.popup.close()
+    }
+
+    // 票 04：元数据附注与灰档原因同槽互斥（灰项不许换字），附注用色照元数据/禁用两档；
+    // 增强模式弹层随最宽项撑开，非增强契约（max(盒宽, 可读下限)）一字不动。
+    function test_tier_details_share_slot_and_popup_widens() {
+        ticket04TierSelect.popup.open()
+        tryVerify(function () { return ticket04TierSelect.popup.visible })
+        var listView = ticket04TierSelect.popup.contentItem
+        tryVerify(function () { return listView.itemAtIndex(0) !== null })
+        for (var i = 0; i < 5; ++i) {
+            var delegate = listView.itemAtIndex(i)
+            verify(delegate !== null, "第 " + i + " 项没渲染")
+            var detailText = delegate.contentItem.children[1]
+            if (i === 3) {
+                verify(!delegate.enabled, "灰档原因占槽时项仍灰")
+                compare(delegate.detail, "抖音最高到 1440p")
+                verify(Qt.colorEqual(detailText.color, Theme.fgDisabled))
+            } else {
+                verify(delegate.enabled)
+                verify(delegate.detail.indexOf("AV01") >= 0, "可选项附注是元数据")
+                verify(Qt.colorEqual(detailText.color, Theme.fgMuted))
+            }
+        }
+        verify(ticket04TierSelect.popup.width
+               > Math.max(ticket04TierSelect.width, Theme.selectPopupMinWidth),
+               "增强弹层随最宽项撑开，附注不被裁")
+        ticket04TierSelect.popup.close()
+        compare(dtkTierSelect.popup.width,
+                Math.max(dtkTierSelect.width, Theme.selectPopupMinWidth),
+                "非增强弹层契约不动")
     }
 }

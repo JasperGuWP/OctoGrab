@@ -1273,6 +1273,23 @@ TestCase {
         selected: 1
     }
 
+    // 增强档位下拉的弹出层（票 04，挂在 Overlay 上单独抓整窗）：内联盒窄、
+    // 弹层随最宽附注撑开——离屏列里开弹层会跟着离屏，抓不到（票 23 同款摆法）。
+    TierSelect {
+        id: ticket04TierPopupDemo
+        x: 420
+        y: 600
+        labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+        reasons: ["", "", "", "", ""]
+        details: ["2160p · AV01 · 60fps · 约971 MB",
+                  "2160p · AV01 · 60fps · 约971 MB",
+                  "2160p · AV01 · 60fps · 约971 MB",
+                  "1080p · AV01 · 60fps · 约205 MB",
+                  "720p · AV01 · 60fps · 约129 MB"]
+        selected: 1
+        fitPopupToContent: true
+    }
+
     // v0.2 票 01 的样张：工具条左段新形状——「粘贴链接」Primary 按钮 + 紧跟的
     // 「智能模式」灯泡 Switch（v0.3 票 03 起）+ 类型下拉。两态：静置（开关开着）与解析中（按钮内联 loading）。
     Column {
@@ -1428,6 +1445,52 @@ TestCase {
                     text: "智能模式"
                     checked: true
                     enabled: false
+                }
+            }
+        }
+    }
+
+    Column {
+        id: v03ticket04Demos
+        x: -5000
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: ticket04Row.implicitWidth + Theme.space4 * 2
+            height: ticket04Row.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: ticket04Row
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                // MetaLabel 是主窗/解析窗的内联 component，样张里照它的字色字号铺同款。
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "档位"
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSizeBody
+                    font.weight: Theme.fontWeightRegular
+                    font.contextFontMerging: true
+                    font.features: Theme.fontFeaturesTabular
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightBody
+                }
+
+                // 单条待挑时的增强形态（票 04）：内联文字式照旧，附注住弹层。
+                TierSelect {
+                    id: ticket04TierDemo
+                    labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+                    reasons: ["", "", "", "", ""]
+                    details: ["2160p · AV01 · 60fps · 约971 MB",
+                              "2160p · AV01 · 60fps · 约971 MB",
+                              "2160p · AV01 · 60fps · 约971 MB",
+                              "1080p · AV01 · 60fps · 约205 MB",
+                              "720p · AV01 · 60fps · 约129 MB"]
+                    selected: 1
+                    fitPopupToContent: true
                 }
             }
         }
@@ -1684,6 +1747,15 @@ TestCase {
             // v0.3 票 03：Smart Mode 开关开 / 关 / 禁用三态。
             grabItem(v03ticket03Demos, "v03ticket03-smart-mode-" + schemes[s].name + ".png")
 
+            // v0.3 票 04：增强档位列（单条待挑形状）与撑宽弹层整窗。
+            grabItem(v03ticket04Demos, "v03ticket04-tier-details-" + schemes[s].name + ".png")
+            ticket04TierPopupDemo.popup.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem,
+                     "v03ticket04-tier-popup-" + schemes[s].name + ".png")
+            ticket04TierPopupDemo.popup.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1703,14 +1775,14 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 50  // 每主题二十五张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 54  // 每主题二十七张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
-                           // v0.3 票 03 Smart Mode 开关三态
+                           // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

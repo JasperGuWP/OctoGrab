@@ -88,6 +88,23 @@ struct TierSelection {
     friend bool operator==(const TierSelection &, const TierSelection &) = default;
 };
 
+// 某一档在某一条条目上对应的真实下载格式候选（v0.3 票 04）。解析时从 yt-dlp 的 formats
+// 数组算出：显示「编码 · 帧率 · 预估大小」用它，单条批下载钉死 format_id 也用它——
+// 显示与下载按构造一致。sizeBytes 为 0 = 连估算都凑不出，界面整段省略。
+struct TierFormatCandidate {
+    QString videoFormatId;
+    // 空 = 候选本身是合流格式（音视频同流），钉死时不拼 +audio。
+    QString audioFormatId;
+    int height = 0;
+    // 整数帧（上游浮点四舍五入）；0 = 没报。
+    int fps = 0;
+    // 原始 vcodec 串；友好名（AV01 / VP9 / H.264…）是界面词汇，在 app 层翻译。
+    QString vcodec;
+    qint64 sizeBytes = 0;
+    // 真 = 大小含 tbr×时长 估算成分（界面带「约」）；false = 全部实报。
+    bool sizeEstimated = false;
+};
+
 // 某一档在某个后端上能不能选，不能选时为什么（spec 档位节：不可用档位灰掉并说明原因）。
 //
 // reason 是界面直接显示的短语，不是失败原因那种两句话：它出现在下拉里灰掉的那一项后面

@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 
+#include "entrylistmodel.h"
+
 namespace octograb {
 
 namespace {
@@ -121,6 +123,39 @@ std::optional<TierSelection> tierSelection(int mediaTypeIndex, int qualityTierIn
         return std::nullopt;
 
     return TierSelection{*mediaType, *quality};
+}
+
+QString videoCodecLabel(const QString &vcodec)
+{
+    if (vcodec.isEmpty())
+        return {};
+    const QString family = vcodec.section(QLatin1Char('.'), 0, 0);
+    if (family == QLatin1StringView{"av01"})
+        return QStringLiteral("AV01");
+    if (family == QLatin1StringView{"vp9"} || family == QLatin1StringView{"vp09"})
+        return QStringLiteral("VP9");
+    if (family == QLatin1StringView{"avc1"})
+        return QStringLiteral("H.264");
+    if (family == QLatin1StringView{"hev1"} || family == QLatin1StringView{"hvc1"})
+        return QStringLiteral("H.265");
+    return family;
+}
+
+QString tierFormatDetail(const TierFormatCandidate &candidate)
+{
+    QStringList segments;
+    if (candidate.height > 0)
+        segments << QStringLiteral("%1p").arg(candidate.height);
+    const QString codec = videoCodecLabel(candidate.vcodec);
+    if (!codec.isEmpty())
+        segments << codec;
+    if (candidate.fps > 0)
+        segments << QStringLiteral("%1fps").arg(candidate.fps);
+    if (candidate.sizeBytes > 0) {
+        segments << (candidate.sizeEstimated ? QStringLiteral("约") : QString())
+                        + formatBytes(candidate.sizeBytes);
+    }
+    return segments.join(QStringLiteral(" · "));
 }
 
 } // namespace octograb

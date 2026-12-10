@@ -60,6 +60,13 @@ class AppSession : public QObject
     // 这一层只递，不判断"这是哪一种后端"。
     Q_PROPERTY(QStringList mediaTypeReasons READ mediaTypeReasons NOTIFY tierSupportChanged)
     Q_PROPERTY(QStringList qualityReasons READ qualityReasons NOTIFY tierSupportChanged)
+    // 解析窗档位下拉的附注（v0.3 票 04）：与 labels 同序同长。灰档原因优先（同槽互斥），
+    // 其余项在「待挑恰好 1 条且类型=视频」时带「2160p · AV01 · 60fps · 约971MB」，否则空串。
+    // 主窗工具条不绑它（决策 6：增强只住解析窗）。
+    Q_PROPERTY(QStringList qualityTierDetails READ qualityTierDetails NOTIFY qualityDetailsChanged)
+    // 增强是否生效（待挑恰好 1 条 + 视频 + 有候选）：解析窗拿它开撑开弹层——
+    // 非增强态（批量 / 音频 / 灰档）弹层契约一字不动（票 04 决策 7）。
+    Q_PROPERTY(bool qualityTierDetailsEnhanced READ qualityTierDetailsEnhanced NOTIFY qualityDetailsChanged)
     // 设置窗那一节「默认档位」：持久化的偏好，工具条的初值取自它。
     // 它不按可用性灰：默认值是对"下次粘进来的随便什么链接"说的，那时还没有路由上下文。
     Q_PROPERTY(int defaultMediaTypeIndex READ defaultMediaTypeIndex NOTIFY defaultTierChanged)
@@ -188,6 +195,8 @@ public:
     int qualityTierIndex() const;
     QStringList mediaTypeReasons() const;
     QStringList qualityReasons() const;
+    QStringList qualityTierDetails() const;
+    bool qualityTierDetailsEnhanced() const;
     int defaultMediaTypeIndex() const;
     int defaultQualityTierIndex() const;
     QStringList formatContainerLabels() const;
@@ -346,6 +355,8 @@ signals:
     // 用户换一次档只该动选中项，不该让下拉把整份列表重建一遍。
     void tierChanged();
     void tierSupportChanged();
+    // 档位附注（票 04）：批次变了 / 换档了 / 可用性变了都要重算，共用这一个通知。
+    void qualityDetailsChanged();
     void defaultTierChanged();
     // 格式选择变了 / 格式盒子可用性变了（票 22），与档位那两个通知同一个分法。
     void formatChanged();
@@ -399,6 +410,11 @@ private:
     // 重算档位的可用性（票 06），并在当前选择落到灰掉的档上时把它改到能用的档。
     // 解析出新的一批、路由表改了、后端换了都要跑一次：可用性是"这批链接会走哪个后端"的函数。
     void refreshTierSupport();
+    // 待挑恰好 1 条时那一条的条目（票 04 增强与钉死共用的判据）；否则 nullopt。
+    std::optional<MediaEntry> soleSelectableEntry() const;
+    // 这一条这一次下载要不要钉死候选（票 04 决策 3/8）：单条批的派发，或该条失败后
+    // 作为唯一未入库领走行的重试。批量与音频路一律 false。
+    bool pinFormatsFor(const MediaEntry &entry) const;
     // 重算格式盒子的可用性（票 22）：类型=音频或 ffmpeg 缺失时灰掉 + 原因。
     void refreshFormatSupport();
     // 把默认档位取过来当作当前选择（改默认与启动时都走这一条），然后按可用性收一遍。

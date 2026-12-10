@@ -3,6 +3,7 @@
 #include <optional>
 
 #include <QDate>
+#include <QHash>
 #include <QString>
 #include <QUrl>
 
@@ -90,6 +91,13 @@ struct MediaEntry {
     // 只活在内存里、不写进 sidecar——机器特定的绝对路径不进 sidecar，库拷到另一台机器
     // 重建时会按同一个约定重新发现。显示本地优先（票 21）。
     QString localThumbnailPath;
+
+    // 五档的真实格式候选（v0.3 票 04）：yt-dlp 路解析时从 formats 数组算出，别的后端空。
+    // 记忆only：format_id 与 URL 一样是会话时效的，不进 sidecar（照 localThumbnailPath 先例）。
+    QHash<QualityTier, TierFormatCandidate> tierFormats;
+    // 派发点（AppSession）认下「这一条按显示的候选钉死下载」时才置真：单条批的下载与
+    // 该条的失败重试。批量与音频路不置——适配器见真才钉，签名零改动。
+    bool pinTierFormats = false;
 };
 
 } // namespace octograb

@@ -126,6 +126,10 @@ Window {
                 TierSelect {
                     labels: session.qualityTierLabels
                     reasons: session.qualityReasons
+                    // 附注与撑开弹层（v0.3 票 04）：增强只住解析窗，主窗工具条不写这两行；
+                    // 撑开只在增强态开——批量/音频/灰档的弹层契约一字不动。
+                    details: session.qualityTierDetails
+                    fitPopupToContent: session.qualityTierDetailsEnhanced
                     selected: session.qualityTierIndex
                     onChosen: function (index) { session.setQualityTier(index) }
                 }

@@ -178,7 +178,7 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 
     QProcess *process = prepareProcess(
         ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl,
-                                 m_ffmpegLocation));
+                                 m_ffmpegLocation, ytdlp::pinnedFormatFor(entry, tier)));
 
     // --newline 保证一行一条进度，所以能按行读；半行留在 QIODevice 的行缓冲里等下一次。
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {

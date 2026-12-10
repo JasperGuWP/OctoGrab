@@ -16,6 +16,9 @@ ComboBox {
     property var labels: []
     // 与 labels 同序同长：空串 = 这一档可选，非空 = 灰掉并把这句原因显示在项后面。
     property var reasons: []
+    // 附注（v0.3 票 04，解析窗专用）：与 labels 同序同长，灰档原因已在里面占好槽。
+    // 不写 = 只用 reasons（主窗工具条照旧，增强只住解析窗）。
+    property var details: []
     // 会话认下的那一项。不拿 currentIndex 当接口：用户一选，控件就命令式地写它一次，
     // 绑定当场断掉，而会话之后还可能把选择改掉（灰掉的档要改到能用的档上）。
     property int selected: 0
@@ -23,7 +26,7 @@ ComboBox {
     signal chosen(int index)
 
     model: labels
-    detailTexts: reasons
+    detailTexts: details.length > 0 ? details : reasons
     disabledItems: reasons.map(function (reason) { return reason.length > 0 })
 
     currentIndex: selected

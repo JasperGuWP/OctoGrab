@@ -41,6 +41,43 @@ Basic.ComboBox {
     property var detailTexts: []
     property var disabledItems: []
 
+    // 弹层随最宽项撑开（v0.3 票 04）：档位附注「2160p · AV01 · 60fps · 约971MB」比盒子宽得多，
+    // 不撑开附注就被裁。窗宽封顶；不写 = 既有契约 max(盒宽, 可读下限) 一字不动。
+    property bool fitPopupToContent: false
+
+    readonly property real widestItemWidth: {
+        if (!fitPopupToContent)
+            return 0;
+        // delegate 的内衬是样式默认值（Basic 12×2），建出来之前估不到：由第一个 delegate
+        // 完成时回写 delegateInsets，这一次回写就是重算通知。留 space2×2 余量兜字形差。
+        const insets = delegateInsets >= 0 ? delegateInsets : Theme.space2 * 2;
+        let widest = 0;
+        for (let i = 0; i < count; ++i) {
+            const detail = i < detailTexts.length && detailTexts[i] !== undefined
+                           ? detailTexts[i] : "";
+            const detailWidth = detail.length > 0
+                                ? detailMetrics.advanceWidth(detail) + Theme.space2 : 0;
+            widest = Math.max(widest, labelMetrics.advanceWidth(textAt(i)) + detailWidth + insets);
+        }
+        // 内衬之外还有 Popup 自己的 padding（contentItem 住在它里面）。
+        return widest + Theme.space2 * 2 + popup.leftPadding + popup.rightPadding;
+    }
+
+    // 第一个 delegate 完成时回写的左右内衬和；-1 = 还没建出来（估算法用余量顶）。
+    property real delegateInsets: -1
+
+    FontMetrics {
+        id: labelMetrics
+        font: control.font
+    }
+
+    FontMetrics {
+        id: detailMetrics
+        font.pixelSize: Theme.fontSizeMeta
+        font.weight: Theme.fontWeightRegular
+        font.contextFontMerging: true
+    }
+
     contentItem: Text {
         text: control.displayText
         font: control.font
@@ -93,6 +130,10 @@ Basic.ComboBox {
         readonly property string detail: index < control.detailTexts.length
                                          && control.detailTexts[index] !== undefined
                                          ? control.detailTexts[index] : ""
+
+        // 撑开模式要把样式默认内衬算进弹层宽（票 04）：第一个建出来的 delegate 回写一次。
+        Component.onCompleted: if (control.fitPopupToContent && control.delegateInsets < 0)
+                               control.delegateInsets = leftPadding + rightPadding
 
         contentItem: Item {
             implicitHeight: Theme.lineHeightBody
@@ -163,7 +204,12 @@ Basic.ComboBox {
 
         y: fitsBelow ? control.height + Theme.space1 : -height - Theme.space1
         // 盒宽窄于可读下限时弹层不跟着缩（工具条 88 盒装得下摘要、装不下菜单项的勾槽）。
-        width: Math.max(control.width, Theme.selectPopupMinWidth)
+        // 撑开模式（票 04）再取最宽项，窗宽封顶——附注不该把弹层推出窗外。
+        width: control.fitPopupToContent
+               ? Math.min(Math.max(control.width, Theme.selectPopupMinWidth, control.widestItemWidth),
+                          control.Window ? control.Window.width - Theme.space4 * 2
+                                         : Number.POSITIVE_INFINITY)
+               : Math.max(control.width, Theme.selectPopupMinWidth)
         implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
                                  control.Window.height - topMargin - bottomMargin)
         topMargin: Theme.space2

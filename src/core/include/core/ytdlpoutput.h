@@ -3,6 +3,8 @@
 #include <optional>
 
 #include <QByteArray>
+#include <QHash>
+#include <QJsonObject>
 #include <QList>
 #include <QStringList>
 #include <QStringView>
@@ -22,6 +24,15 @@ namespace octograb::ytdlp {
 // 合集类 URL 的输出是一行一条条目、每条重复合集自己的字段，所以同一个函数就是批量解析：
 // 条目带上 collection（种类与标题），单条链接的输出没有那些字段，collection 就是空的。
 QList<MediaEntry> parseDumpJson(const QByteArray &output, const QUrl &requestUrl);
+
+// info 对象的 formats 数组 → 五档的真实格式候选（v0.3 票 04）。--dump-json 本就带 formats，
+// 不二次起进程。没有 formats / 没有真视频格式时返回空表（那条目不增强、不钉死）。
+// 排序：height≤cap → fps → 编码偏好 av01>VP9>H.264 → https 优先于 m3u8 → tbr；
+// 音频另选 bestaudio（非 drc 优先 → abr）。大小实报优先、tbr×时长估算兜底。
+QHash<QualityTier, TierFormatCandidate> tierFormatsFromInfo(const QJsonObject &info);
+
+// 条目认下钉死（pinTierFormats）且档是视频且有候选时才给候选；否则 nullopt（走既有 -f）。
+std::optional<TierFormatCandidate> pinnedFormatFor(const MediaEntry &entry, const TierSelection &tier);
 
 // 进度行 → 进度事件。以下都返回 nullopt：yt-dlp 自己打的行（[youtube] / [download] /
 // [Merger] 等）、status 为 finished 的行（那是「当前这段格式下完了」，多格式合并时会在
@@ -66,10 +77,13 @@ QString productMissingReason(QStringView backendOutput);
 // 下载参数，档位到 yt-dlp 参数的翻译在这里。
 // resultFilePath 是 yt-dlp 用 --print-to-file 写最终产物路径的地方——合并多格式时
 // 产物名与扩展名都由 yt-dlp 决定，靠扫目录猜不可靠。
+// pinned（v0.3 票 04）：钉死显示的那个格式，-f 写「id+id/既有档位表达式」——候选失效时
+// yt-dlp 沿兜底链静默回退。音频档无视它（音频路不动）。
 QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
                               const QUrl &url,
-                              const QString &ffmpegLocation);
+                              const QString &ffmpegLocation,
+                              std::optional<TierFormatCandidate> pinned = std::nullopt);
 
 } // namespace octograb::ytdlp

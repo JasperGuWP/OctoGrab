@@ -1,6 +1,9 @@
 #include <QDate>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUrl>
 
 #include <QtTest>
@@ -74,6 +77,13 @@ private slots:
     void downloadArgumentsCarryFfmpegLocationOnlyWhenSet();
     void missingProductBlamesFfmpegOnlyWhenTheMergeWarningIsThere();
     void resolveArgumentsAskForTheWholeCollection();
+    void tierFormatsPickBestVideoPerCapWithCodecAndProtocolPreference();
+    void tierFormatsFallBackToLowerHeightWhenCapUnreachable();
+    void tierFormatsEstimateSizeFromTbrWhenNotReported();
+    void tierFormatsPreferStandardAudioOverDrcAndExcludeStoryboards();
+    void tierFormatsEmptyWhenNoFormatsAndCombinedOnlySitePinsSingleId();
+    void pinnedDownloadArgumentsCarryIdsWithCapFallback();
+    void pinnedFormatOnlyWhenEntryOptsInAndTierIsVideo();
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
     void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
@@ -491,6 +501,209 @@ void TstYtDlpAdapter::reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend()
             }
         }
     }
+}
+
+// ---- v0.3 票 04：format 级候选与钉死 ----
+
+namespace {
+
+QJsonObject formatCandidatesFixture()
+{
+    return QJsonDocument::fromJson(readFixture("ytdlp/youtube-watch-format-candidates.json"))
+        .object();
+}
+
+// 只留指定 format_id 的 formats，其余字段不动：排序偏好的对照实验用。
+QJsonObject fixtureWithOnly(const QStringList &ids)
+{
+    QJsonObject info = formatCandidatesFixture();
+    QJsonArray kept;
+    for (const QJsonValue &value : info.value(QStringLiteral("formats")).toArray()) {
+        if (ids.contains(value.toObject().value(QStringLiteral("format_id")).toString()))
+            kept.append(value);
+    }
+    info.insert(QStringLiteral("formats"), kept);
+    return info;
+}
+
+QString pinnedSelectorFor(const TierSelection &tier, const TierFormatCandidate &pinned)
+{
+    const QStringList arguments = ytdlp::downloadArguments(tier,
+                                                           QDir::tempPath(),
+                                                           QStringLiteral("result.txt"),
+                                                           kYouTubeUrl,
+                                                           QString(),
+                                                           pinned);
+    return arguments.value(arguments.indexOf(QStringLiteral("-f")) + 1);
+}
+
+} // namespace
+
+void TstYtDlpAdapter::tierFormatsPickBestVideoPerCapWithCodecAndProtocolPreference()
+{
+    const auto candidates = ytdlp::tierFormatsFromInfo(formatCandidatesFixture());
+    QCOMPARE(candidates.size(), 5);
+
+    // 编码偏好 av01 > VP9：337 的 tbr 比 701 高也不选它（yt-dlp 真跑实选 701，探针 2026-12-10）。
+    const TierFormatCandidate &best = candidates[QualityTier::BestAvailable];
+    QCOMPARE(best.videoFormatId, QStringLiteral("701"));
+    QCOMPARE(best.audioFormatId, QStringLiteral("251"));
+    QCOMPARE(best.height, 2160);
+    QCOMPARE(best.fps, 60);
+    QVERIFY(best.vcodec.startsWith(QStringLiteral("av01")));
+    QCOMPARE(best.sizeBytes, qint64(966132483) + 5199989);
+    QVERIFY(!best.sizeEstimated);
+
+    // 原始与最高可用在 yt-dlp 路同值（既有语义），候选也同值。
+    QCOMPARE(candidates[QualityTier::Original].videoFormatId, QStringLiteral("701"));
+    QCOMPARE(candidates[QualityTier::Resolution2160].videoFormatId, QStringLiteral("701"));
+    QCOMPARE(candidates[QualityTier::Resolution1080].videoFormatId, QStringLiteral("699"));
+    QCOMPARE(candidates[QualityTier::Resolution1080].sizeBytes, qint64(200100703) + 5199989);
+    QCOMPARE(candidates[QualityTier::Resolution720].videoFormatId, QStringLiteral("698"));
+
+    // 同编码族里 https 优先于 m3u8：去掉 av01 后选 vp9.2 的 337，不是 vp09 的 642。
+    const auto vp9Only = ytdlp::tierFormatsFromInfo(fixtureWithOnly({"642", "337", "251"}));
+    QCOMPARE(vp9Only[QualityTier::BestAvailable].videoFormatId, QStringLiteral("337"));
+
+    // 解析入口就把候选带在条目上（记忆only，sidecar 不写）。
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(
+        readFixture("ytdlp/youtube-watch-format-candidates.json"), kYouTubeUrl);
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().tierFormats.size(), 5);
+}
+
+void TstYtDlpAdapter::tierFormatsFallBackToLowerHeightWhenCapUnreachable()
+{
+    // 档是上限不是精确匹配：只有 ≤1080 的格式时，4K 档的候选如实是 1080p 那条。
+    QJsonObject info = formatCandidatesFixture();
+    QJsonArray kept;
+    for (const QJsonValue &value : info.value(QStringLiteral("formats")).toArray()) {
+        const QJsonObject format = value.toObject();
+        const double height = format.value(QStringLiteral("height")).toDouble();
+        if (height <= 1080 || format.value(QStringLiteral("acodec")).toString() != QLatin1StringView{"none"})
+            kept.append(value);
+    }
+    info.insert(QStringLiteral("formats"), kept);
+    const auto candidates = ytdlp::tierFormatsFromInfo(info);
+    QCOMPARE(candidates[QualityTier::Resolution2160].videoFormatId, QStringLiteral("699"));
+    QCOMPARE(candidates[QualityTier::Resolution2160].height, 1080);
+}
+
+void TstYtDlpAdapter::tierFormatsEstimateSizeFromTbrWhenNotReported()
+{
+    QJsonObject info = fixtureWithOnly({"701", "251"});
+    QJsonArray stripped;
+    for (const QJsonValue &value : info.value(QStringLiteral("formats")).toArray()) {
+        QJsonObject format = value.toObject();
+        format.remove(QStringLiteral("filesize"));
+        format.remove(QStringLiteral("filesize_approx"));
+        stripped.append(format);
+    }
+    info.insert(QStringLiteral("formats"), stripped);
+    const auto candidates = ytdlp::tierFormatsFromInfo(info);
+    const TierFormatCandidate &best = candidates[QualityTier::BestAvailable];
+    const double duration = info.value(QStringLiteral("duration")).toDouble();
+    const qint64 videoEst = qRound64(24632.098 * 1000.0 / 8.0 * duration);
+    const qint64 audioEst = qRound64(132.567 * 1000.0 / 8.0 * duration);
+    QCOMPARE(best.sizeBytes, videoEst + audioEst);
+    QVERIFY(best.sizeEstimated);
+
+    // 连 tbr 都没有：大小报 0（界面整段省略），不拿别的数顶替。
+    QJsonArray noBr;
+    for (const QJsonValue &value : stripped) {
+        QJsonObject format = value.toObject();
+        format.remove(QStringLiteral("tbr"));
+        format.remove(QStringLiteral("vbr"));
+        format.remove(QStringLiteral("abr"));
+        noBr.append(format);
+    }
+    info.insert(QStringLiteral("formats"), noBr);
+    QCOMPARE(ytdlp::tierFormatsFromInfo(info)[QualityTier::BestAvailable].sizeBytes, qint64(0));
+}
+
+void TstYtDlpAdapter::tierFormatsPreferStandardAudioOverDrcAndExcludeStoryboards()
+{
+    // drc 是压缩动态范围的替代混音，不是原声：abr 略高也不选（yt-dlp 真跑实选 251）。
+    const auto candidates = ytdlp::tierFormatsFromInfo(formatCandidatesFixture());
+    QCOMPARE(candidates[QualityTier::BestAvailable].audioFormatId, QStringLiteral("251"));
+    const auto noStandard = ytdlp::tierFormatsFromInfo(fixtureWithOnly({"251-drc", "140", "701"}));
+    QCOMPARE(noStandard[QualityTier::BestAvailable].audioFormatId, QStringLiteral("140"));
+
+    // storyboard 假格式（mhtml / 无编码）不成其为候选。
+    QVERIFY(ytdlp::tierFormatsFromInfo(fixtureWithOnly({"sb3"})).isEmpty());
+}
+
+void TstYtDlpAdapter::tierFormatsEmptyWhenNoFormatsAndCombinedOnlySitePinsSingleId()
+{
+    QJsonObject info = formatCandidatesFixture();
+    info.remove(QStringLiteral("formats"));
+    QVERIFY(ytdlp::tierFormatsFromInfo(info).isEmpty());
+
+    // 只有合流格式（音视频同流）的站点：候选就是那一条，不拼 +audio。
+    QJsonObject combined;
+    combined.insert(QStringLiteral("duration"), 100);
+    QJsonArray formats;
+    QJsonObject format;
+    format.insert(QStringLiteral("format_id"), QStringLiteral("18"));
+    format.insert(QStringLiteral("vcodec"), QStringLiteral("avc1.4D401E"));
+    format.insert(QStringLiteral("acodec"), QStringLiteral("mp4a.40.2"));
+    format.insert(QStringLiteral("height"), 360);
+    format.insert(QStringLiteral("fps"), 30);
+    format.insert(QStringLiteral("filesize"), 1000);
+    formats.append(format);
+    combined.insert(QStringLiteral("formats"), formats);
+    const auto candidates = ytdlp::tierFormatsFromInfo(combined);
+    QCOMPARE(candidates[QualityTier::BestAvailable].videoFormatId, QStringLiteral("18"));
+    QVERIFY(candidates[QualityTier::BestAvailable].audioFormatId.isEmpty());
+    QCOMPARE(candidates[QualityTier::BestAvailable].sizeBytes, qint64(1000));
+
+    // 有 video-only 却没有纯音频流：钉死会下成无声视频，不报候选（合流也没有时）。
+    QJsonObject silent;
+    silent.insert(QStringLiteral("duration"), 100);
+    QJsonArray videoOnlyFormats;
+    QJsonObject videoOnly;
+    videoOnly.insert(QStringLiteral("format_id"), QStringLiteral("137"));
+    videoOnly.insert(QStringLiteral("vcodec"), QStringLiteral("avc1.640028"));
+    videoOnly.insert(QStringLiteral("acodec"), QStringLiteral("none"));
+    videoOnly.insert(QStringLiteral("height"), 1080);
+    videoOnlyFormats.append(videoOnly);
+    silent.insert(QStringLiteral("formats"), videoOnlyFormats);
+    QVERIFY(ytdlp::tierFormatsFromInfo(silent).isEmpty());
+}
+
+void TstYtDlpAdapter::pinnedDownloadArgumentsCarryIdsWithCapFallback()
+{
+    const auto candidates = ytdlp::tierFormatsFromInfo(formatCandidatesFixture());
+    QCOMPARE(pinnedSelectorFor(TierSelection{MediaType::Video, QualityTier::Resolution1080},
+                               candidates[QualityTier::Resolution1080]),
+             QStringLiteral("699+251/bestvideo[height<=1080]+bestaudio/best[height<=1080]"));
+    QCOMPARE(pinnedSelectorFor(TierSelection{MediaType::Video, QualityTier::BestAvailable},
+                               candidates[QualityTier::BestAvailable]),
+             QStringLiteral("701+251/bestvideo*+bestaudio/best"));
+
+    // 合流候选不拼 +audio；音频档无视钉死（音频路不动，决策 5）。
+    TierFormatCandidate combined;
+    combined.videoFormatId = QStringLiteral("18");
+    QCOMPARE(pinnedSelectorFor(TierSelection{MediaType::Video, QualityTier::BestAvailable}, combined),
+             QStringLiteral("18/bestvideo*+bestaudio/best"));
+    QCOMPARE(pinnedSelectorFor(TierSelection{MediaType::Audio, QualityTier::BestAvailable},
+                               candidates[QualityTier::BestAvailable]),
+             QStringLiteral("bestaudio/best"));
+}
+
+void TstYtDlpAdapter::pinnedFormatOnlyWhenEntryOptsInAndTierIsVideo()
+{
+    MediaEntry entry;
+    entry.tierFormats = ytdlp::tierFormatsFromInfo(formatCandidatesFixture());
+    const TierSelection video{MediaType::Video, QualityTier::Resolution1080};
+
+    QVERIFY(!ytdlp::pinnedFormatFor(entry, video).has_value());
+    entry.pinTierFormats = true;
+    QCOMPARE(ytdlp::pinnedFormatFor(entry, video)->videoFormatId, QStringLiteral("699"));
+    QVERIFY(!ytdlp::pinnedFormatFor(entry, TierSelection{MediaType::Audio, QualityTier::BestAvailable})
+                 .has_value());
+    entry.tierFormats.clear();
+    QVERIFY(!ytdlp::pinnedFormatFor(entry, video).has_value());
 }
 
 QTEST_GUILESS_MAIN(TstYtDlpAdapter)

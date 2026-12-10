@@ -33,4 +33,12 @@ int qualityTierIndexFor(QualityTier quality);
 QString mediaTypeLabel(MediaType mediaType);
 QString qualityTierLabel(QualityTier quality);
 
+// 原始 vcodec 串 → 友好名（v0.3 票 04）：av01→AV01、vp9/vp09→VP9、avc1→H.264、
+// hev1/hvc1→H.265；认不出的取第一段原样（不猜）。空串进空串出。
+QString videoCodecLabel(const QString &vcodec);
+
+// 档位附注（v0.3 票 04）：「2160p · AV01 · 60fps · 约971MB」。永远带实际分辨率
+// （档是上限，回退时如实显低档）；估算大小带「约」、实报不带；缺字段整段省略。
+QString tierFormatDetail(const TierFormatCandidate &candidate);
+
 } // namespace octograb
