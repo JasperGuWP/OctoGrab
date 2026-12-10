@@ -203,6 +203,9 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
     // format 级候选（票 04）：--dump-json 本就带 formats，顺手算出，不二次起进程。
     entry.tierFormats = tierFormatsFromInfo(info);
 
+    // 人工字幕候选（票 05）：同一个 JSON 里的 subtitles 键，同样不二次起进程。
+    entry.subtitleCandidates = subtitleLanguagesFromInfo(info);
+
     return entry;
 }
 
@@ -462,6 +465,75 @@ std::optional<TierFormatCandidate> pinnedFormatFor(const MediaEntry &entry, cons
     return *it;
 }
 
+QStringList subtitleLanguagesFromInfo(const QJsonObject &info)
+{
+    QStringList languages = info.value(QStringLiteral("subtitles")).toObject().keys();
+    languages.sort();
+    return languages;
+}
+
+QStringList subtitleArguments(const QStringList &languages)
+{
+    if (languages.isEmpty())
+        return {};
+    return {
+        QStringLiteral("--write-subs"),
+        QStringLiteral("--sub-langs"),
+        languages.join(QLatin1Char(',')),
+        QStringLiteral("--convert-subs"),
+        QStringLiteral("srt"),
+    };
+}
+
+QStringList stagedSubtitleFiles(const QStringList &stagedFileNames, const QString &contentId)
+{
+    const QString prefix = contentId + QLatin1Char('.');
+    QStringList matches;
+    for (const QString &name : stagedFileNames) {
+        if (name.startsWith(prefix) && name.endsWith(QStringLiteral(".srt"))
+            && name.size() > prefix.size() + 4)
+            matches.append(name);
+    }
+    matches.sort();
+    return matches;
+}
+
+QString subtitlePresetName(SubtitlePreset preset)
+{
+    switch (preset) {
+    case SubtitlePreset::None:
+        return QStringLiteral("none");
+    case SubtitlePreset::ChineseEnglish:
+        return QStringLiteral("zh-en");
+    case SubtitlePreset::All:
+        return QStringLiteral("all");
+    }
+    return {};
+}
+
+std::optional<SubtitlePreset> subtitlePresetForName(const QString &name)
+{
+    for (const auto preset :
+         {SubtitlePreset::None, SubtitlePreset::ChineseEnglish, SubtitlePreset::All}) {
+        if (subtitlePresetName(preset) == name)
+            return preset;
+    }
+    return std::nullopt;
+}
+
+QStringList subtitleRequestForPreset(SubtitlePreset preset, const MediaEntry &entry)
+{
+    switch (preset) {
+    case SubtitlePreset::None:
+        return {};
+    case SubtitlePreset::ChineseEnglish:
+        return {QStringLiteral("zh.*"), QStringLiteral("en.*")};
+    case SubtitlePreset::All:
+        return entry.subtitleCandidates;
+    }
+    return {};
+}
+
 QList<MediaEntry> parseDumpJson(const QByteArray &output, const QUrl &requestUrl)
 {
     QList<MediaEntry> entries;
@@ -660,7 +732,8 @@ QStringList downloadArguments(const TierSelection &tier,
                               const QString &resultFilePath,
                               const QUrl &url,
                               const QString &ffmpegLocation,
-                              std::optional<TierFormatCandidate> pinned)
+                              std::optional<TierFormatCandidate> pinned,
+                              const QStringList &subtitleLanguages)
 {
     // 钉死（票 04）：显示的那个格式排最前，既有档位表达式作兜底链——候选失效时
     // yt-dlp 沿链静默回退，不新造失败态。音频档无视钉死（音频路不动）。
@@ -695,6 +768,8 @@ QStringList downloadArguments(const TierSelection &tier,
     // 那就让它照旧找 PATH（用户自备的 yt-dlp 配自己的 ffmpeg 是它自己的事）。
     if (!ffmpegLocation.isEmpty())
         arguments << QStringLiteral("--ffmpeg-location") << ffmpegLocation;
+    // 字幕（票 05）：空清单时一个字都不加，既有下载参数零回归。
+    arguments << subtitleArguments(subtitleLanguages);
     // URL 必须是最后一个：混在中间会被 yt-dlp 当成第二个位置参数。
     arguments << url.toString();
     return arguments;

@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 
+#include <QHash>
+
 #include "entrylistmodel.h"
 
 namespace octograb {
@@ -156,6 +158,102 @@ QString tierFormatDetail(const TierFormatCandidate &candidate)
                         + formatBytes(candidate.sizeBytes);
     }
     return segments.join(QStringLiteral(" · "));
+}
+
+QString subtitleLanguageLabel(const QString &code)
+{
+    if (code.isEmpty())
+        return {};
+    static const QHash<QString, QString> kNames = {
+        {QStringLiteral("en"), QStringLiteral("英语")},
+        {QStringLiteral("zh"), QStringLiteral("中文")},
+        {QStringLiteral("zh-CN"), QStringLiteral("简体中文")},
+        {QStringLiteral("zh-TW"), QStringLiteral("繁体中文")},
+        {QStringLiteral("zh-Hans"), QStringLiteral("简体中文")},
+        {QStringLiteral("zh-Hant"), QStringLiteral("繁体中文")},
+        {QStringLiteral("ja"), QStringLiteral("日语")},
+        {QStringLiteral("ko"), QStringLiteral("韩语")},
+        {QStringLiteral("fr"), QStringLiteral("法语")},
+        {QStringLiteral("fr-CA"), QStringLiteral("法语（加拿大）")},
+        {QStringLiteral("de"), QStringLiteral("德语")},
+        {QStringLiteral("es"), QStringLiteral("西班牙语")},
+        {QStringLiteral("ru"), QStringLiteral("俄语")},
+        {QStringLiteral("pt"), QStringLiteral("葡萄牙语")},
+        {QStringLiteral("pt-BR"), QStringLiteral("葡萄牙语（巴西）")},
+        {QStringLiteral("pt-PT"), QStringLiteral("葡萄牙语（葡萄牙）")},
+        {QStringLiteral("it"), QStringLiteral("意大利语")},
+        {QStringLiteral("ar"), QStringLiteral("阿拉伯语")},
+        {QStringLiteral("hi"), QStringLiteral("印地语")},
+        {QStringLiteral("th"), QStringLiteral("泰语")},
+        {QStringLiteral("vi"), QStringLiteral("越南语")},
+        {QStringLiteral("id"), QStringLiteral("印尼语")},
+        {QStringLiteral("tr"), QStringLiteral("土耳其语")},
+        {QStringLiteral("nl"), QStringLiteral("荷兰语")},
+        {QStringLiteral("pl"), QStringLiteral("波兰语")},
+        {QStringLiteral("uk"), QStringLiteral("乌克兰语")},
+        {QStringLiteral("sv"), QStringLiteral("瑞典语")},
+        {QStringLiteral("da"), QStringLiteral("丹麦语")},
+        {QStringLiteral("fi"), QStringLiteral("芬兰语")},
+        {QStringLiteral("no"), QStringLiteral("挪威语")},
+        {QStringLiteral("cs"), QStringLiteral("捷克语")},
+        {QStringLiteral("el"), QStringLiteral("希腊语")},
+        {QStringLiteral("he"), QStringLiteral("希伯来语")},
+        {QStringLiteral("iw"), QStringLiteral("希伯来语")},
+        {QStringLiteral("hu"), QStringLiteral("匈牙利语")},
+        {QStringLiteral("ro"), QStringLiteral("罗马尼亚语")},
+        {QStringLiteral("bg"), QStringLiteral("保加利亚语")},
+        {QStringLiteral("hr"), QStringLiteral("克罗地亚语")},
+        {QStringLiteral("sr"), QStringLiteral("塞尔维亚语")},
+        {QStringLiteral("sk"), QStringLiteral("斯洛伐克语")},
+        {QStringLiteral("sl"), QStringLiteral("斯洛文尼亚语")},
+        {QStringLiteral("lt"), QStringLiteral("立陶宛语")},
+        {QStringLiteral("lv"), QStringLiteral("拉脱维亚语")},
+        {QStringLiteral("et"), QStringLiteral("爱沙尼亚语")},
+        {QStringLiteral("fa"), QStringLiteral("波斯语")},
+        {QStringLiteral("ur"), QStringLiteral("乌尔都语")},
+        {QStringLiteral("bn"), QStringLiteral("孟加拉语")},
+        {QStringLiteral("ca"), QStringLiteral("加泰罗尼亚语")},
+        {QStringLiteral("af"), QStringLiteral("南非荷兰语")},
+        {QStringLiteral("fil"), QStringLiteral("菲律宾语")},
+        {QStringLiteral("ms"), QStringLiteral("马来语")},
+        {QStringLiteral("is"), QStringLiteral("冰岛语")},
+        {QStringLiteral("ga"), QStringLiteral("爱尔兰语")},
+        {QStringLiteral("cy"), QStringLiteral("威尔士语")},
+        {QStringLiteral("eo"), QStringLiteral("世界语")},
+        {QStringLiteral("la"), QStringLiteral("拉丁语")},
+        {QStringLiteral("sw"), QStringLiteral("斯瓦希里语")},
+    };
+    if (const auto it = kNames.constFind(code); it != kNames.constEnd())
+        return *it;
+    // 地区变体归基础语言（fr-CA 之外未列的变体）；认不出原样显，不猜。
+    const QString base = code.section(QLatin1Char('-'), 0, 0);
+    if (const auto it = kNames.constFind(base); it != kNames.constEnd())
+        return *it;
+    return code;
+}
+
+QString subtitleLanguageMenuItem(const QString &code)
+{
+    const QString label = subtitleLanguageLabel(code);
+    if (label == code)
+        return code;
+    return QStringLiteral("%1 (%2)").arg(label, code);
+}
+
+QString subtitleSelectionSummary(const QStringList &languages)
+{
+    if (languages.isEmpty())
+        return QStringLiteral("不下载");
+    if (languages.size() == 1)
+        return subtitleLanguageLabel(languages.first());
+    return QStringLiteral("%1 种语言").arg(languages.size());
+}
+
+QStringList subtitlePresetLabels()
+{
+    return {QStringLiteral("不下载"),
+            QStringLiteral("中文+英文"),
+            QStringLiteral("全部可用语言")};
 }
 
 } // namespace octograb

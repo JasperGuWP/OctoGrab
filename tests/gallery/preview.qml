@@ -1290,6 +1290,16 @@ TestCase {
         fitPopupToContent: true
     }
 
+    // v0.3 票 05：字幕多选弹层整窗（勾着两项，菜单不关）。
+    SubtitleSelect {
+        id: ticket05SubtitlePopupDemo
+        x: 420
+        y: 760
+        labels: ["简体中文 (zh-CN)", "英语 (en)", "日语 (ja)"]
+        checkedLanguages: [true, true, false]
+        summary: "2 种语言"
+    }
+
     // v0.2 票 01 的样张：工具条左段新形状——「粘贴链接」Primary 按钮 + 紧跟的
     // 「智能模式」灯泡 Switch（v0.3 票 03 起）+ 类型下拉。两态：静置（开关开着）与解析中（按钮内联 loading）。
     Column {
@@ -1491,6 +1501,79 @@ TestCase {
                               "720p · AV01 · 60fps · 约129 MB"]
                     selected: 1
                     fitPopupToContent: true
+                }
+            }
+        }
+    }
+
+    // v0.3 票 05：字幕下拉两形——解析窗工具条内联形（勾两项摘要「2 种语言」）
+    // 与设置窗 yt-dlp 类的字幕节形状（预设盒子下拉 + 嵌入 Switch）。
+    Column {
+        id: v03ticket05Demos
+        x: -5000
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: ticket05ToolbarRow.implicitWidth + Theme.space4 * 2
+            height: ticket05ToolbarRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: ticket05ToolbarRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "字幕"
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSizeBody
+                    font.weight: Theme.fontWeightRegular
+                    font.contextFontMerging: true
+                    font.features: Theme.fontFeaturesTabular
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightBody
+                }
+
+                SubtitleSelect {
+                    labels: ["简体中文 (zh-CN)", "英语 (en)", "日语 (ja)"]
+                    checkedLanguages: [true, true, false]
+                    summary: "2 种语言"
+                }
+            }
+        }
+
+        Strip {
+            width: ticket05SettingsRow.implicitWidth + Theme.space4 * 2
+            height: ticket05SettingsRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: ticket05SettingsRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "智能模式字幕"
+                    color: Theme.fgDefault
+                    font.pixelSize: Theme.fontSizeBody
+                    font.weight: Theme.fontWeightRegular
+                    font.contextFontMerging: true
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightBody
+                }
+
+                ComboBox {
+                    model: ["不下载", "中文+英文", "全部可用语言"]
+                    currentIndex: 1
+                }
+
+                Switch {
+                    Layout.leftMargin: Theme.space3
+                    text: "将字幕嵌入视频文件"
+                    checked: true
                 }
             }
         }
@@ -1756,6 +1839,15 @@ TestCase {
             ticket04TierPopupDemo.popup.close()
             wait(300)
 
+            // v0.3 票 05：字幕下拉两形（工具条内联 + 设置卡形状）与多选弹层整窗。
+            grabItem(v03ticket05Demos, "v03ticket05-subtitles-" + schemes[s].name + ".png")
+            ticket05SubtitlePopupDemo.popup.open()
+            wait(700)
+            grabItem(testCase.Window.window.contentItem,
+                     "v03ticket05-subtitle-popup-" + schemes[s].name + ".png")
+            ticket05SubtitlePopupDemo.popup.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1775,14 +1867,15 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 54  // 每主题二十七张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 58  // 每主题二十九张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
-                           // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层
+                           // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层、
+                           // v0.3 票 05 字幕下拉两形与多选弹层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

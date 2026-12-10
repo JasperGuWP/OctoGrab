@@ -99,6 +99,12 @@ public:
     // 类型=音频那条原因由界面层叠（会话才知道当前类型），这里只管 ffmpeg。
     TierSupport formatSupport() const;
 
+    // 字幕嵌入开关（v0.3 票 05）：全局，持久化由 AppSession 做。开着且有外挂字幕、
+    // 最终封装是 MP4/MKV 时随转换一次 ffmpeg mux 进容器；其它容器静默缺席（外挂照留），
+    // 失败保留外挂 + notice（照票 22 政策）。嵌入成功后外挂也保留（定案 4）。
+    void setEmbedSubtitles(bool embed);
+    bool embedSubtitles() const;
+
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
     // 这一次解析是不是直投（票 18）：承担解析的适配器（路由顺序里第一个 canResolve 的）
@@ -173,6 +179,8 @@ private:
         MediaEntry entry;
         Provenance provenance;
         int runId = 0;
+        // 字幕附件（v0.3 票 05）：转换期间住临时区，入库时随媒体搬走。
+        QStringList subtitleFiles;
     };
 
     // 路由顺序：路由表选定的那个在前，其余能接这条链接的按注册顺序跟在后面。
@@ -217,11 +225,13 @@ private:
                      const QString &stagedFilePath,
                      const Provenance &provenance,
                      int runId,
-                     const FormatSelection &format);
+                     const FormatSelection &format,
+                     const QStringList &subtitleFiles = {});
     void ingestArtifact(const MediaEntry &entry,
                         const QString &stagedFilePath,
                         const Provenance &provenance,
-                        int runId);
+                        int runId,
+                        const QStringList &subtitleFiles = {});
     // 最后一条产物落定：载体行退役 + 已处理标记 + 通知，一次收尾只发一次（票 17 的时序原样继承）。
     void finalizeRun(int runId);
 
@@ -249,6 +259,7 @@ private:
     MediaTranscoder m_transcoderOwned;
     MediaTranscoder *m_transcoder;
     FormatSelection m_format;
+    bool m_embedSubtitles = false;
     QHash<QString, PendingArtifact> m_pendingConversions;
     QHash<int, PendingRun> m_pendingRuns;
     int m_nextRunId = 1;

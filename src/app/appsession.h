@@ -17,6 +17,7 @@
 #include <core/provisioning.h>
 #include <core/wechatadapter.h>
 #include <core/ytdlpadapter.h>
+#include <core/ytdlpoutput.h>
 
 #include "backendstatusmodel.h"
 #include "entrylistmodel.h"
@@ -116,6 +117,24 @@ class AppSession : public QObject
     // 单条照旧，合集解析完去重后全入队、解析窗不开；关掉就完整回到两步流（单条也开窗挑选），
     // 行上「出处」那一格的覆盖入口随之回来。是偏好不是会话状态，所以持久化（QSettings）。
     Q_PROPERTY(bool smartMode READ smartMode NOTIFY smartModeChanged)
+
+    // ---- 字幕（v0.3 票 05）----
+    //
+    // 解析窗「字幕」内联下拉：候选 = 待挑条目人工字幕的并集（排序去重），勾选是会话态
+    // （新批零勾选、不记历史——照批量勾选同一政策）。整批无字幕时入口整体缺席。
+    // 主窗工具条不加字幕盒：解析前语言未知，不装样子（定案 1）。
+    Q_PROPERTY(QStringList subtitleLanguages READ subtitleLanguages NOTIFY subtitleSelectionChanged)
+    Q_PROPERTY(QStringList subtitleMenuLabels READ subtitleMenuLabels NOTIFY subtitleSelectionChanged)
+    Q_PROPERTY(QStringList subtitleSelection READ subtitleSelection NOTIFY subtitleSelectionChanged)
+    Q_PROPERTY(QString subtitleSummary READ subtitleSummary NOTIFY subtitleSelectionChanged)
+    Q_PROPERTY(bool subtitleSelectVisible READ subtitleSelectVisible NOTIFY subtitleSelectionChanged)
+    // 设置窗 yt-dlp 类：Smart Mode 字幕预设三档（持久化，直下时按预设取所有）与
+    // 嵌入开关（持久化；ffmpeg 缺失灰掉 + 原因，照格式盒先例）。
+    Q_PROPERTY(QStringList subtitlePresetLabels READ subtitlePresetLabels CONSTANT)
+    Q_PROPERTY(int subtitlePresetIndex READ subtitlePresetIndex NOTIFY subtitlePresetChanged)
+    Q_PROPERTY(bool embedSubtitles READ embedSubtitles NOTIFY embedSubtitlesChanged)
+    Q_PROPERTY(bool embedSubtitlesEnabled READ embedSubtitlesEnabled NOTIFY formatSupportChanged)
+    Q_PROPERTY(QString embedSubtitlesReason READ embedSubtitlesReason NOTIFY formatSupportChanged)
 
     // ---- 解析窗（票 18，ADR-0011）----
     //
@@ -218,6 +237,17 @@ public:
     bool selectionBarVisible() const;
     bool smartMode() const;
 
+    QStringList subtitleLanguages() const;
+    QStringList subtitleMenuLabels() const;
+    QStringList subtitleSelection() const;
+    QString subtitleSummary() const;
+    bool subtitleSelectVisible() const;
+    QStringList subtitlePresetLabels() const;
+    int subtitlePresetIndex() const;
+    bool embedSubtitles() const;
+    bool embedSubtitlesEnabled() const;
+    QString embedSubtitlesReason() const;
+
     bool resolveWindowVisible() const;
     QString resolveWindowTitle() const;
     QString resolveFailureReason() const;
@@ -283,6 +313,13 @@ public:
     // 工具条上「智能模式」那颗开关（票 16；v0.3 票 03）。即时生效、不会失败，所以是个简单开关；
     // 改完立刻持久化，重启后记住上次的选择。
     Q_INVOKABLE void setSmartMode(bool enabled);
+
+    // 解析窗字幕下拉的勾选（v0.3 票 05）：下标是 subtitleLanguages 里的位置。
+    Q_INVOKABLE void setSubtitleLanguageChecked(int index, bool checked);
+    // 设置窗的 Smart Mode 字幕预设与嵌入开关：改完立刻持久化；嵌入开关在 ffmpeg
+    // 缺失时递上来会被拒绝（与格式盒同一条理由）。
+    Q_INVOKABLE void setSubtitlePresetIndex(int index);
+    Q_INVOKABLE void setEmbedSubtitles(bool embed);
 
     // 工具条上换档。灰掉的项递上来会被拒绝：界面上它点不动，但键盘那一路仍可能送到这里，
     // 而"选了却兑现不了"正是票面要避免的那件事。
@@ -364,6 +401,11 @@ signals:
     // 转发批次模型的 selectionChanged：QML 绑的是这一层的属性，模型自己不发通知给它。
     void selectionChanged();
     void smartModeChanged();
+    // 字幕候选 / 勾选 / 摘要共用一个通知（它们在批次与勾选边界上一起变）；
+    // 预设与嵌入开关是设置窗的持久化偏好，各自一个。
+    void subtitleSelectionChanged();
+    void subtitlePresetChanged();
+    void embedSubtitlesChanged();
     // 解析窗那一组属性（显隐 / 标题 / 芯片 / 失败原因）共用的通知，理由见属性声明处。
     void resolveWindowChanged();
     // 把解析窗置前（raise + requestActivate）。显隐由 resolveWindowVisible 驱动，
@@ -412,6 +454,10 @@ private:
     void refreshTierSupport();
     // 待挑恰好 1 条时那一条的条目（票 04 增强与钉死共用的判据）；否则 nullopt。
     std::optional<MediaEntry> soleSelectableEntry() const;
+    // 未处理、未被领走的解析条目（票 05 字幕候选并集与 soleSelectableEntry 共用）。
+    QList<MediaEntry> pendingSelectableEntries() const;
+    // 解析窗派发时这一条点名的字幕：勾选 ∩ 该条候选（缺的静默跳过）；音频路空。
+    QStringList subtitleRequestsFor(const MediaEntry &entry) const;
     // 这一条这一次下载要不要钉死候选（票 04 决策 3/8）：单条批的派发，或该条失败后
     // 作为唯一未入库领走行的重试。批量与音频路一律 false。
     bool pinFormatsFor(const MediaEntry &entry) const;
@@ -492,6 +538,13 @@ private:
     // 工具条上「智能模式」那颗开关的状态（票 16；v0.3 票 03）。默认开，启动时从 QSettings 读回
     //（旧键 download/autoAfterResolve 一次性迁移）。
     bool m_smartMode = true;
+
+    // ---- 字幕（v0.3 票 05）----
+    // 解析窗的勾选：会话态，新批清空（不记勾选历史，照批量勾选政策）。
+    QStringList m_subtitleSelection;
+    // Smart Mode 字幕预设与嵌入开关：持久化偏好（设置窗 yt-dlp 类）。
+    ytdlp::SubtitlePreset m_subtitlePreset = ytdlp::SubtitlePreset::None;
+    bool m_embedSubtitles = false;
 
     // ---- 解析窗的状态（票 18）----
     // 当前 / 最近一次解析是不是「拥有窗口的」那种（非直投）。直投不开窗，芯片也不出现。

@@ -48,6 +48,9 @@ const QLatin1StringView kKeyFormatCodec{"format/codec"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
 // 工具条上「智能模式」那颗开关（票 16；v0.3 票 03）。是偏好不是会话状态，所以持久化。
 const QLatin1StringView kKeySmartMode{"download/smartMode"};
+// 字幕（v0.3 票 05）：Smart Mode 预设存名字（照格式键先例），嵌入开关存布尔。
+const QLatin1StringView kKeySubtitlePreset{"download/subtitlePreset"};
+const QLatin1StringView kKeyEmbedSubtitles{"download/embedSubtitles"};
 // 旧键（票 16 的「解析后自动下载」）：只在启动迁移时读一次，读旧写新后删除。
 const QLatin1StringView kKeyAutoDownloadLegacy{"download/autoAfterResolve"};
 // 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
@@ -587,6 +590,15 @@ std::optional<MediaEntry> AppSession::soleSelectableEntry() const
     if (m_batchModel.selectableRowCount() != 1)
         return std::nullopt;
     // 窗口里可勾的那一条 = 未处理、未被领走的解析行（模型 selectable 同判据）。
+    const QList<MediaEntry> pending = pendingSelectableEntries();
+    if (pending.size() != 1)
+        return std::nullopt;
+    return pending.first();
+}
+
+QList<MediaEntry> AppSession::pendingSelectableEntries() const
+{
+    QList<MediaEntry> pending;
     for (const RoutedEntry &routed : m_service.resolvedEntries()) {
         if (routed.urlOnly || routed.processed)
             continue;
@@ -594,9 +606,9 @@ std::optional<MediaEntry> AppSession::soleSelectableEntry() const
             return sameDedupeKey(other.entry, routed.entry);
         });
         if (!taken)
-            return routed.entry;
+            pending.append(routed.entry);
     }
-    return std::nullopt;
+    return pending;
 }
 
 bool AppSession::pinFormatsFor(const MediaEntry &entry) const
@@ -796,6 +808,11 @@ bool AppSession::resolveUrl(const QString &pastedText)
     m_windowResolve = !directInjection;
     // 新批换旧批：上一批的过滤词不带进新批，否则新批可能整批被一个旧词藏起来。
     setBatchSearchText(QString());
+    // 字幕勾选同理（票 05）：新批零勾选，不记历史（照批量勾选政策）。
+    if (!m_subtitleSelection.isEmpty()) {
+        m_subtitleSelection.clear();
+        emit subtitleSelectionChanged();
+    }
     if (m_windowResolve) {
         if (m_smartMode) {
             // 开关开时不先开窗：直下要求窗口全程不出现（v0.3 票 03 起合集也一样）。
@@ -866,8 +883,11 @@ bool AppSession::downloadSelected()
     QList<DownloadRequest> requests = m_batchModel.selectedRequests();
     if (requests.isEmpty())
         return false;
-    for (DownloadRequest &request : requests)
+    for (DownloadRequest &request : requests) {
         request.entry.pinTierFormats = pinFormatsFor(request.entry);
+        // 字幕勾选在派发点落成这一条点名的语言（票 05）：重试认领走时记下的那份。
+        request.entry.requestedSubtitles = subtitleRequestsFor(request.entry);
+    }
 
     const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
     if (accepted.isEmpty()) {
@@ -889,6 +909,7 @@ bool AppSession::downloadBatchRow(int row)
         return false;
     MediaEntry dispatched = *entry;
     dispatched.pinTierFormats = pinFormatsFor(dispatched);
+    dispatched.requestedSubtitles = subtitleRequestsFor(dispatched);
     if (!m_service.download(dispatched, m_tier, m_batchModel.backendChoiceAt(row), m_format))
         return false;
 
@@ -989,6 +1010,117 @@ void AppSession::setSmartMode(bool enabled)
     emit smartModeChanged();
 }
 
+QStringList AppSession::subtitleLanguages() const
+{
+    QStringList languages;
+    for (const MediaEntry &entry : pendingSelectableEntries()) {
+        for (const QString &language : entry.subtitleCandidates) {
+            if (!languages.contains(language))
+                languages.append(language);
+        }
+    }
+    languages.sort();
+    return languages;
+}
+
+QStringList AppSession::subtitleMenuLabels() const
+{
+    QStringList labels;
+    for (const QString &language : subtitleLanguages())
+        labels << subtitleLanguageMenuItem(language);
+    return labels;
+}
+
+QStringList AppSession::subtitleSelection() const
+{
+    return m_subtitleSelection;
+}
+
+QString AppSession::subtitleSummary() const
+{
+    return subtitleSelectionSummary(m_subtitleSelection);
+}
+
+bool AppSession::subtitleSelectVisible() const
+{
+    // 音频时字幕盒整体缺席（照票 04「类型=音频一律纯档位名」先例：不装样子）。
+    return m_tier.mediaType == MediaType::Video && !subtitleLanguages().isEmpty();
+}
+
+QStringList AppSession::subtitlePresetLabels() const
+{
+    return octograb::subtitlePresetLabels();
+}
+
+int AppSession::subtitlePresetIndex() const
+{
+    return static_cast<int>(m_subtitlePreset);
+}
+
+bool AppSession::embedSubtitles() const
+{
+    return m_embedSubtitles;
+}
+
+bool AppSession::embedSubtitlesEnabled() const
+{
+    // 只看 ffmpeg（嵌入没有「类型=音频」那条会话原因：音频条目压根不参与，
+    // 开关是对「将来的视频下载」说的，照默认档位不灰的先例）。
+    return m_service.formatSupport().supported;
+}
+
+QString AppSession::embedSubtitlesReason() const
+{
+    return m_service.formatSupport().reason;
+}
+
+void AppSession::setSubtitleLanguageChecked(int index, bool checked)
+{
+    const QString language = subtitleLanguages().value(index);
+    if (language.isEmpty())
+        return;
+    const bool contained = m_subtitleSelection.contains(language);
+    if (contained == checked)
+        return;
+    if (checked)
+        m_subtitleSelection.append(language);
+    else
+        m_subtitleSelection.removeAll(language);
+    emit subtitleSelectionChanged();
+}
+
+void AppSession::setSubtitlePresetIndex(int index)
+{
+    if (index < 0 || index >= subtitlePresetLabels().size())
+        return;
+    const auto preset = static_cast<ytdlp::SubtitlePreset>(index);
+    if (m_subtitlePreset == preset)
+        return;
+    m_subtitlePreset = preset;
+    QSettings().setValue(QString::fromLatin1(kKeySubtitlePreset),
+                         ytdlp::subtitlePresetName(preset));
+    emit subtitlePresetChanged();
+}
+
+void AppSession::setEmbedSubtitles(bool embed)
+{
+    // ffmpeg 缺失时不收（与格式盒同一条理由：选了却兑现不了）。
+    if (!embedSubtitlesEnabled() || m_embedSubtitles == embed)
+        return;
+    m_embedSubtitles = embed;
+    m_service.setEmbedSubtitles(embed);
+    QSettings().setValue(QString::fromLatin1(kKeyEmbedSubtitles), embed);
+    emit embedSubtitlesChanged();
+}
+
+QStringList AppSession::subtitleRequestsFor(const MediaEntry &entry) const
+{
+    // 音频路不参与（票面）；交集判据住 core（与 smartModeRequests 同一可测先例）。
+    if (m_tier.mediaType != MediaType::Video)
+        return {};
+    return subtitleRequestsForSelection(m_subtitleSelection, entry);
+}
+
 void AppSession::setMediaType(int index)
 {
     const auto mediaType = mediaTypeAt(index);
@@ -1003,6 +1135,8 @@ void AppSession::setMediaType(int index)
     emit tierChanged();
     // 类型切音频时附注整体退场（票 04 决策 5）。
     emit qualityDetailsChanged();
+    // 字幕盒的显隐判据含类型（票 05：音频整体缺席），visible 绑的是这一个通知。
+    emit subtitleSelectionChanged();
     // 类型切到音频时格式盒子要灰掉（票 22：音频不参与转换），切回视频再亮回来。
     refreshFormatSupport();
 }
@@ -1658,6 +1792,13 @@ void AppSession::loadPersistedSettings()
             settings.value(QString::fromLatin1(kKeyFormatCodec)).toString()))
         m_format.codec = *codec;
     m_service.setFormatSelection(m_format);
+
+    // 字幕（票 05）：预设认不出的名字不猜，留在「不下载」；嵌入开关默认关。
+    if (const auto preset = ytdlp::subtitlePresetForName(
+            settings.value(QString::fromLatin1(kKeySubtitlePreset)).toString()))
+        m_subtitlePreset = *preset;
+    m_embedSubtitles = settings.value(QString::fromLatin1(kKeyEmbedSubtitles), false).toBool();
+    m_service.setEmbedSubtitles(m_embedSubtitles);
 }
 
 void AppSession::refreshTierSupport()
@@ -1732,6 +1873,8 @@ void AppSession::refreshTierSupport()
         return;
 
     emit tierChanged();
+    // 被改的可能含类型：字幕盒显隐判据跟着重算（票 05）。
+    emit subtitleSelectionChanged();
 
     // 已经挂着一句失败提示时不盖掉它：那句是 danger、要用户动手，比这句确认要紧；
     // 灰掉的下拉项自己带着原因，这一句不说也不会没人解释。
@@ -1750,6 +1893,8 @@ void AppSession::adoptDefaultTier()
 {
     m_tier = m_defaultTier;
     emit tierChanged();
+    // 默认的类型可能与当前不同：字幕盒显隐判据跟着重算（票 05）。
+    emit subtitleSelectionChanged();
     // 刚设的默认可能正是当前这批链接兑现不了的（默认设成音频，而列表里还是抖音那批）：
     // 就地按可用性收一遍，工具条上不会留着一个点了没反应的档。
     refreshTierSupport();
@@ -1764,8 +1909,14 @@ void AppSession::maybeSmartModeDownload()
     if (!m_smartMode || requests.isEmpty())
         return;
     // 单条直下与解析窗单条同一判据（票 04）：显示承诺在哪，钉死就在哪。
-    for (DownloadRequest &request : requests)
+    for (DownloadRequest &request : requests) {
         request.entry.pinTierFormats = pinFormatsFor(request.entry);
+        // 直下不开解析窗，字幕按设置窗预设展开（票 05 定案 1）；音频路不参与。
+        request.entry.requestedSubtitles =
+            m_tier.mediaType == MediaType::Video
+                ? ytdlp::subtitleRequestForPreset(m_subtitlePreset, request.entry)
+                : QStringList{};
+    }
 
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
@@ -1812,6 +1963,8 @@ void AppSession::syncModels()
     emit resolveWindowChanged();
     // 待挑条数变了：档位附注的增强判据跟着变（票 04）。
     emit qualityDetailsChanged();
+    // 字幕候选并集也跟着批次变（票 05）。
+    emit subtitleSelectionChanged();
 }
 
 void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
@@ -1830,8 +1983,10 @@ void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
                 });
             if (!alreadyTaken) {
                 // 派发时认下的钉死承诺随领走行记住（票 04）：重试认它，不事后反推。
+                // 字幕点名同理（票 05）：重试继承派发时的选择。
                 RoutedEntry taken = routed;
                 taken.entry.pinTierFormats = request.entry.pinTierFormats;
+                taken.entry.requestedSubtitles = request.entry.requestedSubtitles;
                 m_taken.append(taken);
             }
             break;

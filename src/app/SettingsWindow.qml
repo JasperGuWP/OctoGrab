@@ -542,6 +542,54 @@ Window {
                             text: qsTr("OctoGrab 托管的后端装在：%1").arg(settingsWindow.session.backendRoot)
                         }
                     }
+
+                    // ---- 字幕（v0.3 票 05）----
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.space2
+
+                        SectionTitle {
+                            text: qsTr("字幕")
+                        }
+
+                        HintText {
+                            text: qsTr("只有 yt-dlp 路有字幕，只收人工字幕。智能模式直下时按下面的预设取语言；"
+                                       + "关着智能模式走解析窗时，在那批的真实语言里勾选。"
+                                       + "字幕以 SRT 与视频同主名存放，删除视频时一起删。")
+                        }
+
+                        RowLayout {
+                            spacing: Theme.space2
+
+                            FieldLabel {
+                                text: qsTr("智能模式字幕")
+                            }
+
+                            ComboBox {
+                                model: settingsWindow.session.subtitlePresetLabels
+                                Component.onCompleted: currentIndex = settingsWindow.session.subtitlePresetIndex
+                                onActivated: settingsWindow.session.setSubtitlePresetIndex(currentIndex)
+                            }
+                        }
+
+                        Switch {
+                            text: qsTr("将字幕嵌入视频文件")
+                            checked: settingsWindow.session.embedSubtitles
+                            enabled: settingsWindow.session.embedSubtitlesEnabled
+                            onToggled: settingsWindow.session.setEmbedSubtitles(checked)
+                        }
+
+                        HintText {
+                            text: qsTr("只有 MP4 / MKV 容器收得下字幕轨；嵌入成功后外挂字幕也保留，"
+                                       + "嵌入失败保留外挂并提示。")
+                        }
+
+                        HintText {
+                            visible: !settingsWindow.session.embedSubtitlesEnabled
+                            text: settingsWindow.session.embedSubtitlesReason
+                            color: Theme.severeFg
+                        }
+                    }
                 }
 
                 // ---- 抖音：供给说明 + 状态卡 ----

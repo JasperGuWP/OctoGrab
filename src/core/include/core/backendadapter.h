@@ -31,6 +31,9 @@ struct DownloadProgress {
 struct DownloadArtifact {
     MediaEntry entry;
     QString stagedFilePath;
+    // 字幕附件（v0.3 票 05）：临时区里这条内容的 .srt 绝对路径。不是独立产物——
+    // 不成库条目，入库时随媒体搬成同主名 .<lang>.srt。无字幕的后端恒空。
+    QStringList subtitleFiles;
 };
 
 // 下载完成事件：产物仍在临时区，出处已由适配器确定。

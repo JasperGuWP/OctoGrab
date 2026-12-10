@@ -18,6 +18,9 @@ struct ConversionJob {
     QString platform;
     QString contentId;
     FormatSelection format;
+    // 要嵌入的字幕（v0.3 票 05）：临时区里的 srt 路径，一次 ffmpeg 随转换一起 mux。
+    // 空 = 不嵌（外挂照旧）。服务层只把 MP4/MKV 目标容器的字幕递进来。
+    QStringList subtitlePaths;
 };
 
 // 转换方式：源已符合 → 不动；仅封装不符 → 流复制转封装；编码不符 → 真转码。
@@ -51,17 +54,32 @@ public:
 
     // 智能判定（纯函数，测试不起进程也能断言矩阵）。sourceCodec 是 ffprobe 的编码名
     //（h264/hevc/av1…），inputSuffix 是源文件扩展名（小写，不带点）。
+    // withSubtitles（票 05）：本来判不动、但有字幕要嵌时升为转封装——mux 字幕必须起 ffmpeg。
     static ConversionMode modeFor(const QString &sourceCodec,
                                   const QString &inputSuffix,
-                                  const FormatSelection &format);
+                                  const FormatSelection &format,
+                                  bool withSubtitles = false);
     // 转封装命令：纯流复制，不碰任何流；-progress 同转码报百分比（行显「转换中 x%」）。
-    static QStringList remuxArguments(const QString &inputPath, const QString &outputPath);
+    // subtitlePaths（票 05）非空时显式 -map 全部源流与每条字幕输入（ffmpeg 默认选择
+    // 只挑一条字幕轨），MP4 转 mov_text、MKV 流复制 srt，语言标签 ISO 639-2。
+    // sourceSubtitleCount：源容器自带的字幕轨数——-map 0 全收时它们排在输出字幕流
+    // 前面，外挂的语言标签要按这个偏移写，否则贴到源轨上。
+    static QStringList remuxArguments(const QString &inputPath,
+                                      const QString &outputPath,
+                                      const QStringList &subtitlePaths = {},
+                                      int sourceSubtitleCount = 0);
     // 转码命令：x264 CRF 18 / x265 CRF 23、preset medium、yuv420p；音频能复制就复制、
-    // 否则 AAC 192k。-progress pipe:1 供百分比解析。
+    // 否则 AAC 192k。-progress pipe:1 供百分比解析。字幕同转封装（票 05）；源字幕轨
+    // 显式 -map 0:s? 保留（不静默丢），语言标签同按 sourceSubtitleCount 偏移。
     static QStringList transcodeArguments(const QString &inputPath,
                                           const QString &outputPath,
                                           VideoCodec codec,
-                                          bool copyAudio);
+                                          bool copyAudio,
+                                          const QStringList &subtitlePaths = {},
+                                          int sourceSubtitleCount = 0);
+    // 语言代码 → ISO 639-2/T 标签（en→eng、zh-CN→zho）。认不出返回空串：
+    // 那就不写 language 元数据，不猜（播放器显示 und，诚实）。
+    static QString subtitleLanguageTag(const QString &code);
     // 音频能不能流复制进目标封装：MKV 几乎全收；MP4 只收常见几种，其余转 AAC。
     // 空串（没有音频流）按可复制处理：-c:a copy 对无音频流无害。
     static bool audioCopyable(ContainerFormat container, const QString &audioCodec);
@@ -75,6 +93,8 @@ public:
         QString audioCodec;
         QString containerSuffix;
         double durationSeconds = 0.0;
+        // 源容器自带字幕轨数（票 05）：嵌入时语言标签按它偏移。
+        int subtitleStreamCount = 0;
     };
     static ProbeInfo parseProbe(const QByteArray &json);
     // 从 -progress 的一块输出里取已处理微秒数；没有 out_time_us 返回 -1。
@@ -116,6 +136,7 @@ private:
     bool m_probing = false;
     bool m_timedOut = false;
     bool m_copyAudio = false;
+    int m_sourceSubtitleCount = 0;
     QByteArray m_probeOutput;
     QByteArray m_progressBuffer;
     QString m_outputPath;

@@ -2,11 +2,14 @@
 
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
 #include <QTimer>
+
+#include <core/medialibrary.h>
 
 namespace octograb {
 
@@ -50,6 +53,7 @@ MediaTranscoder::MediaTranscoder(QObject *parent, int timeoutMs)
                     if (ok) {
                         const ProbeInfo info = parseProbe(m_probeOutput);
                         m_durationSeconds = info.durationSeconds;
+                        m_sourceSubtitleCount = info.subtitleStreamCount;
                         startAfterProbe(info.videoCodec,
                                         info.audioCodec,
                                         info.containerSuffix.isEmpty() ? fileSuffix
@@ -120,39 +124,165 @@ MediaTranscoder::~MediaTranscoder()
 
 ConversionMode MediaTranscoder::modeFor(const QString &sourceCodec,
                                         const QString &inputSuffix,
-                                        const FormatSelection &format)
+                                        const FormatSelection &format,
+                                        bool withSubtitles)
 {
-    if (format.container == ContainerFormat::Keep)
-        return ConversionMode::Untouched;
-    const bool containerMatches = inputSuffix == containerSuffix(format.container);
-    const bool codecMatches = format.codec == VideoCodec::Source
-                              || sourceCodec == codecProbeName(format.codec);
-    if (containerMatches && codecMatches)
-        return ConversionMode::Untouched;
-    if (codecMatches)
+    const auto base = [&] {
+        if (format.container == ContainerFormat::Keep)
+            return ConversionMode::Untouched;
+        const bool containerMatches = inputSuffix == containerSuffix(format.container);
+        const bool codecMatches = format.codec == VideoCodec::Source
+                                  || sourceCodec == codecProbeName(format.codec);
+        if (containerMatches && codecMatches)
+            return ConversionMode::Untouched;
+        if (codecMatches)
+            return ConversionMode::Remux;
+        return ConversionMode::Transcode;
+    }();
+    // 本来判不动、但有字幕要嵌（票 05）：mux 必须起 ffmpeg，升为转封装。
+    if (base == ConversionMode::Untouched && withSubtitles)
         return ConversionMode::Remux;
-    return ConversionMode::Transcode;
+    return base;
 }
 
-QStringList MediaTranscoder::remuxArguments(const QString &inputPath, const QString &outputPath)
+QString MediaTranscoder::subtitleLanguageTag(const QString &code)
 {
-    return {QStringLiteral("-nostdin"),
-            QStringLiteral("-loglevel"),
-            QStringLiteral("error"),
-            QStringLiteral("-y"),
-            QStringLiteral("-progress"),
-            QStringLiteral("pipe:1"),
-            QStringLiteral("-i"),
-            inputPath,
-            QStringLiteral("-c"),
-            QStringLiteral("copy"),
-            outputPath};
+    // ISO 639-2/T。常见语言一张表；认不出不猜（返回空串，调用方省略 language 元数据）。
+    static const QHash<QString, QString> kTags = {
+        {QStringLiteral("en"), QStringLiteral("eng")},
+        {QStringLiteral("zh"), QStringLiteral("zho")},
+        {QStringLiteral("ja"), QStringLiteral("jpn")},
+        {QStringLiteral("ko"), QStringLiteral("kor")},
+        {QStringLiteral("fr"), QStringLiteral("fra")},
+        {QStringLiteral("de"), QStringLiteral("deu")},
+        {QStringLiteral("es"), QStringLiteral("spa")},
+        {QStringLiteral("ru"), QStringLiteral("rus")},
+        {QStringLiteral("pt"), QStringLiteral("por")},
+        {QStringLiteral("it"), QStringLiteral("ita")},
+        {QStringLiteral("ar"), QStringLiteral("ara")},
+        {QStringLiteral("hi"), QStringLiteral("hin")},
+        {QStringLiteral("th"), QStringLiteral("tha")},
+        {QStringLiteral("vi"), QStringLiteral("vie")},
+        {QStringLiteral("id"), QStringLiteral("ind")},
+        {QStringLiteral("tr"), QStringLiteral("tur")},
+        {QStringLiteral("nl"), QStringLiteral("nld")},
+        {QStringLiteral("pl"), QStringLiteral("pol")},
+        {QStringLiteral("uk"), QStringLiteral("ukr")},
+        {QStringLiteral("sv"), QStringLiteral("swe")},
+        {QStringLiteral("da"), QStringLiteral("dan")},
+        {QStringLiteral("fi"), QStringLiteral("fin")},
+        {QStringLiteral("no"), QStringLiteral("nor")},
+        {QStringLiteral("cs"), QStringLiteral("ces")},
+        {QStringLiteral("el"), QStringLiteral("ell")},
+        {QStringLiteral("he"), QStringLiteral("heb")},
+        {QStringLiteral("iw"), QStringLiteral("heb")},
+        {QStringLiteral("hu"), QStringLiteral("hun")},
+        {QStringLiteral("ro"), QStringLiteral("ron")},
+        {QStringLiteral("bg"), QStringLiteral("bul")},
+        {QStringLiteral("hr"), QStringLiteral("hrv")},
+        {QStringLiteral("sr"), QStringLiteral("srp")},
+        {QStringLiteral("sk"), QStringLiteral("slk")},
+        {QStringLiteral("sl"), QStringLiteral("slv")},
+        {QStringLiteral("lt"), QStringLiteral("lit")},
+        {QStringLiteral("lv"), QStringLiteral("lav")},
+        {QStringLiteral("et"), QStringLiteral("est")},
+        {QStringLiteral("fa"), QStringLiteral("fas")},
+        {QStringLiteral("ur"), QStringLiteral("urd")},
+        {QStringLiteral("bn"), QStringLiteral("ben")},
+        {QStringLiteral("ca"), QStringLiteral("cat")},
+        {QStringLiteral("gl"), QStringLiteral("glg")},
+        {QStringLiteral("af"), QStringLiteral("afr")},
+        {QStringLiteral("sq"), QStringLiteral("sqi")},
+        {QStringLiteral("mk"), QStringLiteral("mkd")},
+        {QStringLiteral("fil"), QStringLiteral("fil")},
+        {QStringLiteral("ms"), QStringLiteral("msa")},
+        {QStringLiteral("az"), QStringLiteral("aze")},
+        {QStringLiteral("be"), QStringLiteral("bel")},
+        {QStringLiteral("hy"), QStringLiteral("hye")},
+        {QStringLiteral("ka"), QStringLiteral("kat")},
+        {QStringLiteral("mn"), QStringLiteral("mon")},
+        {QStringLiteral("eu"), QStringLiteral("eus")},
+        {QStringLiteral("kk"), QStringLiteral("kaz")},
+        {QStringLiteral("uz"), QStringLiteral("uzb")},
+        {QStringLiteral("ne"), QStringLiteral("nep")},
+        {QStringLiteral("si"), QStringLiteral("sin")},
+        {QStringLiteral("ta"), QStringLiteral("tam")},
+        {QStringLiteral("te"), QStringLiteral("tel")},
+        {QStringLiteral("ml"), QStringLiteral("mal")},
+        {QStringLiteral("kn"), QStringLiteral("kan")},
+        {QStringLiteral("mr"), QStringLiteral("mar")},
+        {QStringLiteral("gu"), QStringLiteral("guj")},
+        {QStringLiteral("my"), QStringLiteral("mya")},
+        {QStringLiteral("km"), QStringLiteral("khm")},
+        {QStringLiteral("lo"), QStringLiteral("lao")},
+        {QStringLiteral("sw"), QStringLiteral("swa")},
+        {QStringLiteral("zu"), QStringLiteral("zul")},
+        {QStringLiteral("is"), QStringLiteral("isl")},
+        {QStringLiteral("ga"), QStringLiteral("gle")},
+        {QStringLiteral("cy"), QStringLiteral("cym")},
+        {QStringLiteral("mt"), QStringLiteral("mlt")},
+        {QStringLiteral("eo"), QStringLiteral("epo")},
+        {QStringLiteral("la"), QStringLiteral("lat")},
+        {QStringLiteral("yi"), QStringLiteral("yid")},
+        {QStringLiteral("jv"), QStringLiteral("jav")},
+        {QStringLiteral("su"), QStringLiteral("sun")},
+        {QStringLiteral("ku"), QStringLiteral("kur")},
+        {QStringLiteral("ky"), QStringLiteral("kir")},
+        {QStringLiteral("tg"), QStringLiteral("tgk")},
+        {QStringLiteral("tk"), QStringLiteral("tuk")},
+        {QStringLiteral("ps"), QStringLiteral("pus")},
+        {QStringLiteral("sd"), QStringLiteral("snd")},
+        {QStringLiteral("ug"), QStringLiteral("uig")},
+        {QStringLiteral("tt"), QStringLiteral("tat")},
+        {QStringLiteral("ba"), QStringLiteral("bak")},
+    };
+    if (const auto it = kTags.constFind(code); it != kTags.constEnd())
+        return *it;
+    // 地区变体归到基础语言（zh-CN/zh-TW→zho、pt-BR→por、fr-CA→fra）。
+    const QString base = code.section(QLatin1Char('-'), 0, 0);
+    return kTags.value(base);
 }
 
-QStringList MediaTranscoder::transcodeArguments(const QString &inputPath,
-                                                const QString &outputPath,
-                                                VideoCodec codec,
-                                                bool copyAudio)
+namespace {
+
+// MP4 的字幕轨是 mov_text（srt 塞不进 mp4）；MKV 流复制（定案 5：srt 进 mkv 不重编码）。
+// 调用方（服务层）已按 containerAcceptsSrt gate 过，这里只挑编码。
+QString subtitleCodecFor(const QString &outputPath)
+{
+    const auto container = containerFormatForName(QFileInfo(outputPath).suffix().toLower());
+    return container == ContainerFormat::Mp4 ? QStringLiteral("mov_text") : QStringLiteral("copy");
+}
+
+// 字幕输入 + 各自的 -map + 编码 + 语言标签。源流的 -map 由调用方先给（remux 全收、
+// 转码只收第一条视频与音频及源字幕），这里只接字幕输入（输入序号从 1 起）。
+// sourceSubtitleCount：输出字幕流里源轨占的前缀——语言标签从它之后写起。
+void appendSubtitleMux(QStringList &args,
+                       const QStringList &subtitlePaths,
+                       const QString &outputPath,
+                       int sourceSubtitleCount)
+{
+    for (int i = 0; i < subtitlePaths.size(); ++i) {
+        args << QStringLiteral("-map") << QStringLiteral("%1:s:0").arg(i + 1);
+    }
+    args << QStringLiteral("-c:s") << subtitleCodecFor(outputPath);
+    for (int i = 0; i < subtitlePaths.size(); ++i) {
+        // 语言取文件名末段（<主名>.<lang>.srt），与入库同一条约定函数。
+        const QString language =
+            subtitleLanguageFromFileName(QFileInfo(subtitlePaths[i]).fileName());
+        const QString tag = MediaTranscoder::subtitleLanguageTag(language);
+        if (!tag.isEmpty()) {
+            args << QStringLiteral("-metadata:s:s:%1").arg(sourceSubtitleCount + i)
+                 << QStringLiteral("language=%1").arg(tag);
+        }
+    }
+}
+
+} // namespace
+
+QStringList MediaTranscoder::remuxArguments(const QString &inputPath,
+                                            const QString &outputPath,
+                                            const QStringList &subtitlePaths,
+                                            int sourceSubtitleCount)
 {
     QStringList args{QStringLiteral("-nostdin"),
                      QStringLiteral("-loglevel"),
@@ -161,22 +291,58 @@ QStringList MediaTranscoder::transcodeArguments(const QString &inputPath,
                      QStringLiteral("-progress"),
                      QStringLiteral("pipe:1"),
                      QStringLiteral("-i"),
-                     inputPath,
-                     QStringLiteral("-c:v"),
-                     codec == VideoCodec::H265 ? QStringLiteral("libx265")
-                                               : QStringLiteral("libx264"),
-                     QStringLiteral("-crf"),
-                     codec == VideoCodec::H265 ? QStringLiteral("23") : QStringLiteral("18"),
-                     QStringLiteral("-preset"),
-                     QStringLiteral("medium"),
-                     QStringLiteral("-pix_fmt"),
-                     QStringLiteral("yuv420p")};
+                     inputPath};
+    if (subtitlePaths.isEmpty()) {
+        args << QStringLiteral("-c") << QStringLiteral("copy") << outputPath;
+        return args;
+    }
+    for (const QString &srt : subtitlePaths)
+        args << QStringLiteral("-i") << srt;
+    args << QStringLiteral("-map") << QStringLiteral("0");
+    args << QStringLiteral("-c") << QStringLiteral("copy");
+    appendSubtitleMux(args, subtitlePaths, outputPath, sourceSubtitleCount);
+    args << outputPath;
+    return args;
+}
+
+QStringList MediaTranscoder::transcodeArguments(const QString &inputPath,
+                                                const QString &outputPath,
+                                                VideoCodec codec,
+                                                bool copyAudio,
+                                                const QStringList &subtitlePaths,
+                                                int sourceSubtitleCount)
+{
+    QStringList args{QStringLiteral("-nostdin"),
+                     QStringLiteral("-loglevel"),
+                     QStringLiteral("error"),
+                     QStringLiteral("-y"),
+                     QStringLiteral("-progress"),
+                     QStringLiteral("pipe:1"),
+                     QStringLiteral("-i"),
+                     inputPath};
+    // 全部输入必须在输出选项之前：-i 混在 -c:v 后面会被当成那个输入的解码选项。
+    for (const QString &srt : subtitlePaths)
+        args << QStringLiteral("-i") << srt;
+    if (!subtitlePaths.isEmpty()) {
+        // 显式 map 后默认选择整个失效：源收第一条视频、全部音频与源字幕轨（? = 没有
+        // 也不报错，源字幕不静默丢），字幕逐条收。无字幕时保持无 -map 的既有形状。
+        args << QStringLiteral("-map") << QStringLiteral("0:v:0") << QStringLiteral("-map")
+             << QStringLiteral("0:a?") << QStringLiteral("-map") << QStringLiteral("0:s?");
+    }
+    args << QStringLiteral("-c:v")
+         << (codec == VideoCodec::H265 ? QStringLiteral("libx265") : QStringLiteral("libx264"))
+         << QStringLiteral("-crf")
+         << (codec == VideoCodec::H265 ? QStringLiteral("23") : QStringLiteral("18"))
+         << QStringLiteral("-preset") << QStringLiteral("medium") << QStringLiteral("-pix_fmt")
+         << QStringLiteral("yuv420p");
     if (copyAudio) {
         args << QStringLiteral("-c:a") << QStringLiteral("copy");
     } else {
         args << QStringLiteral("-c:a") << QStringLiteral("aac") << QStringLiteral("-b:a")
              << QStringLiteral("192k");
     }
+    if (!subtitlePaths.isEmpty())
+        appendSubtitleMux(args, subtitlePaths, outputPath, sourceSubtitleCount);
     args << outputPath;
     return args;
 }
@@ -224,6 +390,9 @@ MediaTranscoder::ProbeInfo MediaTranscoder::parseProbe(const QByteArray &json)
                 info.videoCodec = stream.value(QLatin1String("codec_name")).toString();
         } else if (type == QLatin1String("audio") && info.audioCodec.isEmpty()) {
             info.audioCodec = stream.value(QLatin1String("codec_name")).toString();
+        } else if (type == QLatin1String("subtitle")) {
+            // 源字幕轨计数（票 05）：嵌入时语言标签按输出流序偏移。
+            ++info.subtitleStreamCount;
         }
     }
     const QJsonObject format = root.value(QLatin1String("format")).toObject();
@@ -308,6 +477,8 @@ void MediaTranscoder::pump()
     m_probeOutput.clear();
     m_progressBuffer.clear();
     m_durationSeconds = 0.0;
+    // 探针失败时保持 0（源字幕轨数未知，按无源轨偏移；探针失败本身是罕见路）。
+    m_sourceSubtitleCount = 0;
     m_outputPath.clear();
     m_mode = ConversionMode::Untouched;
     startProbe();
@@ -326,11 +497,16 @@ void MediaTranscoder::startConvert()
     emit progressed(m_current.platform, m_current.contentId, -1);
     m_process->setProgram(m_ffmpegPath);
     m_process->setArguments(m_mode == ConversionMode::Remux
-                                ? remuxArguments(m_current.inputPath, m_outputPath)
+                                ? remuxArguments(m_current.inputPath,
+                                                 m_outputPath,
+                                                 m_current.subtitlePaths,
+                                                 m_sourceSubtitleCount)
                                 : transcodeArguments(m_current.inputPath,
                                                      m_outputPath,
                                                      m_current.format.codec,
-                                                     m_copyAudio));
+                                                     m_copyAudio,
+                                                     m_current.subtitlePaths,
+                                                     m_sourceSubtitleCount));
     m_process->start();
 }
 
@@ -339,7 +515,10 @@ void MediaTranscoder::startAfterProbe(const QString &videoCodec,
                                       const QString &sourceSuffix,
                                       bool audioKnown)
 {
-    m_mode = modeFor(videoCodec, sourceSuffix, m_current.format);
+    m_mode = modeFor(videoCodec,
+                     sourceSuffix,
+                     m_current.format,
+                     !m_current.subtitlePaths.isEmpty());
     // 探针没探成时音频编码未知：-c:a copy 可能把装不进目标容器的流塞进去整条失败，
     // 保守转 AAC（探成了才按 audioCopyable 决定）。
     m_copyAudio = audioKnown && audioCopyable(m_current.format.container, audioCodec);
@@ -347,8 +526,11 @@ void MediaTranscoder::startAfterProbe(const QString &videoCodec,
         finishJob(true);
         return;
     }
-    m_outputPath = m_current.inputPath + QStringLiteral(".conv.")
-                   + containerSuffix(m_current.format.container);
+    // 保持原样但嵌字幕（票 05）：目标封装跟源走，containerSuffix(Keep) 是空串。
+    QString suffix = containerSuffix(m_current.format.container);
+    if (suffix.isEmpty())
+        suffix = sourceSuffix;
+    m_outputPath = m_current.inputPath + QStringLiteral(".conv.") + suffix;
     startConvert();
 }
 

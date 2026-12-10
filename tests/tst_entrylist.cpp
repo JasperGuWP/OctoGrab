@@ -219,6 +219,7 @@ private slots:
 
     // v0.3 票 04：附注拼装与编码友好名是纯函数，生成逻辑自己要有矩阵。
     void tierFormatDetailAndCodecLabels();
+    void subtitleLabelsAndSummaryMatrix();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -2048,6 +2049,32 @@ void TstEntryList::tierFormatDetailAndCodecLabels()
     candidate.height = 0;
     candidate.vcodec.clear();
     QVERIFY(tierFormatDetail(candidate).isEmpty());
+}
+
+// v0.3 票 05：语言友好名（认不出原样显，照 videoCodecLabel 先例）、菜单项「友好名 (代码)」、
+// 盒面摘要收缩（0→不下载、1→友好名、≥2→N 种语言）、Smart Mode 预设三档标签。
+void TstEntryList::subtitleLabelsAndSummaryMatrix()
+{
+    QCOMPARE(subtitleLanguageLabel(QStringLiteral("zh-CN")), QStringLiteral("简体中文"));
+    QCOMPARE(subtitleLanguageLabel(QStringLiteral("zh-TW")), QStringLiteral("繁体中文"));
+    QCOMPARE(subtitleLanguageLabel(QStringLiteral("en")), QStringLiteral("英语"));
+    QCOMPARE(subtitleLanguageLabel(QStringLiteral("ja")), QStringLiteral("日语"));
+    QCOMPARE(subtitleLanguageLabel(QStringLiteral("xx-YY")), QStringLiteral("xx-YY"));
+
+    QCOMPARE(subtitleLanguageMenuItem(QStringLiteral("en")), QStringLiteral("英语 (en)"));
+    // 友好名就是代码本身时不重复括号。
+    QCOMPARE(subtitleLanguageMenuItem(QStringLiteral("xx-YY")), QStringLiteral("xx-YY"));
+
+    QCOMPARE(subtitleSelectionSummary({}), QStringLiteral("不下载"));
+    QCOMPARE(subtitleSelectionSummary({QStringLiteral("en")}), QStringLiteral("英语"));
+    QCOMPARE(subtitleSelectionSummary({QStringLiteral("en"), QStringLiteral("ja")}),
+             QStringLiteral("2 种语言"));
+
+    const QStringList presets = subtitlePresetLabels();
+    QCOMPARE(presets.size(), 3);
+    QCOMPARE(presets.at(0), QStringLiteral("不下载"));
+    QCOMPARE(presets.at(1), QStringLiteral("中文+英文"));
+    QCOMPARE(presets.at(2), QStringLiteral("全部可用语言"));
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

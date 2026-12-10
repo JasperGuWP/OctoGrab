@@ -53,6 +53,16 @@ void FakeBackendAdapter::scriptEmptyRun(QString notice)
     m_emptyRunNotice = std::move(notice);
 }
 
+void FakeBackendAdapter::scriptSubtitles(QStringList languages)
+{
+    m_scriptedSubtitles = std::move(languages);
+}
+
+void FakeBackendAdapter::scriptProductSuffix(QString suffix)
+{
+    m_productSuffix = std::move(suffix);
+}
+
 void FakeBackendAdapter::scriptResolveFailure(QString reason)
 {
     m_resolveFailureReason = std::move(reason);
@@ -198,7 +208,7 @@ void FakeBackendAdapter::completeDownload(const MediaEntry &entry)
     artifacts.reserve(products.size());
     for (const MediaEntry &product : products) {
         const QString stagedFilePath =
-            staging.absoluteFilePath(product.contentId + QStringLiteral(".mp4"));
+            staging.absoluteFilePath(product.contentId + QLatin1Char('.') + m_productSuffix);
 
         QFile staged(stagedFilePath);
         if (!staged.open(QIODevice::WriteOnly))
@@ -206,7 +216,19 @@ void FakeBackendAdapter::completeDownload(const MediaEntry &entry)
         staged.write("fake media bytes");
         staged.close();
 
-        artifacts.append(DownloadArtifact{product, stagedFilePath});
+        QStringList subtitleFiles;
+        for (const QString &language : m_scriptedSubtitles) {
+            const QString srtPath = staging.absoluteFilePath(
+                product.contentId + QLatin1Char('.') + language + QStringLiteral(".srt"));
+            QFile srt(srtPath);
+            if (!srt.open(QIODevice::WriteOnly))
+                return;
+            srt.write("fake srt bytes");
+            srt.close();
+            subtitleFiles.append(srtPath);
+        }
+
+        artifacts.append(DownloadArtifact{product, stagedFilePath, subtitleFiles});
     }
 
     emit downloadCompleted(DownloadOutcome{

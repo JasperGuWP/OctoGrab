@@ -92,4 +92,17 @@ inline bool resolveOpensWindow(const QList<RoutedEntry> &entries, bool smartMode
     return smartModeRequests(entries).isEmpty();
 }
 
+// 解析窗勾选在这一条上点名的字幕（v0.3 票 05）：勾选 ∩ 该条候选。批量里各条语言
+// 不齐——缺的静默跳过、不连坐；空勾选 = 不下载字幕。音频门禁由会话叠（它才知道当前类型）。
+inline QStringList subtitleRequestsForSelection(const QStringList &selection,
+                                                const MediaEntry &entry)
+{
+    QStringList requests;
+    for (const QString &language : selection) {
+        if (entry.subtitleCandidates.contains(language))
+            requests.append(language);
+    }
+    return requests;
+}
+
 } // namespace octograb

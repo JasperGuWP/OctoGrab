@@ -98,6 +98,13 @@ inline QString containerSuffix(ContainerFormat container)
     return {};
 }
 
+// 容器收不收得下 srt 字幕轨（v0.3 票 05）：MP4 转 mov_text、MKV 流复制，其余收不下。
+// 嵌入判定（服务层）只此一份——收不下时静默缺席，能力缺席不是失败。
+inline bool containerAcceptsSrt(ContainerFormat container)
+{
+    return container == ContainerFormat::Mp4 || container == ContainerFormat::Mkv;
+}
+
 // 目标编码在 ffprobe 里的名字：H.265 的探针名是 hevc，不是 h265。
 inline QString codecProbeName(VideoCodec codec)
 {

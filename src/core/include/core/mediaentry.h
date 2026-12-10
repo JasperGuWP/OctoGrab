@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QHash>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 
 #include <core/backendid.h>
@@ -98,6 +99,17 @@ struct MediaEntry {
     // 派发点（AppSession）认下「这一条按显示的候选钉死下载」时才置真：单条批的下载与
     // 该条的失败重试。批量与音频路不置——适配器见真才钉，签名零改动。
     bool pinTierFormats = false;
+
+    // 人工字幕语言候选（v0.3 票 05）：yt-dlp 路解析时从 subtitles 键取语言代码（排序），
+    // automatic_captions 整段无视（只收人工字幕）。别的后端空。记忆only：语言清单与
+    // URL 一样是会话时效的，不进 sidecar（照 tierFormats 先例）。
+    QStringList subtitleCandidates;
+    // 派发时点名的字幕语言（v0.3 票 05）：AppSession 领走条目时记下（照 pinTierFormats
+    // 先例），重试继承、不事后反推。可含 glob（Smart Mode 预设 zh.*,en.*）。记忆only。
+    QStringList requestedSubtitles;
+    // 库里实际有的外挂字幕语言（v0.3 票 05）：入库时从附件落定，写进 sidecar、重建读回。
+    // 与 subtitleCandidates 的区别：那是平台上有什么（会话时效），这是库里有什么（持久）。
+    QStringList subtitleLanguages;
 };
 
 } // namespace octograb

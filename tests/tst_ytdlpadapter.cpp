@@ -84,6 +84,11 @@ private slots:
     void tierFormatsEmptyWhenNoFormatsAndCombinedOnlySitePinsSingleId();
     void pinnedDownloadArgumentsCarryIdsWithCapFallback();
     void pinnedFormatOnlyWhenEntryOptsInAndTierIsVideo();
+    void subtitleCandidatesComeFromManualSubtitlesOnly();
+    void subtitleArgumentsWriteSrtOnlyWhenLanguagesRequested();
+    void downloadArgumentsCarrySubtitlesBeforeTheUrl();
+    void stagedSubtitleFilesPicksOnlyThisContentSrts();
+    void subtitlePresetExpandsToGlobsOrTheEntryCandidates();
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
     void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
@@ -704,6 +709,91 @@ void TstYtDlpAdapter::pinnedFormatOnlyWhenEntryOptsInAndTierIsVideo()
                  .has_value());
     entry.tierFormats.clear();
     QVERIFY(!ytdlp::pinnedFormatFor(entry, video).has_value());
+}
+
+// v0.3 票 05：字幕候选只认人工字幕（subtitles 键），automatic_captions 整段无视。
+// 夹具裁自真实 TED 输出（probe-05）：人工 en/ja/zh-CN/zh-TW，自动只留 fr——
+// 误收自动字幕的实现会多出一个 fr。
+void TstYtDlpAdapter::subtitleCandidatesComeFromManualSubtitlesOnly()
+{
+    const QByteArray output = readFixture("ytdlp/youtube-watch-subtitles.json");
+    QVERIFY(!output.isEmpty());
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, kYouTubeUrl);
+    QCOMPARE(entries.size(), qsizetype{1});
+    QCOMPARE(entries.first().subtitleCandidates,
+             QStringList({QStringLiteral("en"), QStringLiteral("ja"), QStringLiteral("zh-CN"),
+                          QStringLiteral("zh-TW")}));
+
+    // 老夹具没有 subtitles 键：无字幕即无候选，入口整体缺席。
+    const QList<MediaEntry> bare =
+        ytdlp::parseDumpJson(readFixture("ytdlp/youtube-watch-dump-json.json"), kYouTubeUrl);
+    QVERIFY(bare.first().subtitleCandidates.isEmpty());
+}
+
+void TstYtDlpAdapter::subtitleArgumentsWriteSrtOnlyWhenLanguagesRequested()
+{
+    QVERIFY(ytdlp::subtitleArguments({}).isEmpty());
+    QCOMPARE(ytdlp::subtitleArguments({QStringLiteral("zh-CN"), QStringLiteral("en")}),
+             QStringList({QStringLiteral("--write-subs"), QStringLiteral("--sub-langs"),
+                          QStringLiteral("zh-CN,en"), QStringLiteral("--convert-subs"),
+                          QStringLiteral("srt")}));
+}
+
+void TstYtDlpAdapter::downloadArgumentsCarrySubtitlesBeforeTheUrl()
+{
+    const TierSelection tier{MediaType::Video, QualityTier::Resolution1080};
+    const QStringList without = ytdlp::downloadArguments(tier,
+                                                         QDir::tempPath(),
+                                                         QStringLiteral("result.txt"),
+                                                         kYouTubeUrl,
+                                                         QString());
+    QVERIFY(!without.contains(QStringLiteral("--write-subs")));
+
+    const QStringList with = ytdlp::downloadArguments(tier,
+                                                      QDir::tempPath(),
+                                                      QStringLiteral("result.txt"),
+                                                      kYouTubeUrl,
+                                                      QString(),
+                                                      std::nullopt,
+                                                      {QStringLiteral("en")});
+    QVERIFY(with.contains(QStringLiteral("--write-subs")));
+    QCOMPARE(with.value(with.indexOf(QStringLiteral("--sub-langs")) + 1), QStringLiteral("en"));
+    QCOMPARE(with.last(), kYouTubeUrl.toString());
+}
+
+// v0.3 票 05：字幕附件靠命名约定从临时区文件名里认出（%(id)s.<lang>.srt，probe-05 实测）。
+// 别的条目的 srt、同主名的媒体与结果文件都不是附件。纯函数收文件名列表，扫描是适配器胶水。
+void TstYtDlpAdapter::stagedSubtitleFilesPicksOnlyThisContentSrts()
+{
+    const QStringList names{QStringLiteral("vid1.zh-CN.srt"),
+                            QStringLiteral("vid1.mp4"),
+                            QStringLiteral("vid2.en.srt"),
+                            QStringLiteral("vid1.en.srt"),
+                            QStringLiteral("vid1.result.txt"),
+                            QStringLiteral("vid1.en.srt.tmp")};
+    QCOMPARE(ytdlp::stagedSubtitleFiles(names, QStringLiteral("vid1")),
+             QStringList({QStringLiteral("vid1.en.srt"), QStringLiteral("vid1.zh-CN.srt")}));
+    QVERIFY(ytdlp::stagedSubtitleFiles(names, QStringLiteral("vid3")).isEmpty());
+}
+
+// v0.3 票 05：Smart Mode 字幕预设展开。中文+英文用 glob（匹配交给 yt-dlp，probe-05
+// 实测 zh.*,en.* 命中 zh-CN/zh-TW/en）；全部可用语言 = 该条的人工字幕候选。
+void TstYtDlpAdapter::subtitlePresetExpandsToGlobsOrTheEntryCandidates()
+{
+    MediaEntry entry;
+    entry.subtitleCandidates = {QStringLiteral("en"), QStringLiteral("zh-CN")};
+    QVERIFY(ytdlp::subtitleRequestForPreset(ytdlp::SubtitlePreset::None, entry).isEmpty());
+    QCOMPARE(ytdlp::subtitleRequestForPreset(ytdlp::SubtitlePreset::ChineseEnglish, entry),
+             QStringList({QStringLiteral("zh.*"), QStringLiteral("en.*")}));
+    QCOMPARE(ytdlp::subtitleRequestForPreset(ytdlp::SubtitlePreset::All, entry),
+             entry.subtitleCandidates);
+
+    // 名字持久化往返（QSettings 存名字不存下标，照 containerFormatName 先例）。
+    for (const auto preset : {ytdlp::SubtitlePreset::None,
+                              ytdlp::SubtitlePreset::ChineseEnglish,
+                              ytdlp::SubtitlePreset::All})
+        QVERIFY(ytdlp::subtitlePresetForName(ytdlp::subtitlePresetName(preset)) == preset);
+    QVERIFY(!ytdlp::subtitlePresetForName(QStringLiteral("nonsense")).has_value());
 }
 
 QTEST_GUILESS_MAIN(TstYtDlpAdapter)

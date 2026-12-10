@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
@@ -18,6 +19,23 @@ QString libraryThumbnailPath(const QString &libraryPath)
 {
     const QFileInfo mediaFile(libraryPath);
     return mediaFile.dir().filePath(mediaFile.completeBaseName() + QStringLiteral(".jpg"));
+}
+
+QString librarySubtitlePath(const QString &libraryPath, const QString &language)
+{
+    const QFileInfo mediaFile(libraryPath);
+    return mediaFile.dir().filePath(mediaFile.completeBaseName() + QLatin1Char('.') + language
+                                    + QStringLiteral(".srt"));
+}
+
+QString subtitleLanguageFromFileName(const QString &fileName)
+{
+    if (!fileName.endsWith(QStringLiteral(".srt")))
+        return {};
+    const QString base = QFileInfo(fileName).completeBaseName();
+    if (!base.contains(QLatin1Char('.')))
+        return {};
+    return base.section(QLatin1Char('.'), -1);
 }
 
 namespace {
@@ -61,6 +79,7 @@ const QString kKeyWatermarkFree = QStringLiteral("watermarkFree");
 const QString kKeyCollection = QStringLiteral("collection");
 const QString kKeyCollectionKind = QStringLiteral("kind");
 const QString kKeyCollectionTitle = QStringLiteral("title");
+const QString kKeySubtitleLanguages = QStringLiteral("subtitleLanguages");
 
 // Windows 会静默吃掉文件名末尾的点与空格，留着就会与 sidecar 的主名对不上。
 void stripTrailingDotsAndSpaces(QString &text)
@@ -173,6 +192,10 @@ bool writeSidecar(const QString &sidecarPath,
         sidecar.insert(kKeyCollection, collectionObject);
     }
 
+    // 外挂字幕语言清单（v0.3 票 05）：重建靠它发现同主名 .<lang>.srt。空清单整段省略。
+    if (!entry.subtitleLanguages.isEmpty())
+        sidecar.insert(kKeySubtitleLanguages, QJsonArray::fromStringList(entry.subtitleLanguages));
+
     // 缺的字段整段省略，不写 null：读回来的时候「没有这个键」就是「后端没报」。
     QSaveFile file(sidecarPath);
     if (!file.open(QIODevice::WriteOnly))
@@ -260,6 +283,13 @@ std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
 
     entry.libraryPath = libraryPath;
     discoverLocalThumbnail(entry);
+
+    // 外挂字幕语言清单（v0.3 票 05）：没有这个键就是没有字幕，字段留空。
+    const QJsonArray subtitleArray = sidecar.value(kKeySubtitleLanguages).toArray();
+    for (const QJsonValue &value : subtitleArray) {
+        if (!value.toString().isEmpty())
+            entry.subtitleLanguages.append(value.toString());
+    }
     return entry;
 }
 
@@ -315,7 +345,8 @@ void MediaLibrary::rebuild()
 
 std::optional<MediaEntry> MediaLibrary::ingest(const MediaEntry &candidate,
                                                const QString &stagedFilePath,
-                                               const Provenance &provenance)
+                                               const Provenance &provenance,
+                                               const QStringList &subtitleFiles)
 {
     QDir libraryDirectory(m_libraryDirectory);
     if (!libraryDirectory.mkpath(QStringLiteral(".")))
@@ -340,16 +371,31 @@ std::optional<MediaEntry> MediaLibrary::ingest(const MediaEntry &candidate,
     if (!moveFile(stagedFilePath, destination))
         return std::nullopt;
 
+    // 字幕附件（票 05）：临时区名是 <contentId>.<lang>.srt，语言取中段。搬不动只丢那一件
+    // ——字幕是附属品，不连坐媒体入库（照首帧图「尽力」先例）。
+    MediaEntry withSubtitles = candidate;
+    for (const QString &stagedSrt : subtitleFiles) {
+        const QString language = subtitleLanguageFromFileName(QFileInfo(stagedSrt).fileName());
+        if (language.isEmpty())
+            continue;
+        const QString srtDestination = libraryDirectory.absoluteFilePath(
+            fileNameFor(stem, language + QStringLiteral(".srt")));
+        if (moveFile(stagedSrt, srtDestination))
+            withSubtitles.subtitleLanguages.append(language);
+    }
+
     const QString sidecarPath =
         libraryDirectory.absoluteFilePath(fileNameFor(stem, kSidecarSuffix));
-    if (!writeSidecar(sidecarPath, candidate, provenance, mediaFileName)) {
+    if (!writeSidecar(sidecarPath, withSubtitles, provenance, mediaFileName)) {
         // 没有 sidecar 的媒体文件在库里等于不存在（票 03 不索引它），
-        // 留一个索引不到的文件比整个入库失败更难查，所以退回。
+        // 留一个索引不到的文件比整个入库失败更难查，所以退回。字幕跟着一起退。
         QFile::remove(destination);
+        for (const QString &language : withSubtitles.subtitleLanguages)
+            QFile::remove(librarySubtitlePath(destination, language));
         return std::nullopt;
     }
 
-    MediaEntry ingested = candidate;
+    MediaEntry ingested = withSubtitles;
     ingested.provenance = provenance;
     ingested.libraryPath = destination;
     // 此刻通常还没有首帧图（抽帧在入库之后异步跑），但同主名 jpg 若在就照填。
@@ -381,8 +427,10 @@ bool MediaLibrary::remove(const QString &libraryPath)
     if (QFileInfo::exists(sidecarPath) && !QFile::remove(sidecarPath))
         return false;
     // 首帧图是第三件（ADR-0012）：删不掉不算失败——孤儿 jpg 不影响索引，
-    // 媒体与 sidecar 的既有删除语义一字不改。
+    // 媒体与 sidecar 的既有删除语义一字不改。外挂字幕同理（票 05）。
     QFile::remove(libraryThumbnailPath(libraryPath));
+    for (const QString &language : entry->subtitleLanguages)
+        QFile::remove(librarySubtitlePath(libraryPath, language));
 
     m_entries.erase(entry);
     return true;

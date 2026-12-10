@@ -178,7 +178,8 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 
     QProcess *process = prepareProcess(
         ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl,
-                                 m_ffmpegLocation, ytdlp::pinnedFormatFor(entry, tier)));
+                                 m_ffmpegLocation, ytdlp::pinnedFormatFor(entry, tier),
+                                 entry.requestedSubtitles));
 
     // --newline 保证一行一条进度，所以能按行读；半行留在 QIODevice 的行缓冲里等下一次。
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
@@ -226,10 +227,19 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                     return;
                 }
 
+                // 字幕附件（票 05）：命名约定 %(id)s.<lang>.srt，从临时区文件名里认。
+                // 字幕下载失败 yt-dlp 只警告仍以 0 退出——认到几个算几个，静默不连坐视频。
+                QStringList subtitleFiles;
+                const QStringList stagedNames =
+                    QDir(m_stagingDirectory).entryList(QDir::Files);
+                for (const QString &name :
+                     ytdlp::stagedSubtitleFiles(stagedNames, entry.contentId))
+                    subtitleFiles.append(QDir(m_stagingDirectory).absoluteFilePath(name));
+
                 emit downloadCompleted(DownloadOutcome{
                     entry.platform,
                     entry.contentId,
-                    {DownloadArtifact{entry, stagedFilePath}},
+                    {DownloadArtifact{entry, stagedFilePath, subtitleFiles}},
                     provenanceFor(entry.platform),
                     QString(),
                 });

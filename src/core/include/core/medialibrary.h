@@ -13,6 +13,15 @@ namespace octograb {
 // 全项目只有这一处推导它：rebuild 的发现、抽帧的产出落点、删除时的第三件都走这里。
 QString libraryThumbnailPath(const QString &libraryPath);
 
+// 外挂字幕的盘上契约（v0.3 票 05）：同目录、同主名的 .<lang>.srt。
+// 入库落点与删除联动都走这里；语言清单本身住 sidecar（重建可发现）。
+QString librarySubtitlePath(const QString &libraryPath, const QString &language);
+
+// 字幕文件名 → 语言代码（v0.3 票 05）：<主名>.<lang>.srt，语言取主名末段（语言代码
+// 不含点）；不是 .srt 或主名没有语言段返回空串。临时区（yt-dlp %(id)s.<lang>.srt）
+// 与库内名字同形状，取语言只此一处——改命名约定不用散着改三文件。
+QString subtitleLanguageFromFileName(const QString &fileName);
+
 // 媒体库。库目录是唯一物理事实来源，后端自己的输出目录一律视为临时区。
 // entries() 一律按最近入库在前。
 class MediaLibrary
@@ -39,15 +48,18 @@ public:
 
     // 把临时区里的产物移入库目录、按统一模板重命名、写同主名 sidecar，然后登记为条目。
     // 移动或写 sidecar 失败时不登记，返回 std::nullopt（库目录里不留索引不到的孤儿文件）。
+    // subtitleFiles（v0.3 票 05）：临时区里的字幕附件，随媒体搬成同主名 .<lang>.srt，
+    // 语言清单写进 sidecar。单个附件搬不动只丢那一件（字幕是附属品，不连坐媒体入库）。
     std::optional<MediaEntry> ingest(const MediaEntry &candidate,
                                      const QString &stagedFilePath,
-                                     const Provenance &provenance);
+                                     const Provenance &provenance,
+                                     const QStringList &subtitleFiles = {});
 
-    // 删除条目：媒体文件、sidecar 与首帧图三件一起移除，然后从索引里去掉。
-    // 媒体文件先删：它被占用（播放器开着）是最常见的失败，这时三个文件都不动、整条留着，
+    // 删除条目：媒体文件、sidecar、首帧图与外挂字幕一起移除，然后从索引里去掉。
+    // 媒体文件先删：它被占用（播放器开着）是最常见的失败，这时所有文件都不动、整条留着，
     // 界面上还能再试一次。万一媒体删掉了而 sidecar 删不掉，索引里这条会暂时指着一个
     // 不存在的文件——再点一次删除就能收尾（媒体已不在会直接跳过），重启后的重建也会跳过它。
-    // 首帧图删不掉不算失败（ADR-0012）：孤儿 jpg 不影响索引。
+    // 首帧图与字幕删不掉不算失败（ADR-0012 / 票 05）：孤儿 jpg/srt 不影响索引。
     bool remove(const QString &libraryPath);
 
     // 抽完帧把首帧图登记到对应条目上（票 20）：只改内存索引，不写 sidecar。

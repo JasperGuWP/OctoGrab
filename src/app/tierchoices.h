@@ -41,4 +41,14 @@ QString videoCodecLabel(const QString &vcodec);
 // （档是上限，回退时如实显低档）；估算大小带「约」、实报不带；缺字段整段省略。
 QString tierFormatDetail(const TierFormatCandidate &candidate);
 
+// 字幕语言代码 → 中文友好名（v0.3 票 05）：zh-CN→简体中文、en→英语。认不出的原样显
+// （照 videoCodecLabel 先例，不猜）；地区变体先查全码再归基础语言（pt-BR→葡萄牙语）。
+QString subtitleLanguageLabel(const QString &code);
+// 菜单项全文「友好名 (代码)」；友好名就是代码本身时只显代码，不重复括号。
+QString subtitleLanguageMenuItem(const QString &code);
+// 盒面摘要（收缩政策，照格式盒先例）：0 勾→「不下载」、1 勾→友好名、≥2 勾→「N 种语言」。
+QString subtitleSelectionSummary(const QStringList &languages);
+// Smart Mode 字幕预设三档标签（设置窗 yt-dlp 类），下标与 ytdlp::SubtitlePreset 同序。
+QStringList subtitlePresetLabels();
+
 } // namespace octograb

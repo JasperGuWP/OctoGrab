@@ -149,6 +149,15 @@ TestCase {
         fitPopupToContent: true
     }
 
+    // v0.3 票 05：字幕下拉（多语言勾选、勾不关菜单、摘要从外面喂）。
+    SubtitleSelect {
+        id: subtitleSelect
+        labels: ["简体中文 (zh-CN)", "英语 (en)", "日语 (ja)"]
+        checkedLanguages: [false, true, false]
+        summary: "英语"
+    }
+    SignalSpy { id: subtitleToggleSpy; target: subtitleSelect; signalName: "languageToggled" }
+
     // 列位对齐（2026-11-12 真窗口复审）：徽章簇钉在行右端，出处列若取自然宽会被
     // 后端名长短推着走，已处理徽章与数值列逐行漂移。三条不同后端的库行同宽同左边界，
     // 列位必须逐一对上；中间那条数值列整段为空（缺字段整段省略），占位也不许缩。
@@ -1287,5 +1296,69 @@ TestCase {
         compare(dtkTierSelect.popup.width,
                 Math.max(dtkTierSelect.width, Theme.selectPopupMinWidth),
                 "非增强弹层契约不动")
+    }
+
+    // v0.3 票 05：字幕下拉内联形与 FormatSelect 同款（无盒底无边框、值黑字、箭头常驻、
+    // 焦点环），摘要从外面喂。
+    function test_subtitle_select_inline_shape() {
+        compare(subtitleSelect.implicitHeight, Theme.controlHeight)
+        verify(subtitleSelect.implicitWidth < Theme.controlImplicitWidth,
+               "内联式按内容自然宽")
+        verify(subtitleSelect.activeFocusOnTab, "字幕下拉必须能 Tab 聚焦")
+
+        var surface = subtitleSelect.background
+        verify(Qt.colorEqual(surface.color, Theme.transparent), "内联式无盒底")
+        verify(Qt.colorEqual(surface.border.color, Theme.borderTransparent), "内联式无边框")
+        compare(surface.radius, Theme.radiusMd)
+
+        compare(subtitleSelect.summaryLabel.text, "英语")
+        verify(Qt.colorEqual(subtitleSelect.summaryLabel.color, Theme.fgDefault), "值是黑字")
+        compare(subtitleSelect.chevron.text, Theme.iconChevronDown)
+        verify(subtitleSelect.chevron.visible, "下拉箭头必须常驻")
+        verify(Qt.colorEqual(subtitleSelect.chevron.color, Theme.fgMuted))
+
+        subtitleSelect.forceActiveFocus(Qt.TabFocusReason)
+        tryVerify(function () { return subtitleSelect.visualFocus })
+        tryVerify(function () { return surface.ring.opacity === 1 })
+        subtitleSelect.focus = false
+        tryVerify(function () { return !subtitleSelect.visualFocus })
+    }
+
+    // 多选弹层：当前项打勾、弹层宽度兜住最宽项与可读下限、勾一项把下标与目标态递出去
+    // 且弹层不关（多选要连着勾，自管弹层没有项点击自动关闭语义）；
+    // 弹层开着时悬停提示不许盖住第一项。
+    function test_subtitle_select_menu_checks_and_stays_open() {
+        var popup = subtitleSelect.popup
+        subtitleSelect.clicked()
+        tryVerify(function () { return popup.visible })
+        verify(!subtitleSelect.hintTooltip.visible, "弹层开着时悬停提示不许盖住第一项")
+        var list = popup.contentItem
+        tryVerify(function () { return list.itemAtIndex(0) !== null })
+        tryVerify(function () { return list.itemAtIndex(1) !== null })
+        compare(list.count, 3)
+        verify(popup.width >= Theme.selectPopupMinWidth)
+        verify(popup.width > Math.max(subtitleSelect.width, Theme.selectPopupMinWidth),
+               "弹层兜住最宽语言项，不省略")
+
+        var item0 = list.itemAtIndex(0)
+        var item1 = list.itemAtIndex(1)
+        verify(!item0.isChecked)
+        verify(item1.isChecked, "勾着的那项打勾")
+        compare(item0.leftPadding, Theme.space2 + Theme.indicatorSize,
+                "勾的槽位不许被挤掉")
+
+        subtitleToggleSpy.clear()
+        item0.clicked()
+        compare(subtitleToggleSpy.count, 1)
+        compare(subtitleToggleSpy.signalArguments[0][0], 0)
+        compare(subtitleToggleSpy.signalArguments[0][1], true, "没勾的项递「勾上」")
+        verify(popup.visible, "勾一项不关弹层")
+
+        item1.clicked()
+        compare(subtitleToggleSpy.signalArguments[1][1], false, "勾着的项递「取消」")
+        verify(popup.visible)
+
+        popup.close()
+        tryVerify(function () { return !popup.visible })
     }
 }

@@ -5,6 +5,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <core/backendadapter.h>
 #include <core/tier.h>
@@ -57,6 +58,13 @@ public:
     // 下载历史里）。那时完成事件带的是空产物列表加这一句 info 级文案，不是失败事件。
     void scriptEmptyRun(QString notice);
 
+    // 字幕附件（v0.3 票 05）：下载完成时按语言在临时区落 <contentId>.<lang>.srt，
+    // 随产物上报（真 yt-dlp 的命名约定，probe-05 实测）。不脚本就没有附件。
+    void scriptSubtitles(QStringList languages);
+
+    // 产物扩展名（v0.3 票 05）：默认 mp4；webm 等容器边界测试用。
+    void scriptProductSuffix(QString suffix);
+
     // 脚本化失败：这一个适配器在被叫到时报失败而不是成功。回退与出处的断言全靠它——
     // 真风控不来就不来，测试不能等它。两个动作各自独立，好覆盖「解析失败但下载能成」这种组合。
     void scriptResolveFailure(QString reason);
@@ -86,6 +94,8 @@ private:
     QString m_stagingDirectory;
     QList<MediaEntry> m_scriptedResolution;
     QList<MediaEntry> m_scriptedProducts;
+    QStringList m_scriptedSubtitles;
+    QString m_productSuffix = QStringLiteral("mp4");
     QString m_emptyRunNotice;
     bool m_holdResolution = false;
     bool m_holdDownload = false;

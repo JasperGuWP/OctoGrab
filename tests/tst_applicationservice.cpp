@@ -615,6 +615,11 @@ private slots:
     void rebuiltEntriesComeMostRecentlyIngestedFirst();
     void removingAnEntryDeletesMediaFileAndSidecar();
     void removingOneVersionKeepsTheOther();
+    void subtitleAttachmentsIngestBesideMediaWithSameStem();
+    void subtitleLanguageFromFileNameMatrix();
+    void subtitleSelectionIntersectsPerEntryCandidates();
+    void subtitleLanguagesSurviveARebuild();
+    void removingAnEntryDeletesItsSubtitlesToo();
 
     // 票 05：合集信息进 sidecar（「播放列表」「频道」两个分类 tab 的数据源）。
     void collectionInformationIsWrittenToTheSidecar();
@@ -714,6 +719,13 @@ private slots:
     void conversionFailureIngestsOriginalWithNotice();
     void audioEntrySkipsConversion();
     void missingFfmpegIngestsOriginalWithNotice();
+    void embedSwitchRidesSubtitlesThroughTheConversionQueue();
+    void embedOffLeavesSubtitlesExternalOnly();
+    void embedSkipsContainersThatCannotTakeSrt();
+    void embedFailureKeepsExternalSubtitlesWithNotice();
+    void embedRidesTheSameJobAsFormatConversion();
+    void audioEntryNeverEmbedsSubtitles();
+    void embedWithoutFfmpegKeepsExternalWithNotice();
     void formatIsSnapshottedAtAcceptance();
     void carrierRowRetiresOnlyAfterConversion();
     void wechatArtifactConvertsBeforeIngest();
@@ -957,7 +969,8 @@ void TstApplicationService::sidecarOmitsFieldsTheBackendDidNotReport()
                             "fps",
                             "uploadDate",
                             "thumbnailUrl",
-                            "collection"}) {
+                            "collection",
+                            "subtitleLanguages"}) {
         QVERIFY2(!sidecar.contains(QLatin1StringView{key}), key);
     }
 }
@@ -1170,6 +1183,80 @@ void TstApplicationService::removingAnEntryDeletesMediaFileAndSidecar()
     // 删掉的东西不能被重建带回来。
     const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
     QVERIFY(restarted.library().entries().isEmpty());
+}
+
+// v0.3 票 05：字幕附件随媒体入库成同主名 .<lang>.srt（第四件+，照票 20 jpg 先例），
+// 语言清单进 sidecar；临时区的那份搬走不留孤儿。
+void TstApplicationService::subtitleAttachmentsIngestBesideMediaWithSameStem()
+{
+    MainSeam seam;
+    seam.adapter.scriptSubtitles({QStringLiteral("en"), QStringLiteral("zh-CN")});
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    const QFileInfo mediaFile(ingested->libraryPath);
+    const QDir libraryDir = mediaFile.dir();
+    const QString stem = mediaFile.completeBaseName();
+    QVERIFY(QFileInfo::exists(libraryDir.filePath(stem + QStringLiteral(".en.srt"))));
+    QVERIFY(QFileInfo::exists(libraryDir.filePath(stem + QStringLiteral(".zh-CN.srt"))));
+    QCOMPARE(ingested->subtitleLanguages,
+             QStringList({QStringLiteral("en"), QStringLiteral("zh-CN")}));
+
+    const QJsonObject sidecar = readSidecar(*ingested);
+    const QJsonArray expected{QStringLiteral("en"), QStringLiteral("zh-CN")};
+    QCOMPARE(sidecar.value(QStringLiteral("subtitleLanguages")).toArray(), expected);
+
+    // 临时区入库即搬空（媒体与字幕同一个契约）。
+    QCOMPARE(QDir(seam.stagingDir.path()).entryList(QDir::Files).size(), 0);
+}
+
+// v0.3 票 05：字幕文件名取语言只此一处（临时区与库内同形状）；主名带点带括号都认末段。
+void TstApplicationService::subtitleLanguageFromFileNameMatrix()
+{
+    QCOMPARE(subtitleLanguageFromFileName(QStringLiteral("vid1.en.srt")), QStringLiteral("en"));
+    QCOMPARE(subtitleLanguageFromFileName(QStringLiteral("vid1.zh-CN.srt")),
+             QStringLiteral("zh-CN"));
+    QCOMPARE(subtitleLanguageFromFileName(
+                 QStringLiteral("[youtube] Author - Title [id].pt-BR.srt")),
+             QStringLiteral("pt-BR"));
+    QVERIFY(subtitleLanguageFromFileName(QStringLiteral("vid1.mp4")).isEmpty());
+    QVERIFY(subtitleLanguageFromFileName(QStringLiteral("vid1.srt")).isEmpty());
+    QVERIFY(subtitleLanguageFromFileName(QStringLiteral("vid1.en.srt.tmp")).isEmpty());
+}
+
+// 勾选 ∩ 该条候选（core 纯函数，AppSession 派发点消费）：批量语言不齐缺的静默跳过。
+void TstApplicationService::subtitleSelectionIntersectsPerEntryCandidates()
+{
+    MediaEntry entry = candidate();
+    entry.subtitleCandidates = {QStringLiteral("en"), QStringLiteral("zh-CN")};
+    QCOMPARE(subtitleRequestsForSelection({QStringLiteral("en"), QStringLiteral("ja")}, entry),
+             QStringList({QStringLiteral("en")}));
+    QVERIFY(subtitleRequestsForSelection({}, entry).isEmpty());
+    QVERIFY(subtitleRequestsForSelection({QStringLiteral("en")}, candidate()).isEmpty());
+}
+
+void TstApplicationService::subtitleLanguagesSurviveARebuild()
+{
+    MainSeam seam;
+    seam.adapter.scriptSubtitles({QStringLiteral("ja")});
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    QCOMPARE(restarted.library().entries().first().subtitleLanguages,
+             QStringList({QStringLiteral("ja")}));
+}
+
+void TstApplicationService::removingAnEntryDeletesItsSubtitlesToo()
+{
+    MainSeam seam;
+    seam.adapter.scriptSubtitles({QStringLiteral("en"), QStringLiteral("zh-CN")});
+    const auto ingested = seam.ingest(candidate());
+    QVERIFY(ingested.has_value());
+
+    QVERIFY(seam.service.removeFromLibrary(ingested->libraryPath));
+    QCOMPARE(QDir(seam.libraryDir.path()).entryList(QDir::Files).size(), 0);
 }
 
 // 同一条内容的两个版本共存为两条条目，删除只动被点的那一条。
@@ -2748,6 +2835,145 @@ void TstApplicationService::missingFfmpegIngestsOriginalWithNotice()
     QCOMPARE(failed.at(0).at(0).toBool(), true);
     QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
     QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// v0.3 票 05：嵌入开关开着 + 有字幕 + 目标容器收得下 → 即使保持原样也进转换队列，
+// 任务带字幕路径（一次 ffmpeg 完成 mux），外挂 srt 入库照留（定案 4）。
+void TstApplicationService::embedSwitchRidesSubtitlesThroughTheConversionQueue()
+{
+    FormatSeam seam;
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(seam.transcoder.jobs.first().subtitlePaths.size(), qsizetype{1});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{0});
+
+    const QString output =
+        QDir(seam.stagingDir.path()).absoluteFilePath(QStringLiteral("embedded.mp4"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("embedded bytes");
+    outputFile.close();
+    seam.transcoder.finishNext(true, output);
+
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(ingested.subtitleLanguages, QStringList({QStringLiteral("en")}));
+    const QFileInfo media(ingested.libraryPath);
+    QVERIFY(QFileInfo::exists(
+        media.dir().filePath(media.completeBaseName() + QStringLiteral(".en.srt"))));
+}
+
+// 嵌入关着（默认）：保持原样不进队列，字幕只做外挂。
+void TstApplicationService::embedOffLeavesSubtitlesExternalOnly()
+{
+    FormatSeam seam;
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QFileInfo media(ingested.libraryPath);
+    QVERIFY(QFileInfo::exists(
+        media.dir().filePath(media.completeBaseName() + QStringLiteral(".en.srt"))));
+}
+
+// 目标容器收不下 srt（保持原样 + webm 源）：不起 ffmpeg、不发 notice——
+// 能力缺席不是失败（定案 5），外挂照留。
+void TstApplicationService::embedSkipsContainersThatCannotTakeSrt()
+{
+    FormatSeam seam;
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptProductSuffix(QStringLiteral("webm"));
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(failed.size(), 0);
+    const MediaEntry ingested = seam.service.library().entries().first();
+    QCOMPARE(QFileInfo(ingested.libraryPath).suffix(), QStringLiteral("webm"));
+    const QFileInfo media(ingested.libraryPath);
+    QVERIFY(QFileInfo::exists(
+        media.dir().filePath(media.completeBaseName() + QStringLiteral(".en.srt"))));
+}
+
+// 嵌入失败：原文件照常入库 + conversionFailed(false)，外挂字幕照留（照票 22 失败政策）。
+void TstApplicationService::embedFailureKeepsExternalSubtitlesWithNotice()
+{
+    FormatSeam seam;
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    seam.transcoder.finishNext(false);
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), false);
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QFileInfo media(ingested.libraryPath);
+    QVERIFY(QFileInfo::exists(
+        media.dir().filePath(media.completeBaseName() + QStringLiteral(".en.srt"))));
+}
+
+// 嵌入与格式转换同一次 ffmpeg：一个任务，不是两道工序。
+void TstApplicationService::embedRidesTheSameJobAsFormatConversion()
+{
+    FormatSeam seam;
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptSubtitles({QStringLiteral("en"), QStringLiteral("zh-CN")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    const FormatSelection format{ContainerFormat::Mp4, VideoCodec::H264};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(seam.transcoder.jobs.first().subtitlePaths.size(), qsizetype{2});
+}
+
+// 音频条目不参与嵌入（票面）：开关开着也不进队列。
+void TstApplicationService::audioEntryNeverEmbedsSubtitles()
+{
+    FormatSeam seam;
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// ffmpeg 缺失 + 嵌入开着：照票 22 失败政策——外挂照留 + conversionFailed(true)。
+void TstApplicationService::embedWithoutFfmpegKeepsExternalWithNotice()
+{
+    FormatSeam seam;
+    seam.service.setFfmpegPath(QString());
+    seam.service.setEmbedSubtitles(true);
+    seam.adapter.scriptSubtitles({QStringLiteral("en")});
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), true);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    const MediaEntry ingested = seam.service.library().entries().first();
+    const QFileInfo media(ingested.libraryPath);
+    QVERIFY(QFileInfo::exists(
+        media.dir().filePath(media.completeBaseName() + QStringLiteral(".en.srt"))));
 }
 
 // 收下时快照：下载挂住期间改全局选择，不影响这一条用的格式。

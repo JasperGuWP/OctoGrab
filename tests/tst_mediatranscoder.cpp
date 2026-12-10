@@ -39,6 +39,13 @@ private slots:
     void probedContainerBeatsFileSuffix();
     void remuxReportsProgressToo();
     void ffmpegLossEmitsFinishedForWholeQueue();
+    void subtitlesRideRemuxWithPerContainerCodec();
+    void subtitlesRideTranscodeWithoutChangingTheRecipe();
+    void untouchedBecomesRemuxWhenSubtitlesRideAlong();
+    void subtitleLanguageTagsUseIso639AndUnknownOmits();
+    void subtitleTagsOffsetBySourceSubtitleTracks();
+    void probeCountsSourceSubtitleStreams();
+    void embedOnlyJobRemuxesIntoTheSourceContainer();
 
 private:
     // 假 ffmpeg/ffprobe 夹具：临时目录里拷两个名字，输入文件与日志/闸门路径都备齐。
@@ -464,6 +471,134 @@ void TstMediaTranscoder::ffmpegLossEmitsFinishedForWholeQueue()
     QCOMPARE(finished.at(1).at(2).toBool(), false);
     QVERIFY(QFileInfo::exists(a));
     QVERIFY(QFileInfo::exists(b));
+}
+
+// v0.3 票 05：字幕随转封装一起进容器。MP4 收 mov_text、MKV 收 srt 流复制；
+// 每条字幕输入显式 -map（ffmpeg 默认选择只挑一条字幕轨）；语言标签 ISO 639-2。
+void TstMediaTranscoder::subtitlesRideRemuxWithPerContainerCodec()
+{
+    const QStringList srts{QStringLiteral("staging/id.en.srt"),
+                           QStringLiteral("staging/id.zh-CN.srt")};
+    const QStringList mp4 =
+        MediaTranscoder::remuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), srts);
+    QCOMPARE(mp4.count(QStringLiteral("-map")), 3);
+    QVERIFY(mp4.contains(QStringLiteral("staging/id.en.srt")));
+    QVERIFY(mp4.contains(QStringLiteral("staging/id.zh-CN.srt")));
+    QCOMPARE(mp4.at(mp4.indexOf(QStringLiteral("-c:s")) + 1), QStringLiteral("mov_text"));
+    QCOMPARE(mp4.at(mp4.indexOf(QStringLiteral("-metadata:s:s:0")) + 1),
+             QStringLiteral("language=eng"));
+    QCOMPARE(mp4.at(mp4.indexOf(QStringLiteral("-metadata:s:s:1")) + 1),
+             QStringLiteral("language=zho"));
+    QCOMPARE(mp4.last(), QStringLiteral("out.mp4"));
+
+    const QStringList mkv =
+        MediaTranscoder::remuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.mkv"), srts);
+    // MKV 流复制（定案 5）：srt 进 mkv 不重编码。
+    QCOMPARE(mkv.at(mkv.indexOf(QStringLiteral("-c:s")) + 1), QStringLiteral("copy"));
+
+    // 无字幕时一字不动（零回归）。
+    const QStringList bare =
+        MediaTranscoder::remuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.mkv"));
+    QVERIFY(!bare.contains(QStringLiteral("-map")));
+    QVERIFY(!bare.contains(QStringLiteral("-c:s")));
+}
+
+void TstMediaTranscoder::subtitlesRideTranscodeWithoutChangingTheRecipe()
+{
+    const QStringList args =
+        MediaTranscoder::transcodeArguments(QStringLiteral("in.mp4"),
+                                            QStringLiteral("out.mp4"),
+                                            VideoCodec::H264,
+                                            true,
+                                            {QStringLiteral("staging/id.en.srt")});
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-c:v")) + 1), QStringLiteral("libx264"));
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-crf")) + 1), QStringLiteral("18"));
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-c:s")) + 1), QStringLiteral("mov_text"));
+    QVERIFY(args.contains(QStringLiteral("staging/id.en.srt")));
+    QVERIFY(args.contains(QStringLiteral("-map")));
+    QCOMPARE(args.last(), QStringLiteral("out.mp4"));
+
+    const QStringList bare = MediaTranscoder::transcodeArguments(
+        QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), VideoCodec::H264, true);
+    QVERIFY(!bare.contains(QStringLiteral("-map")));
+    QVERIFY(!bare.contains(QStringLiteral("-c:s")));
+}
+
+void TstMediaTranscoder::untouchedBecomesRemuxWhenSubtitlesRideAlong()
+{
+    const FormatSelection keep;
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), keep),
+             ConversionMode::Untouched);
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), keep, true),
+             ConversionMode::Remux);
+    const FormatSelection mp4{ContainerFormat::Mp4, VideoCodec::Source};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("h264"), QStringLiteral("mp4"), mp4, true),
+             ConversionMode::Remux);
+    const FormatSelection h264{ContainerFormat::Mp4, VideoCodec::H264};
+    QCOMPARE(MediaTranscoder::modeFor(QStringLiteral("vp9"), QStringLiteral("webm"), h264, true),
+             ConversionMode::Transcode);
+}
+
+void TstMediaTranscoder::subtitleLanguageTagsUseIso639AndUnknownOmits()
+{
+    QCOMPARE(MediaTranscoder::subtitleLanguageTag(QStringLiteral("en")), QStringLiteral("eng"));
+    QCOMPARE(MediaTranscoder::subtitleLanguageTag(QStringLiteral("zh-CN")), QStringLiteral("zho"));
+    QCOMPARE(MediaTranscoder::subtitleLanguageTag(QStringLiteral("zh-TW")), QStringLiteral("zho"));
+    QCOMPARE(MediaTranscoder::subtitleLanguageTag(QStringLiteral("pt-BR")), QStringLiteral("por"));
+    QVERIFY(MediaTranscoder::subtitleLanguageTag(QStringLiteral("xx-YY")).isEmpty());
+}
+
+// 源容器自带字幕轨时（-map 0 全收 / 转码显式 0:s?），输出字幕流序是源轨在前、外挂在后：
+// 语言标签按源轨数偏移，不贴到源轨上；源轨不静默丢。
+void TstMediaTranscoder::subtitleTagsOffsetBySourceSubtitleTracks()
+{
+    const QStringList srts{QStringLiteral("staging/id.en.srt"),
+                           QStringLiteral("staging/id.zh-CN.srt")};
+    const QStringList remux =
+        MediaTranscoder::remuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), srts, 2);
+    QCOMPARE(remux.at(remux.indexOf(QStringLiteral("-metadata:s:s:2")) + 1),
+             QStringLiteral("language=eng"));
+    QCOMPARE(remux.at(remux.indexOf(QStringLiteral("-metadata:s:s:3")) + 1),
+             QStringLiteral("language=zho"));
+    QVERIFY(!remux.contains(QStringLiteral("-metadata:s:s:0")));
+
+    const QStringList trans = MediaTranscoder::transcodeArguments(
+        QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), VideoCodec::H264, true, srts, 1);
+    QVERIFY(trans.contains(QStringLiteral("0:s?")), "源字幕轨显式保留");
+    QCOMPARE(trans.at(trans.indexOf(QStringLiteral("-metadata:s:s:1")) + 1),
+             QStringLiteral("language=eng"));
+}
+
+void TstMediaTranscoder::probeCountsSourceSubtitleStreams()
+{
+    const QByteArray json =
+        "{\"streams\":[{\"codec_type\":\"video\",\"codec_name\":\"h264\"},"
+        "{\"codec_type\":\"subtitle\",\"codec_name\":\"subrip\"},"
+        "{\"codec_type\":\"subtitle\",\"codec_name\":\"subrip\"}],"
+        "\"format\":{\"duration\":\"10.0\",\"format_name\":\"mp4\"}}";
+    QCOMPARE(MediaTranscoder::parseProbe(json).subtitleStreamCount, 2);
+}
+
+// 「保持原样」但带字幕：输出容器跟源走（containerSuffix(Keep) 是空串，不能拼出空扩展名）。
+void TstMediaTranscoder::embedOnlyJobRemuxesIntoTheSourceContainer()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(probeJson("h264", "mp4"));
+    const QString input = bin.plant(QStringLiteral("keep.mp4"));
+    const QString srt = bin.plant(QStringLiteral("keep.en.srt"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    ConversionJob embedJob = job(input, FormatSelection{});
+    embedJob.subtitlePaths = {srt};
+    transcoder.enqueue(embedJob);
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), true);
+    QCOMPARE(finished.at(0).at(1).toString(), input + QStringLiteral(".conv.mp4"));
+    QVERIFY(bin.readLog().contains(QStringLiteral("-c:s mov_text")));
 }
 
 QTEST_GUILESS_MAIN(TstMediaTranscoder)

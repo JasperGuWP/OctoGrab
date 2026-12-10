@@ -34,6 +34,36 @@ QHash<QualityTier, TierFormatCandidate> tierFormatsFromInfo(const QJsonObject &i
 // 条目认下钉死（pinTierFormats）且档是视频且有候选时才给候选；否则 nullopt（走既有 -f）。
 std::optional<TierFormatCandidate> pinnedFormatFor(const MediaEntry &entry, const TierSelection &tier);
 
+// info 对象的 subtitles 键 → 人工字幕语言代码（排序，v0.3 票 05）。--dump-json 本就带它，
+// 不二次起进程。automatic_captions 整段无视：只收人工字幕，只有自动字幕的条目候选为空。
+QStringList subtitleLanguagesFromInfo(const QJsonObject &info);
+
+// 字幕语言清单 → yt-dlp 参数（--write-subs --sub-langs … --convert-subs srt）。
+// 空清单返回空表：不下载字幕的下载参数一字不动。清单可含 glob（zh.*,en.*），
+// 匹配交给 yt-dlp 自己（2026-12-10 probe-05 实测 zh.*,en.* 命中 zh-CN/zh-TW/en）。
+QStringList subtitleArguments(const QStringList &languages);
+
+// 临时区文件名列表 → 这条内容的字幕附件（v0.3 票 05）。命名约定 %(id)s.<lang>.srt
+// （probe-05 实测）：前缀 contentId.、后缀 .srt、中段非空。返回排序后的文件名，
+// 目录扫描与绝对路径拼接是适配器胶水。
+QStringList stagedSubtitleFiles(const QStringList &stagedFileNames, const QString &contentId);
+
+// Smart Mode 字幕预设（v0.3 票 05，设置窗 yt-dlp 类，默认 None）。
+// 解析窗的字幕勾选不走它——那里有真实语言清单，逐条取交集。
+enum class SubtitlePreset {
+    None,
+    ChineseEnglish,
+    All,
+};
+
+// 名字持久化（照 containerFormatName 先例）：QSettings 存名字不存下标。
+QString subtitlePresetName(SubtitlePreset preset);
+std::optional<SubtitlePreset> subtitlePresetForName(const QString &name);
+
+// 预设 → 这条条目派发时点名的字幕语言。中文+英文给 glob（zh.*,en.*），匹配交给
+// yt-dlp 自己（probe-05 实测命中 zh-CN/zh-TW/en）；全部可用语言 = 该条人工字幕候选。
+QStringList subtitleRequestForPreset(SubtitlePreset preset, const MediaEntry &entry);
+
 // 进度行 → 进度事件。以下都返回 nullopt：yt-dlp 自己打的行（[youtube] / [download] /
 // [Merger] 等）、status 为 finished 的行（那是「当前这段格式下完了」，多格式合并时会在
 // 中途出现，整条完成由 downloadCompleted 报）、以及 status 为 error 的行（失败路径属票 04）。
@@ -79,11 +109,13 @@ QString productMissingReason(QStringView backendOutput);
 // 产物名与扩展名都由 yt-dlp 决定，靠扫目录猜不可靠。
 // pinned（v0.3 票 04）：钉死显示的那个格式，-f 写「id+id/既有档位表达式」——候选失效时
 // yt-dlp 沿兜底链静默回退。音频档无视它（音频路不动）。
+// subtitleLanguages（v0.3 票 05）：非空时带上字幕参数，产物 %(id)s.<lang>.srt 落临时区。
 QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
                               const QUrl &url,
                               const QString &ffmpegLocation,
-                              std::optional<TierFormatCandidate> pinned = std::nullopt);
+                              std::optional<TierFormatCandidate> pinned = std::nullopt,
+                              const QStringList &subtitleLanguages = {});
 
 } // namespace octograb::ytdlp

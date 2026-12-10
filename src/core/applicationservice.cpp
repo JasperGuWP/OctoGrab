@@ -106,7 +106,11 @@ ApplicationService::ApplicationService(MediaLibrary library,
                 m_pendingConversions.erase(it);
                 if (!succeeded)
                     emit conversionFailed(false);
-                ingestArtifact(artifact.entry, outputPath, artifact.provenance, artifact.runId);
+                ingestArtifact(artifact.entry,
+                               outputPath,
+                               artifact.provenance,
+                               artifact.runId,
+                               artifact.subtitleFiles);
             });
 }
 
@@ -197,7 +201,8 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                                 artifact.stagedFilePath,
                                 outcome.provenance,
                                 runId,
-                                attempt->format);
+                                attempt->format,
+                                artifact.subtitleFiles);
                 if (outcome.artifacts.isEmpty())
                     finalizeRun(runId);
 
@@ -384,7 +389,11 @@ void ApplicationService::setFfmpegPath(const QString &path)
         m_pendingConversions.clear();
         for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
             emit conversionFailed(true);
-            ingestArtifact(it.value().entry, it.key(), it.value().provenance, it.value().runId);
+            ingestArtifact(it.value().entry,
+                           it.key(),
+                           it.value().provenance,
+                           it.value().runId,
+                           it.value().subtitleFiles);
         }
     }
     m_transcoder->setFfmpegPath(path);
@@ -393,6 +402,16 @@ void ApplicationService::setFfmpegPath(const QString &path)
 void ApplicationService::setFormatSelection(const FormatSelection &format)
 {
     m_format = format;
+}
+
+void ApplicationService::setEmbedSubtitles(bool embed)
+{
+    m_embedSubtitles = embed;
+}
+
+bool ApplicationService::embedSubtitles() const
+{
+    return m_embedSubtitles;
 }
 
 TierSupport ApplicationService::formatSupport() const
@@ -452,15 +471,26 @@ void ApplicationService::beginIngest(const MediaEntry &entry,
                                      const QString &stagedFilePath,
                                      const Provenance &provenance,
                                      int runId,
-                                     const FormatSelection &format)
+                                     const FormatSelection &format,
+                                     const QStringList &subtitleFiles)
 {
     // 要转换的只有「视频 + 选了目标封装 + ffmpeg 在」这一种组合（票 22，ADR-0014）。
     // 音频不参与；保持原样不动；ffmpeg 缺失走失败路——原文件照常入库 + notice，
     // 下载本身是成功的，不能因为转换不了把整条下载标成失败态。
-    if (entry.mediaType == MediaType::Video && convertsAnything(format)) {
+    // 票 05：嵌入开关开着 + 有字幕 + 最终封装收得下（MP4/MKV）时，保持原样也进队列
+    // （mux 必须起 ffmpeg）；收不下的容器静默缺席——能力缺席不是失败，不发 notice。
+    const bool wantsEmbed = m_embedSubtitles && !subtitleFiles.isEmpty();
+    // 最终封装：选了目标就是目标，保持原样跟源扩展名（认不出的名字落 Keep = 收不下）。
+    const ContainerFormat finalContainer =
+        convertsAnything(format)
+            ? format.container
+            : containerFormatForName(QFileInfo(stagedFilePath).suffix().toLower())
+                  .value_or(ContainerFormat::Keep);
+    const bool embedThisTime = wantsEmbed && containerAcceptsSrt(finalContainer);
+    if (entry.mediaType == MediaType::Video && (convertsAnything(format) || embedThisTime)) {
         if (m_transcoder->hasFfmpeg()) {
             m_pendingConversions.insert(stagedFilePath,
-                                        PendingArtifact{entry, provenance, runId});
+                                        PendingArtifact{entry, provenance, runId, subtitleFiles});
             emit conversionQueued(entry.platform, entry.contentId);
             // 直投载体行镜像（与进度同一条理由）：排队态也要落在唯一可见的那行上。
             const PendingRun run = m_pendingRuns.value(runId);
@@ -470,22 +500,24 @@ void ApplicationService::beginIngest(const MediaEntry &entry,
             m_transcoder->enqueue(ConversionJob{stagedFilePath,
                                                 entry.platform,
                                                 entry.contentId,
-                                                format});
+                                                format,
+                                                embedThisTime ? subtitleFiles : QStringList{}});
             return;
         }
         emit conversionFailed(true);
     }
-    ingestArtifact(entry, stagedFilePath, provenance, runId);
+    ingestArtifact(entry, stagedFilePath, provenance, runId, subtitleFiles);
 }
 
 void ApplicationService::ingestArtifact(const MediaEntry &entry,
                                         const QString &stagedFilePath,
                                         const Provenance &provenance,
-                                        int runId)
+                                        int runId,
+                                        const QStringList &subtitleFiles)
 {
     // 入库不挡预览图（票 20/21）：条目先登记、行先出现（骨架），
     // 临时区有封面就转正、没有就抽首帧，落盘后再刷新那一行。
-    if (const auto ingested = m_library.ingest(entry, stagedFilePath, provenance)) {
+    if (const auto ingested = m_library.ingest(entry, stagedFilePath, provenance, subtitleFiles)) {
         queueThumbnailFor(*ingested);
         m_pendingRuns[runId].anyIngested = true;
     } else {

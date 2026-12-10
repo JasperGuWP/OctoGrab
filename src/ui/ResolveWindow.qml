@@ -151,6 +151,27 @@ Window {
                     onCodecChosen: function (index) { session.setFormatCodec(index) }
                 }
 
+                // 字幕下拉（v0.3 票 05）：候选 = 待挑条目人工字幕的并集，整批无字幕
+                // 时标签与盒子整体缺席（不装样子）。勾选是会话态，新批零勾选。
+                MetaLabel {
+                    text: qsTr("字幕")
+                    Layout.leftMargin: Theme.space3
+                    visible: session.subtitleSelectVisible
+                }
+
+                SubtitleSelect {
+                    visible: session.subtitleSelectVisible
+                    labels: session.subtitleMenuLabels
+                    checkedLanguages: session.subtitleLanguages.map(
+                        function (language) {
+                            return session.subtitleSelection.indexOf(language) >= 0
+                        })
+                    summary: session.subtitleSummary
+                    onLanguageToggled: function (index, checked) {
+                        session.setSubtitleLanguageChecked(index, checked)
+                    }
+                }
+
                 MetaLabel {
                     text: qsTr("保存位置")
                     Layout.leftMargin: Theme.space3
