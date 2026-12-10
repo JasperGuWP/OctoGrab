@@ -8,6 +8,9 @@ import QtQuick
 ComboBox {
     id: control
 
+    // 工具条专用（类型/档位共用），v0.3 票 02 起内联文字式；设置窗不用这一份。
+    inline: true
+
     // 下拉项的文字。顺序固定，所以模型永不换——换模型会让控件把 currentIndex 复位，
     // 而会话随后改选择时这一层收不到通知，工具条上就会显示一个没人认下的档位。
     property var labels: []

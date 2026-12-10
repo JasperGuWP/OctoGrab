@@ -2,13 +2,13 @@ import QtQuick
 import QtQuick.Templates as T
 import QtQuick.Window
 
-// 工具条「格式」下拉（票 22，ADR-0014）：标准底盒子与类型/档位两颗下拉同款
-//（buttonDefaultBg + 1px buttonDefaultBorder + radiusMd，悬停底纹），盒面显示当前选择
-// 摘要（只报封装：「保持原样」/「MP4」，编码详情在子菜单里）+ 常驻下拉箭头，
+// 工具条「格式」下拉（票 22，ADR-0014；v0.3 票 02 改内联文字式）：无盒底无边框、
+// 按内容自然宽，值黑字 + 常驻灰箭头，悬停/按压走 invisible 底纹（与类型/档位同款），
+// 盒面显示当前选择摘要（只报封装：「保持原样」/「MP4」，编码详情在子菜单里），
 // 点击 / Enter / 空格就地展开菜单，
 // 菜单里两个子菜单：封装格式 ▸ / 编码格式 ▸（参考 4K Video Downloader 的形状，用户定案）。
 // 容器=保持原样时编码子菜单灰掉（没有目标容器，编码无从附着）；ffmpeg 缺失或类型=音频
-// 时整个盒子灰掉，tooltip 说原因（disabledReason 由会话叠好递进来）。
+// 时整颗灰掉，tooltip 说原因（disabledReason 由会话叠好递进来）。
 //
 // 与 TierSelect 同一个分工：labels / 选中下标 / 摘要从外面喂，选择以信号递出去，
 // 这一层不认识会话也不认识后端——样张页喂假数据就能画。
@@ -41,8 +41,8 @@ T.AbstractButton {
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
                             implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Theme.controlHeight
-    leftPadding: Theme.space2
-    rightPadding: Theme.space2
+    leftPadding: Theme.space1
+    rightPadding: Theme.space1
     verticalPadding: 0
 
     onClicked: if (interactive) formatMenu.open()
@@ -52,17 +52,22 @@ T.AbstractButton {
     Keys.onEnterPressed: clicked()
 
     // contentItem 声明在 background 之前：Control 不按 z 排它的两部分（与 SaveLocationPath 同一条坑）。
-    contentItem: Row {
-        spacing: Theme.space1
+    // 容器用 Item 不用 Row：Row 的隐式宽取自子项**实际宽**，而摘要宽又绑父宽——
+    // 内联式撤掉背景 200 隐式宽后那条环会把摘要饿成 0（v0.3 票 02 样张抓到）。
+    // Item 的隐式宽取自文本自然宽，环断开；省略仍有的放矢。
+    contentItem: Item {
+        implicitWidth: summaryText.implicitWidth + Theme.space1 + chevronGlyph.implicitWidth
+        implicitHeight: Theme.controlHeight
 
         Text {
             id: summaryText
 
-            // Row 不自动拉伸：摘要宽 = 内容区宽 - 箭头 - 间距，省略才有的放矢。
-            width: parent.width - chevronGlyph.width - parent.spacing
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: parent.width - chevronGlyph.width - Theme.space1
             height: control.height
             text: control.text
-            color: control.interactive ? Theme.buttonDefaultFg : Theme.fgDisabled
+            color: control.interactive ? Theme.fgDefault : Theme.fgDisabled
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
             font.contextFontMerging: true
@@ -75,6 +80,8 @@ T.AbstractButton {
         Text {
             id: chevronGlyph
 
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
             height: control.height
             text: Theme.iconChevronDown
             color: control.interactive ? Theme.fgMuted : Theme.fgDisabled
@@ -84,15 +91,14 @@ T.AbstractButton {
         }
     }
 
-    // 与 ComboBox 同一套标准底取值：旁边两颗下拉长什么样，这颗就长什么样。
+    // 内联式透明底（v0.3 票 02）：与类型/档位同款 invisible 悬停底纹 + 焦点环。
     background: ControlSurface {
-        implicitWidth: Theme.controlImplicitWidth
         implicitHeight: Theme.controlHeight
         cornerRadius: Theme.radiusMd
-        fill: Theme.buttonDefaultBg
-        fillHover: Theme.buttonDefaultBgHover
-        fillActive: Theme.buttonDefaultBgActive
-        edge: Theme.buttonDefaultBorder
+        fill: Theme.transparent
+        fillHover: Theme.buttonInvisibleBgHover
+        fillActive: Theme.buttonInvisibleBgActive
+        edge: Theme.borderTransparent
         hovered: control.hovered && control.interactive
         pressed: control.down
         interactive: control.interactive
@@ -103,9 +109,9 @@ T.AbstractButton {
         cursorShape: control.interactive ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 
-    // 弹层照 ComboBox 弹层契约（票 19 定案，SaveLocationPath 同款）：宽度铺满盒子、
+    // 弹层照 ComboBox 弹层契约（票 19 定案，SaveLocationPath 同款）：宽度铺满盒宽、
     // 左对齐、贴不下翻到上方、上下边距 space2、打开时第一项带默认高亮。
-    // 盒宽窄于可读下限时弹层取下限（88 盒 / 100 弹层），菜单项不省略。
+    // 盒宽窄于可读下限时弹层取下限（内联自然宽可能窄于 100），菜单项不省略。
     Menu {
         id: formatMenu
 
@@ -122,7 +128,12 @@ T.AbstractButton {
         topMargin: Theme.space2
         bottomMargin: Theme.space2
 
-        onAboutToShow: currentIndex = 0
+        onAboutToShow: {
+            currentIndex = 0
+            // 提示与菜单同 y 开：菜单开着时提示盖住第一项（v0.3 票 02 真窗口抓到）。
+            hintDelay.stop()
+            hint.visible = false
+        }
 
         // 子菜单是父 Menu 的直接子项（Popup 不是 QQuickItem，Menu 的 contentData 收到
         // 另一个 Menu 时会用 delegate 包一个 MenuItem 并把 subMenu 挂上去）；父项的文字
@@ -185,7 +196,7 @@ T.AbstractButton {
     }
 
     onHoveredChanged: {
-        if (hovered) {
+        if (hovered && !formatMenu.visible) {
             hintDelay.restart()
         } else {
             hintDelay.stop()

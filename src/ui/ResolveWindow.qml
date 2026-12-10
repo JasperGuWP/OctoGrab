@@ -71,13 +71,13 @@ Window {
 
     component MetaLabel: Text {
         color: Theme.fgMuted
-        font.pixelSize: Theme.fontSizeMeta
+        font.pixelSize: Theme.fontSizeBody
         font.weight: Theme.fontWeightRegular
         font.contextFontMerging: true
         font.features: Theme.fontFeaturesTabular
         verticalAlignment: Text.AlignVCenter
         lineHeightMode: Text.FixedHeight
-        lineHeight: Theme.lineHeightMeta
+        lineHeight: Theme.lineHeightBody
     }
 
     ColumnLayout {
@@ -115,8 +115,6 @@ Window {
                     labels: session.mediaTypeLabels
                     reasons: session.mediaTypeReasons
                     selected: session.mediaTypeIndex
-                    // 与主工具条镜像同一套统一固定宽（三颗下拉一档，余量全给保存位置）。
-                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { session.setMediaType(index) }
                 }
 
@@ -129,7 +127,6 @@ Window {
                     labels: session.qualityTierLabels
                     reasons: session.qualityReasons
                     selected: session.qualityTierIndex
-                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onChosen: function (index) { session.setQualityTier(index) }
                 }
 
@@ -146,7 +143,6 @@ Window {
                     codecIndex: session.formatCodecIndex
                     summary: session.formatSummary
                     disabledReason: session.formatEnabled ? "" : session.formatReason
-                    Layout.preferredWidth: Theme.toolbarSelectWidth
                     onContainerChosen: function (index) { session.setFormatContainer(index) }
                     onCodecChosen: function (index) { session.setFormatCodec(index) }
                 }

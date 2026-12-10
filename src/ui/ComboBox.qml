@@ -15,8 +15,15 @@ Basic.ComboBox {
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
                              implicitContentHeight + topPadding + bottomPadding)
 
-    leftPadding: Theme.space2 + (mirrored ? Theme.indicatorSize + Theme.space1 : 0)
-    rightPadding: Theme.space2 + (mirrored ? 0 : Theme.indicatorSize + Theme.space1)
+    // 内联文字式（v0.3 票 02，对齐 4KVD+ 工具条）：无盒底无边框、按内容自然宽，
+    // 悬停/按压走 invisible 底纹、焦点环照旧（IconButton 同款透明 ControlSurface）。
+    // 设置窗的下拉保留盒子（默认 false）——一份控件两种上下文。
+    property bool inline: false
+
+    leftPadding: control.inline ? Theme.space1
+                                : Theme.space2 + (mirrored ? Theme.indicatorSize + Theme.space1 : 0)
+    rightPadding: control.inline ? Theme.space1 + Theme.indicatorSize + Theme.space1
+                                 : Theme.space2 + (mirrored ? 0 : Theme.indicatorSize + Theme.space1)
     verticalPadding: Theme.space1
 
     font.pixelSize: Theme.fontSizeBody
@@ -37,7 +44,8 @@ Basic.ComboBox {
     contentItem: Text {
         text: control.displayText
         font: control.font
-        color: control.enabled ? Theme.buttonDefaultFg : Theme.fgDisabled
+        color: control.enabled ? (control.inline ? Theme.fgDefault : Theme.buttonDefaultFg)
+                               : Theme.fgDisabled
         horizontalAlignment: control.mirrored ? Text.AlignRight : Text.AlignLeft
         verticalAlignment: Text.AlignVCenter
         lineHeightMode: Text.FixedHeight
@@ -46,7 +54,8 @@ Basic.ComboBox {
     }
 
     indicator: Text {
-        x: control.mirrored ? Theme.space2 : control.width - width - Theme.space2
+        x: control.mirrored ? Theme.space2
+                            : control.width - width - (control.inline ? Theme.space1 : Theme.space2)
         y: control.topPadding + (control.availableHeight - height) / 2
         text: Theme.iconChevronDown
         font.family: Theme.fontFamilyIcon
@@ -55,13 +64,13 @@ Basic.ComboBox {
     }
 
     background: ControlSurface {
-        implicitWidth: Theme.controlImplicitWidth
+        implicitWidth: control.inline ? 0 : Theme.controlImplicitWidth
         implicitHeight: Theme.controlHeight
         cornerRadius: Theme.radiusMd
-        fill: Theme.buttonDefaultBg
-        fillHover: Theme.buttonDefaultBgHover
-        fillActive: Theme.buttonDefaultBgActive
-        edge: Theme.buttonDefaultBorder
+        fill: control.inline ? Theme.transparent : Theme.buttonDefaultBg
+        fillHover: control.inline ? Theme.buttonInvisibleBgHover : Theme.buttonDefaultBgHover
+        fillActive: control.inline ? Theme.buttonInvisibleBgActive : Theme.buttonDefaultBgActive
+        edge: control.inline ? Theme.borderTransparent : Theme.buttonDefaultBorder
         hovered: control.hovered
         pressed: control.down
         interactive: control.enabled

@@ -3,12 +3,14 @@ import QtQuick.Dialogs
 import QtQuick.Templates as T
 import QtQuick.Window
 
-// 工具条「保存位置」下拉（ui.md 屏幕骨架 12，票 19 建、同日用户四次验收反馈定型）：
-// 标准底盒子与类型/档位两颗下拉同款（buttonDefaultBg + 1px buttonDefaultBorder + radiusMd，
-// 悬停底纹），路径等宽中间省略 + 常驻下拉箭头，点击 / Enter / 空格就地展开菜单
+// 工具条「保存位置」下拉（ui.md 屏幕骨架 12，票 19 建、同日用户四次验收反馈定型；
+// v0.3 票 02 改内联文字式）：无盒底无边框、路径等宽中间省略 + 常驻下拉箭头，
+// 悬停/按压走 invisible 底纹，点击 / Enter / 空格就地展开菜单
 // （换目录… / 打开库目录）。四次反馈的账：纯路径静置与只读文本无异→加箭头改下拉；
 // 透明底加箭头仍不够明显→盒子照 ComboBox 的标准底；弹层与旁边两颗下拉的弹层
 // 样式/动画/默认聚焦不一致→弹层照 ComboBox 弹层的契约（见下方 Menu 实例）。
+// 票 02 反转盒子那一轮：四颗下拉统一内联（对齐 4KVD+），「够不够明显」由常驻箭头
+// 与悬停底纹承担，弹层契约原样保留。
 // 换目录走与设置窗同一个 FolderDialog 语义，改同一份全局状态（QSettings library/directory）；
 // 主窗与解析窗各摆一份，镜像关系与类型/档位两颗下拉相同（ADR-0011 的「只读」条款随票 19 修订）。
 //
@@ -24,8 +26,8 @@ T.AbstractButton {
 
     text: session ? session.libraryDirectory : ""
     implicitHeight: Theme.controlHeight
-    leftPadding: Theme.space2
-    rightPadding: Theme.space2
+    leftPadding: Theme.space1
+    rightPadding: Theme.space1
     verticalPadding: 0
 
     onClicked: locationMenu.open()
@@ -35,17 +37,22 @@ T.AbstractButton {
     Keys.onEnterPressed: clicked()
 
     // contentItem 声明在 background 之前：Control 不按 z 排它的两部分（与 ProvenanceBadge 同一条坑）。
-    contentItem: Row {
-        spacing: Theme.space1
+    // 容器用 Item 不用 Row（Row 隐式宽取子项实际宽，与摘要宽绑父宽成环）。
+    // 箭头紧跟路径文本而不是钉组右缘：组 fillWidth 吃收缩，但视觉上箭头是值的一部分
+    // （4KVD+ 参考图形状）；窄窗时路径中间省略、箭头仍跟着省略后的文本。
+    contentItem: Item {
+        implicitWidth: pathText.implicitWidth + Theme.space1 + chevronGlyph.implicitWidth
+        implicitHeight: Theme.controlHeight
 
         Text {
             id: pathText
 
-            // Row 不自动拉伸：路径宽 = 内容区宽 - 箭头 - 间距，中间省略才有的放矢。
-            width: parent.width - chevronGlyph.width - parent.spacing
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width - chevronGlyph.width - Theme.space1)
             height: control.height
             text: control.text
-            color: control.enabled ? Theme.buttonDefaultFg : Theme.fgDisabled
+            color: control.enabled ? Theme.fgDefault : Theme.fgDisabled
             font.family: Theme.fontFamilyMono
             font.pixelSize: Theme.fontSizeMeta
             font.weight: Theme.fontWeightRegular
@@ -61,6 +68,9 @@ T.AbstractButton {
         Text {
             id: chevronGlyph
 
+            anchors.left: pathText.right
+            anchors.leftMargin: Theme.space1
+            anchors.verticalCenter: parent.verticalCenter
             height: control.height
             text: Theme.iconChevronDown
             color: control.enabled ? Theme.fgMuted : Theme.fgDisabled
@@ -70,13 +80,13 @@ T.AbstractButton {
         }
     }
 
-    // 与 ComboBox 同一套标准底取值：旁边两颗下拉长什么样，这颗就长什么样。
+    // 内联式透明底（v0.3 票 02）：与旁边三颗下拉同款 invisible 悬停底纹 + 焦点环。
     background: ControlSurface {
         cornerRadius: Theme.radiusMd
-        fill: Theme.buttonDefaultBg
-        fillHover: Theme.buttonDefaultBgHover
-        fillActive: Theme.buttonDefaultBgActive
-        edge: Theme.buttonDefaultBorder
+        fill: Theme.transparent
+        fillHover: Theme.buttonInvisibleBgHover
+        fillActive: Theme.buttonInvisibleBgActive
+        edge: Theme.borderTransparent
         hovered: control.hovered
         pressed: control.down
         interactive: control.enabled
@@ -109,7 +119,12 @@ T.AbstractButton {
         bottomMargin: Theme.space2
 
         // ComboBox 打开时当前项带高亮；动作菜单没有「选中项」，等价物是第一项。
-        onAboutToShow: currentIndex = 0
+        onAboutToShow: {
+            currentIndex = 0
+            // 提示与菜单同 y 开：菜单开着时提示盖住第一项（v0.3 票 02 真窗口抓到）。
+            hintDelay.stop()
+            hint.visible = false
+        }
 
         MenuItem {
             text: qsTr("换目录…")
@@ -161,7 +176,7 @@ T.AbstractButton {
     }
 
     onHoveredChanged: {
-        if (hovered) {
+        if (hovered && !locationMenu.visible) {
             hintDelay.restart()
         } else {
             hintDelay.stop()

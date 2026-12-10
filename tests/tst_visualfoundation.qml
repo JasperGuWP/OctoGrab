@@ -774,9 +774,9 @@ TestCase {
         verify(toolTipDemo.exit !== null)
     }
 
-    // 保存位置下拉（票 19，用户两次验收反馈后定型）：标准底盒子与类型/档位两颗下拉同款
-    // （buttonDefaultBg + 1px buttonDefaultBorder + radiusMd），路径等宽中间省略 + 常驻箭头；
-    // 聚焦走焦点环不改字色（与 ComboBox 同款状态语言）。hover 底纹只读、归样张与真窗口。
+    // 保存位置下拉（票 19 定型、v0.3 票 02 改内联文字式）：无盒底无边框、
+    // 路径等宽中间省略 + 常驻箭头；聚焦走焦点环不改字色（与 ComboBox 同款状态语言）。
+    // hover 底纹只读、归样张与真窗口。
     function test_save_location_path_states() {
         compare(savePath.text, fakeSession.libraryDirectory)
         compare(savePath.implicitHeight, Theme.hitAreaToolbar)
@@ -784,13 +784,12 @@ TestCase {
         verify(savePath.activeFocusOnTab, "路径必须能 Tab 聚焦")
 
         var surface = savePath.background
-        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg))
-        verify(Qt.colorEqual(surface.border.color, Theme.buttonDefaultBorder))
-        compare(surface.border.width, Theme.borderWidth)
+        verify(Qt.colorEqual(surface.color, Theme.transparent), "内联式无盒底")
+        verify(Qt.colorEqual(surface.border.color, Theme.borderTransparent), "内联式无边框")
         compare(surface.radius, Theme.radiusMd)
 
         var label = savePath.pathLabel
-        verify(Qt.colorEqual(label.color, Theme.buttonDefaultFg))
+        verify(Qt.colorEqual(label.color, Theme.fgDefault))
         compare(label.font.family, Theme.fontFamilyMono)
         compare(label.elide, Text.ElideMiddle)
 
@@ -802,7 +801,7 @@ TestCase {
         tryVerify(function () { return savePath.visualFocus })
         tryVerify(function () { return surface.ring.opacity === 1 })
         compare(surface.ring.border.width, Theme.focusRingWidth)
-        verify(Qt.colorEqual(label.color, Theme.buttonDefaultFg), "聚焦走焦点环，不改字色")
+        verify(Qt.colorEqual(label.color, Theme.fgDefault), "聚焦走焦点环，不改字色")
 
         savePath.focus = false
         tryVerify(function () { return !savePath.visualFocus })
@@ -954,27 +953,29 @@ TestCase {
         return null
     }
 
-    // 盒子与旁边两颗下拉同款标准底（ui.md：新控件照邻居形状做，静置一眼认得）。
+    // v0.3 票 02：工具条下拉内联文字式（反转 88 盒政策）——无盒底无边框，
+    // 悬停/按压走 invisible 底纹、焦点环契约不破（IconButton 同款透明 ControlSurface）。
     // 单条测试中途失败也不把灰掉态/开着的菜单留给下一条（连锁红）。
     function cleanup() {
         formatSelect.disabledReason = ""
         formatSelect.menu.close()
         submenuHost.close()
+        comboBox.inline = false
     }
 
-    function test_format_select_box_shape() {
+    function test_format_select_inline_shape() {
         compare(formatSelect.implicitHeight, Theme.controlHeight)
-        compare(formatSelect.implicitWidth, Theme.controlImplicitWidth)
-        verify(formatSelect.activeFocusOnTab, "格式盒子必须能 Tab 聚焦")
+        verify(formatSelect.implicitWidth < Theme.controlImplicitWidth,
+               "内联式按内容自然宽，不再背 200 隐式宽")
+        verify(formatSelect.activeFocusOnTab, "格式下拉必须能 Tab 聚焦")
 
         var surface = formatSelect.background
-        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg))
-        verify(Qt.colorEqual(surface.border.color, Theme.buttonDefaultBorder))
-        compare(surface.border.width, Theme.borderWidth)
+        verify(Qt.colorEqual(surface.color, Theme.transparent), "内联式无盒底")
+        verify(Qt.colorEqual(surface.border.color, Theme.borderTransparent), "内联式无边框")
         compare(surface.radius, Theme.radiusMd)
 
         compare(formatSelect.summaryLabel.text, "保持原样")
-        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.buttonDefaultFg))
+        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.fgDefault), "值是黑字")
         compare(formatSelect.chevron.text, Theme.iconChevronDown)
         verify(formatSelect.chevron.visible, "下拉箭头必须常驻")
         verify(Qt.colorEqual(formatSelect.chevron.color, Theme.fgMuted))
@@ -982,31 +983,44 @@ TestCase {
         formatSelect.forceActiveFocus(Qt.TabFocusReason)
         tryVerify(function () { return formatSelect.visualFocus })
         tryVerify(function () { return surface.ring.opacity === 1 })
-        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.buttonDefaultFg),
+        verify(Qt.colorEqual(formatSelect.summaryLabel.color, Theme.fgDefault),
                "聚焦走焦点环，不改字色")
         formatSelect.focus = false
         tryVerify(function () { return !formatSelect.visualFocus })
+    }
+
+    // ComboBox 的 inline 变体：设置窗保留盒子，工具条走内联（一份控件两种上下文）。
+    function test_inline_combo_boxless_and_boxed_restores() {
+        var surface = comboBox.background
+        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg), "默认仍是盒子")
+        comboBox.inline = true
+        verify(Qt.colorEqual(surface.color, Theme.transparent), "inline 无盒底")
+        verify(Qt.colorEqual(surface.border.color, Theme.borderTransparent), "inline 无边框")
+        verify(Qt.colorEqual(comboBox.contentItem.color, Theme.fgDefault), "inline 值是黑字")
+        comboBox.inline = false
+        verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg), "复原盒子")
     }
 
     // 点击开就地菜单，两个子菜单（封装 ▸ / 编码 ▸），当前项打勾；
     // 弹层照 ComboBox 弹层契约（宽度铺满盒子、第一项默认高亮，票 19 定案）。
     function test_format_select_opens_menu_with_submenus() {
         var menu = formatSelect.menu
-        compare(menu.width, formatSelect.width)
+        compare(menu.width, Math.max(formatSelect.width, Theme.selectPopupMinWidth))
         compare(menu.x, 0)
         compare(menu.overlap, 0)
         compare(menu.topMargin, Theme.space2)
         compare(menu.bottomMargin, Theme.space2)
 
-        // 盒宽窄于可读下限（工具条 88 档）时弹层不跟着缩：菜单项全文（勾槽/箭头槽）要 100。
+        // 盒宽窄于可读下限时弹层不跟着缩：菜单项全文（勾槽/箭头槽）要 100。
         var wideWidth = formatSelect.width
-        formatSelect.width = Theme.toolbarSelectWidth
+        formatSelect.width = 60
         compare(menu.width, Theme.selectPopupMinWidth)
         formatSelect.width = wideWidth
-        compare(menu.width, wideWidth)
+        compare(menu.width, Math.max(wideWidth, Theme.selectPopupMinWidth))
 
         formatSelect.clicked()
         tryVerify(function () { return menu.visible })
+        verify(!formatSelect.hintTooltip.visible, "菜单开着时悬停提示不许盖住第一项")
         compare(menu.count, 2)
         compare(menu.currentIndex, 0, "打开时第一项默认高亮")
         verify(menu.itemAt(0).highlighted)

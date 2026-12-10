@@ -1062,7 +1062,7 @@ TestCase {
         text: "点击更换保存目录"
     }
 
-    // 票 22 的样张：格式盒子三态（保持原样 / 已选目标 / ffmpeg 缺失灰掉）与转换两态的行。
+    // 票 22 的样张：格式下拉三态（保持原样 / 已选目标 / ffmpeg 缺失灰掉；v0.3 票 02 起内联文字式）与转换两态的行。
     // 子菜单弹出层单独抓整窗（它挂在 Overlay 上）。
     Column {
         id: ticket22Demos
@@ -1565,7 +1565,7 @@ TestCase {
             pathRestDemo.menu.close()
             wait(300)
 
-            // 票 22：格式盒子三态与转换行整列；子菜单弹出层单独抓整窗
+            // 票 22：格式下拉三态与转换行整列；子菜单弹出层单独抓整窗
             //（父 Menu 开着、子 Menu 也开着，两级一起才看得出形状）。
             grabItem(ticket22Demos, "ticket22-controls-" + schemes[s].name + ".png")
 
