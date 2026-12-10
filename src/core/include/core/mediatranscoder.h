@@ -5,6 +5,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 #include <core/format.h>
 
 class QProcess;
@@ -21,6 +23,9 @@ struct ConversionJob {
     // 要嵌入的字幕（v0.3 票 05）：临时区里的 srt 路径，一次 ffmpeg 随转换一起 mux。
     // 空 = 不嵌（外挂照旧）。服务层只把 MP4/MKV 目标容器的字幕递进来。
     QStringList subtitlePaths;
+    // 音频输出格式（v0.3 票 06）：engaged = 这是一条音频转换任务（-vn + 音频编码器），
+    // 视频格式与字幕都不参与。nullopt = 视频任务（既有路）。音频 Keep 不进队列。
+    std::optional<AudioFormat> audioFormat;
 };
 
 // 转换方式：源已符合 → 不动；仅封装不符 → 流复制转封装；编码不符 → 真转码。
@@ -59,6 +64,12 @@ public:
                                   const QString &inputSuffix,
                                   const FormatSelection &format,
                                   bool withSubtitles = false);
+    // 音频判定（v0.3 票 06，纯函数）：sourceCodec 是 ffprobe 的音频编码名（aac/opus/vorbis…），
+    // inputSuffix 是源扩展名（小写不带点）。保持原样不动；源编码=目标编码且容器装得下不动，
+    // 仅封装不符换壳（流复制），编码不同真转码。探针失败（源编码空串）保守转码。
+    static ConversionMode audioModeFor(const QString &sourceCodec,
+                                       const QString &inputSuffix,
+                                       AudioFormat format);
     // 转封装命令：纯流复制，不碰任何流；-progress 同转码报百分比（行显「转换中 x%」）。
     // subtitlePaths（票 05）非空时显式 -map 全部源流与每条字幕输入（ffmpeg 默认选择
     // 只挑一条字幕轨），MP4 转 mov_text、MKV 流复制 srt，语言标签 ISO 639-2。
@@ -77,6 +88,13 @@ public:
                                           bool copyAudio,
                                           const QStringList &subtitlePaths = {},
                                           int sourceSubtitleCount = 0);
+    // 音频转封装（v0.3 票 06）：-vn 丢视频流（含内嵌封面）、音频流复制换壳。
+    static QStringList audioRemuxArguments(const QString &inputPath, const QString &outputPath);
+    // 音频转码（v0.3 票 06）：-vn + 目标编码器。MP3 = LAME VBR V0（-q:a 0）、
+    // M4A = AAC 192k、OGG = Vorbis -q:a 6（定案 6，单档固定值，无码率 UI）。
+    static QStringList audioTranscodeArguments(const QString &inputPath,
+                                               const QString &outputPath,
+                                               AudioFormat format);
     // 语言代码 → ISO 639-2/T 标签（en→eng、zh-CN→zho）。认不出返回空串：
     // 那就不写 language 元数据，不猜（播放器显示 und，诚实）。
     static QString subtitleLanguageTag(const QString &code);

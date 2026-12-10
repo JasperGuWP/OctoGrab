@@ -734,6 +734,17 @@ private slots:
     void carrierRowMirrorsConversionStates();
     void conversionProgressIsForwarded();
 
+    // v0.3 票 06：音频输出格式（MP3/M4A/OGG）。派发承诺驱动音频转换，视频路不动。
+    void audioFormatPromiseEntersConversionQueue();
+    void audioKeepPromiseSkipsVideoFormat();
+    void audioTierVideoEntryUsesAudioFormat();
+    void audioConversionSuccessIngestsConverted();
+    void audioConversionFailureIngestsOriginalWithNotice();
+    void missingFfmpegAudioIngestsOriginalWithNotice();
+    void wechatAudioUsesGlobalAudioFormat();
+    void mixedBatchDispatchesAudioAndVideoFormats();
+    void audioFormatPromiseBeatsGlobalOnRetry();
+
     // 票 23：dtk 作为可选抖音后端（ADR-0015）。真 DtkAdapter 指 loopback 假服务，
     // 验路由分岔（dtk 真解析 / douyin-downloader 直投零回归）、同键吸收、逐条下载不连坐、
     // 不自动回退、档位全灰。真网络闭环由真窗口验收兜（票面分工）。
@@ -3063,6 +3074,220 @@ void TstApplicationService::wechatArtifactConvertsBeforeIngest()
     QCOMPARE(service.library().entries().size(), qsizetype{1});
     QCOMPARE(QFileInfo(service.library().entries().first().libraryPath).suffix(),
              QStringLiteral("mkv"));
+}
+
+// ---- v0.3 票 06：音频输出格式 ----
+
+// 派发承诺（requestedAudioFormat）驱动音频转换：任务带音频格式、视频格式留 Keep、无字幕。
+void TstApplicationService::audioFormatPromiseEntersConversionQueue()
+{
+    FormatSeam seam;
+    seam.adapter.scriptProductSuffix(QStringLiteral("m4a"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Mp3;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(queued.size(), 1);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    const ConversionJob job = seam.transcoder.jobs.first();
+    QVERIFY(job.audioFormat.has_value());
+    QCOMPARE(*job.audioFormat, AudioFormat::Mp3);
+    QCOMPARE(job.format.container, ContainerFormat::Keep);
+    QVERIFY(job.subtitlePaths.isEmpty());
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{0});
+}
+
+// 音频承诺=保持原样：即使视频格式选了 MP4 也不转换（音频产物不该套视频格式）。
+void TstApplicationService::audioKeepPromiseSkipsVideoFormat()
+{
+    FormatSeam seam;
+    seam.service.setFormatSelection(FormatSelection{ContainerFormat::Mp4, VideoCodec::H264});
+    seam.adapter.scriptProductSuffix(QStringLiteral("m4a"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Keep;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy queued{&seam.service, &ApplicationService::conversionQueued};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt,
+                                  FormatSelection{ContainerFormat::Mp4, VideoCodec::H264}));
+    QCOMPARE(queued.size(), 0);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(seam.service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("m4a"));
+}
+
+// 类型=音频下载一条视频条目：产物是音频，走音频格式而非视频格式（承诺 engaged 即音频路）。
+void TstApplicationService::audioTierVideoEntryUsesAudioFormat()
+{
+    FormatSeam seam;
+    seam.adapter.scriptProductSuffix(QStringLiteral("m4a"));
+    MediaEntry video = candidate(); // mediaType 仍是 Video（解析出来的视频）
+    video.requestedAudioFormat = AudioFormat::Ogg;
+    seam.adapter.scriptResolution({video});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry,
+                                  TierSelection{MediaType::Audio, QualityTier::BestAvailable},
+                                  std::nullopt,
+                                  FormatSelection{ContainerFormat::Mp4, VideoCodec::H264}));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    const ConversionJob job = seam.transcoder.jobs.first();
+    QVERIFY(job.audioFormat.has_value());
+    QCOMPARE(*job.audioFormat, AudioFormat::Ogg);
+    QCOMPARE(job.format.container, ContainerFormat::Keep);
+}
+
+void TstApplicationService::audioConversionSuccessIngestsConverted()
+{
+    FormatSeam seam;
+    seam.adapter.scriptProductSuffix(QStringLiteral("webm"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Mp3;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    const QString output =
+        QDir(seam.stagingDir.path()).absoluteFilePath(QStringLiteral("converted.mp3"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("converted audio");
+    outputFile.close();
+    seam.transcoder.finishNext(true, output);
+
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(seam.service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("mp3"));
+}
+
+void TstApplicationService::audioConversionFailureIngestsOriginalWithNotice()
+{
+    FormatSeam seam;
+    seam.adapter.scriptProductSuffix(QStringLiteral("webm"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::M4a;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    const QSignalSpy downloadFailed{&seam.service, &ApplicationService::downloadFailed};
+    seam.transcoder.finishNext(false);
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), false);
+    QCOMPARE(downloadFailed.size(), 0);
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(seam.service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("webm"));
+}
+
+void TstApplicationService::missingFfmpegAudioIngestsOriginalWithNotice()
+{
+    FormatSeam seam;
+    seam.service.setFfmpegPath(QString());
+    seam.adapter.scriptProductSuffix(QStringLiteral("m4a"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Mp3;
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QSignalSpy failed{&seam.service, &ApplicationService::conversionFailed};
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.at(0).at(0).toBool(), true);
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{0});
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{1});
+}
+
+// 微信音频产物按全局音频格式选择转换（后端无关，照票 22 三条后端路统一先例）。
+void TstApplicationService::wechatAudioUsesGlobalAudioFormat()
+{
+    QTemporaryDir libraryDir;
+    QTemporaryDir runtimeDir;
+    QTemporaryDir stagingDir;
+    FakeTranscoder transcoder;
+    ApplicationService service{MediaLibrary{libraryDir.path()}, nullptr, QString(), &transcoder};
+    WeChatAdapter adapter(QString(), runtimeDir.path(), stagingDir.path());
+    service.addWeChatAdapter(&adapter);
+    adapter.setScanInterval(20);
+    service.setFfmpegPath(QStringLiteral("C:/fake/ffmpeg.exe"));
+    service.setAudioFormat(AudioFormat::Mp3);
+
+    QSignalSpy queued{&service, &ApplicationService::conversionQueued};
+    QFile file(QDir(stagingDir.path()).filePath(QStringLiteral("clip.m4a")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("wechat audio bytes");
+    file.close();
+    QVERIFY(queued.wait(2000));
+    QCOMPARE(transcoder.jobs.size(), qsizetype{1});
+    QVERIFY(transcoder.jobs.first().audioFormat.has_value());
+    QCOMPARE(*transcoder.jobs.first().audioFormat, AudioFormat::Mp3);
+    QCOMPARE(service.library().entries().size(), qsizetype{0});
+
+    const QString output = QDir(stagingDir.path()).absoluteFilePath(QStringLiteral("clip.mp3"));
+    QFile outputFile(output);
+    QVERIFY(outputFile.open(QIODevice::WriteOnly));
+    outputFile.write("converted bytes");
+    outputFile.close();
+    transcoder.finishNext(true, output);
+    QCOMPARE(service.library().entries().size(), qsizetype{1});
+    QCOMPARE(QFileInfo(service.library().entries().first().libraryPath).suffix(),
+             QStringLiteral("mp3"));
+}
+
+// 混批各管各：音频条目用音频格式、视频条目用视频格式，同批两选择并存派发。
+void TstApplicationService::mixedBatchDispatchesAudioAndVideoFormats()
+{
+    FormatSeam seam;
+    MediaEntry video = candidate(QStringLiteral("视频"), QStringLiteral("作者"), QStringLiteral("vid"));
+    MediaEntry audio = candidate(QStringLiteral("音频"), QStringLiteral("作者"), QStringLiteral("aud"));
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Mp3;
+    seam.adapter.scriptResolution({video, audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+
+    const QList<DownloadRequest> requests{DownloadRequest{video, std::nullopt},
+                                          DownloadRequest{audio, std::nullopt}};
+    const QList<DownloadRequest> accepted =
+        seam.service.downloadBatch(requests, {}, FormatSelection{ContainerFormat::Mp4, VideoCodec::H264});
+    QCOMPARE(accepted.size(), qsizetype{2});
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{2});
+    for (const ConversionJob &job : seam.transcoder.jobs) {
+        if (job.contentId == QLatin1StringView{"aud"}) {
+            QVERIFY(job.audioFormat.has_value());
+            QCOMPARE(*job.audioFormat, AudioFormat::Mp3);
+            QCOMPARE(job.format.container, ContainerFormat::Keep);
+        } else {
+            QVERIFY(!job.audioFormat.has_value());
+            QCOMPARE(job.format.container, ContainerFormat::Mp4);
+        }
+    }
+}
+
+// 重试继承派发承诺：全局音频格式后改不影响已记下的那一份（照票 22/04/05 快照先例）。
+void TstApplicationService::audioFormatPromiseBeatsGlobalOnRetry()
+{
+    FormatSeam seam;
+    seam.service.setAudioFormat(AudioFormat::Ogg); // 派发之后全局被改
+    seam.adapter.scriptProductSuffix(QStringLiteral("m4a"));
+    MediaEntry audio = candidate();
+    audio.mediaType = MediaType::Audio;
+    audio.requestedAudioFormat = AudioFormat::Mp3; // 领走时记下的承诺
+    seam.adapter.scriptResolution({audio});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}));
+    QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QCOMPARE(*seam.transcoder.jobs.first().audioFormat, AudioFormat::Mp3);
 }
 
 // ffmpeg 中途缺失：排队中的任务都走失败路（原文件入库 + notice），不卡死不僵尸。

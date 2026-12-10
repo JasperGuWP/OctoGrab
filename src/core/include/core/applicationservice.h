@@ -95,8 +95,12 @@ public:
     // 格式选择（票 22，ADR-0014）：全局当前选择，微信路产物入库时快照它；
     // URL 下载路在收下时快照（downloadBatch 的参数），后改不影响在飞与排队。
     void setFormatSelection(const FormatSelection &format);
+    // 音频输出格式（v0.3 票 06）：全局当前选择，微信路音频产物入库时快照它；
+    // URL 下载路认条目上的派发承诺（requestedAudioFormat），承诺缺席时退到这份全局值。
+    // 与视频格式选择互不覆盖（类型来回切各自记住）。
+    void setAudioFormat(AudioFormat format);
     // 格式盒子可用性：ffmpeg 缺失时不可用 + 原因短语（照 TierSupport 先例）。
-    // 类型=音频那条原因由界面层叠（会话才知道当前类型），这里只管 ffmpeg。
+    // v0.3 票 06 起音频也参与转换，可用性只问 ffmpeg，不再按类型叠原因。
     TierSupport formatSupport() const;
 
     // 字幕嵌入开关（v0.3 票 05）：全局，持久化由 AppSession 做。开着且有外挂字幕、
@@ -227,6 +231,12 @@ private:
                      int runId,
                      const FormatSelection &format,
                      const QStringList &subtitleFiles = {});
+    // 进转换队列的统一接缝（票 22/06）：记账 + 排队通知（含直投载体行镜像）+ 入队。
+    void queueConversion(const ConversionJob &job,
+                         const MediaEntry &entry,
+                         const Provenance &provenance,
+                         int runId,
+                         const QStringList &subtitleFiles);
     void ingestArtifact(const MediaEntry &entry,
                         const QString &stagedFilePath,
                         const Provenance &provenance,
@@ -259,6 +269,8 @@ private:
     MediaTranscoder m_transcoderOwned;
     MediaTranscoder *m_transcoder;
     FormatSelection m_format;
+    // 音频输出格式的全局当前选择（v0.3 票 06）：微信路快照它，URL 路承诺缺席时退到它。
+    AudioFormat m_audioFormat = AudioFormat::Keep;
     bool m_embedSubtitles = false;
     QHash<QString, PendingArtifact> m_pendingConversions;
     QHash<int, PendingRun> m_pendingRuns;

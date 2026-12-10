@@ -45,6 +45,8 @@ const QLatin1StringView kKeyTierQuality{"tier/quality"};
 // 选择本身即默认（设置窗不另设入口，ADR-0014）。
 const QLatin1StringView kKeyFormatContainer{"format/container"};
 const QLatin1StringView kKeyFormatCodec{"format/codec"};
+// 音频格式（v0.3 票 06）：独立键，与视频格式互不覆盖（类型来回切各自记住）。存名字不存下标。
+const QLatin1StringView kKeyAudioFormat{"download/audioFormat"};
 const QLatin1StringView kKeyProvisioningDeclined{"provisioning/declined"};
 // 工具条上「智能模式」那颗开关（票 16；v0.3 票 03）。是偏好不是会话状态，所以持久化。
 const QLatin1StringView kKeySmartMode{"download/smartMode"};
@@ -887,6 +889,8 @@ bool AppSession::downloadSelected()
         request.entry.pinTierFormats = pinFormatsFor(request.entry);
         // 字幕勾选在派发点落成这一条点名的语言（票 05）：重试认领走时记下的那份。
         request.entry.requestedSubtitles = subtitleRequestsFor(request.entry);
+        // 音频格式承诺同理（票 06）：类型=音频或条目本身是音频时 engaged，视频路 nullopt。
+        request.entry.requestedAudioFormat = audioFormatFor(request.entry);
     }
 
     const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
@@ -910,6 +914,7 @@ bool AppSession::downloadBatchRow(int row)
     MediaEntry dispatched = *entry;
     dispatched.pinTierFormats = pinFormatsFor(dispatched);
     dispatched.requestedSubtitles = subtitleRequestsFor(dispatched);
+    dispatched.requestedAudioFormat = audioFormatFor(dispatched);
     if (!m_service.download(dispatched, m_tier, m_batchModel.backendChoiceAt(row), m_format))
         return false;
 
@@ -1121,6 +1126,15 @@ QStringList AppSession::subtitleRequestsFor(const MediaEntry &entry) const
     return subtitleRequestsForSelection(m_subtitleSelection, entry);
 }
 
+std::optional<AudioFormat> AppSession::audioFormatFor(const MediaEntry &entry) const
+{
+    // 类型=音频（整批按音频下）或条目本身是音频（混批里的音频条目）→ 这次下载是音频，
+    // 承诺当前工具条音频格式选择；否则视频路（nullopt）。
+    if (m_tier.mediaType == MediaType::Audio || entry.mediaType == MediaType::Audio)
+        return m_audioFormat;
+    return std::nullopt;
+}
+
 void AppSession::setMediaType(int index)
 {
     const auto mediaType = mediaTypeAt(index);
@@ -1137,7 +1151,9 @@ void AppSession::setMediaType(int index)
     emit qualityDetailsChanged();
     // 字幕盒的显隐判据含类型（票 05：音频整体缺席），visible 绑的是这一个通知。
     emit subtitleSelectionChanged();
-    // 类型切到音频时格式盒子要灰掉（票 22：音频不参与转换），切回视频再亮回来。
+    // 格式盒的菜单形状与盒面摘要含类型（票 06：音频换单级菜单），搭 formatChanged 一起换。
+    emit formatChanged();
+    // 格式盒可用性跟着刷（票 22 起只问 ffmpeg；类型切换不再改变亮灰，但重算一次无妨）。
     refreshFormatSupport();
 }
 
@@ -1178,6 +1194,9 @@ int AppSession::formatCodecIndex() const
 
 QString AppSession::formatSummary() const
 {
+    // 类型=音频时盒面显当前音频格式（单级菜单），否则显视频封装摘要。
+    if (m_tier.mediaType == MediaType::Audio)
+        return audioFormatSummary(m_audioFormat);
     return octograb::formatSummary(m_format);
 }
 
@@ -1189,6 +1208,21 @@ bool AppSession::formatEnabled() const
 QString AppSession::formatReason() const
 {
     return m_formatReason;
+}
+
+QStringList AppSession::formatAudioLabels() const
+{
+    return audioFormatLabels();
+}
+
+int AppSession::formatAudioIndex() const
+{
+    return audioFormatIndexFor(m_audioFormat);
+}
+
+bool AppSession::formatAudioMode() const
+{
+    return m_tier.mediaType == MediaType::Audio;
 }
 
 void AppSession::setFormatContainer(int index)
@@ -1220,16 +1254,27 @@ void AppSession::setFormatCodec(int index)
     emit formatChanged();
 }
 
+void AppSession::setFormatAudio(int index)
+{
+    const auto format = audioFormatAt(index);
+    if (!format || m_audioFormat == *format)
+        return;
+    // 灰掉的盒子不收（与视频格式同一条理由：键盘那一路仍可能递上来）。
+    if (!formatEnabled())
+        return;
+
+    m_audioFormat = *format;
+    storeValue(QString::fromLatin1(kKeyAudioFormat), audioFormatName(*format));
+    m_service.setAudioFormat(m_audioFormat);
+    emit formatChanged();
+}
+
 void AppSession::refreshFormatSupport()
 {
-    // 两条原因叠在一起：类型=音频优先（那是用户自己的选择，比缺 ffmpeg 更直接），
-    // 否则问服务层 ffmpeg 在不在。缓存比对过再发通知（照档位原因列表的先例：
-    // 批量下载期间每入库一条都会触发重算，次次发通知会让盒子白白重建）。
-    QString reason;
-    if (m_tier.mediaType == MediaType::Audio)
-        reason = QStringLiteral("音频不参与转换");
-    else
-        reason = m_service.formatSupport().reason;
+    // 可用性只问服务层 ffmpeg 在不在（v0.3 票 06 起音频也参与转换，「类型=音频」那条
+    // 灰掉原因退役）。缓存比对过再发通知（照档位原因列表的先例：批量下载期间每入库一条
+    // 都会触发重算，次次发通知会让盒子白白重建）。
+    const QString reason = m_service.formatSupport().reason;
     if (reason == m_formatReason)
         return;
     m_formatReason = reason;
@@ -1793,6 +1838,12 @@ void AppSession::loadPersistedSettings()
         m_format.codec = *codec;
     m_service.setFormatSelection(m_format);
 
+    // 音频格式（v0.3 票 06）：认不出的名字不猜，留在内置默认（保持原样）上。
+    if (const auto audioFormat = audioFormatForName(
+            settings.value(QString::fromLatin1(kKeyAudioFormat)).toString()))
+        m_audioFormat = *audioFormat;
+    m_service.setAudioFormat(m_audioFormat);
+
     // 字幕（票 05）：预设认不出的名字不猜，留在「不下载」；嵌入开关默认关。
     if (const auto preset = ytdlp::subtitlePresetForName(
             settings.value(QString::fromLatin1(kKeySubtitlePreset)).toString()))
@@ -1843,6 +1894,7 @@ void AppSession::refreshTierSupport()
     // 一个能用的都没有时保持原样：那批链接本来就下不了，灰态与原因已经在下拉里了。
     QStringList movedLabels;
     QStringList movedReasons;
+    const MediaType typeBefore = m_tier.mediaType;
 
     if (const TierSupport support = m_service.mediaTypeSupport(m_tier.mediaType);
         !support.supported) {
@@ -1875,6 +1927,9 @@ void AppSession::refreshTierSupport()
     emit tierChanged();
     // 被改的可能含类型：字幕盒显隐判据跟着重算（票 05）。
     emit subtitleSelectionChanged();
+    // 类型被可用性改掉时格式盒菜单形状与摘要也跟着换（票 06）。
+    if (m_tier.mediaType != typeBefore)
+        emit formatChanged();
 
     // 已经挂着一句失败提示时不盖掉它：那句是 danger、要用户动手，比这句确认要紧；
     // 灰掉的下拉项自己带着原因，这一句不说也不会没人解释。
@@ -1895,6 +1950,8 @@ void AppSession::adoptDefaultTier()
     emit tierChanged();
     // 默认的类型可能与当前不同：字幕盒显隐判据跟着重算（票 05）。
     emit subtitleSelectionChanged();
+    // 格式盒菜单形状与摘要含类型（票 06）。
+    emit formatChanged();
     // 刚设的默认可能正是当前这批链接兑现不了的（默认设成音频，而列表里还是抖音那批）：
     // 就地按可用性收一遍，工具条上不会留着一个点了没反应的档。
     refreshTierSupport();
@@ -1916,6 +1973,8 @@ void AppSession::maybeSmartModeDownload()
             m_tier.mediaType == MediaType::Video
                 ? ytdlp::subtitleRequestForPreset(m_subtitlePreset, request.entry)
                 : QStringList{};
+        // 直下继承工具条音频格式预设（票 06 定案 8③）。
+        request.entry.requestedAudioFormat = audioFormatFor(request.entry);
     }
 
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
@@ -1984,9 +2043,11 @@ void AppSession::takeEntries(const QList<DownloadRequest> &accepted)
             if (!alreadyTaken) {
                 // 派发时认下的钉死承诺随领走行记住（票 04）：重试认它，不事后反推。
                 // 字幕点名同理（票 05）：重试继承派发时的选择。
+                // 音频格式承诺同理（票 06）：重试继承派发时的音频格式。
                 RoutedEntry taken = routed;
                 taken.entry.pinTierFormats = request.entry.pinTierFormats;
                 taken.entry.requestedSubtitles = request.entry.requestedSubtitles;
+                taken.entry.requestedAudioFormat = request.entry.requestedAudioFormat;
                 m_taken.append(taken);
             }
             break;

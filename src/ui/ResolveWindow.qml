@@ -145,10 +145,14 @@ Window {
                     codecLabels: session.formatCodecLabels
                     containerIndex: session.formatContainerIndex
                     codecIndex: session.formatCodecIndex
+                    audioMode: session.formatAudioMode
+                    audioLabels: session.formatAudioLabels
+                    audioIndex: session.formatAudioIndex
                     summary: session.formatSummary
                     disabledReason: session.formatEnabled ? "" : session.formatReason
                     onContainerChosen: function (index) { session.setFormatContainer(index) }
                     onCodecChosen: function (index) { session.setFormatCodec(index) }
+                    onAudioChosen: function (index) { session.setFormatAudio(index) }
                 }
 
                 // 字幕下拉（v0.3 票 05）：候选 = 待挑条目人工字幕的并集，整批无字幕

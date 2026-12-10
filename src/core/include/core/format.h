@@ -119,4 +119,70 @@ inline QString codecProbeName(VideoCodec codec)
     return {};
 }
 
+// 音频输出格式（v0.3 票 06）。Keep = 保持原样：源封装原样入库，与现状行为零变化。
+// 只做 MP3/M4A/OGG 三选（对齐 4KVD+ 的 Extract Audio）；OGG 装 Vorbis（定案 5）。
+enum class AudioFormat {
+    Keep,
+    Mp3,
+    M4a,
+    Ogg,
+};
+
+inline QString audioFormatName(AudioFormat format)
+{
+    switch (format) {
+    case AudioFormat::Keep:
+        return QStringLiteral("keep");
+    case AudioFormat::Mp3:
+        return QStringLiteral("mp3");
+    case AudioFormat::M4a:
+        return QStringLiteral("m4a");
+    case AudioFormat::Ogg:
+        return QStringLiteral("ogg");
+    }
+    return {};
+}
+
+inline std::optional<AudioFormat> audioFormatForName(const QString &name)
+{
+    for (const AudioFormat format :
+         {AudioFormat::Keep, AudioFormat::Mp3, AudioFormat::M4a, AudioFormat::Ogg}) {
+        if (audioFormatName(format) == name)
+            return format;
+    }
+    return std::nullopt;
+}
+
+// 目标音频封装的文件扩展名（转换产物必须带对扩展名，入库按它搬）。
+inline QString audioFormatSuffix(AudioFormat format)
+{
+    switch (format) {
+    case AudioFormat::Mp3:
+        return QStringLiteral("mp3");
+    case AudioFormat::M4a:
+        return QStringLiteral("m4a");
+    case AudioFormat::Ogg:
+        return QStringLiteral("ogg");
+    case AudioFormat::Keep:
+        break;
+    }
+    return {};
+}
+
+// 目标音频编码在 ffprobe 里的名字：M4A 装 AAC、OGG 装 Vorbis（定案 5/6）。
+inline QString audioCodecProbeName(AudioFormat format)
+{
+    switch (format) {
+    case AudioFormat::Mp3:
+        return QStringLiteral("mp3");
+    case AudioFormat::M4a:
+        return QStringLiteral("aac");
+    case AudioFormat::Ogg:
+        return QStringLiteral("vorbis");
+    case AudioFormat::Keep:
+        break;
+    }
+    return {};
+}
+
 } // namespace octograb

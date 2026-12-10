@@ -1579,6 +1579,63 @@ TestCase {
         }
     }
 
+    // v0.3 票 06 的样张：音频格式下拉两态（保持原样 / 已选 MP3，单级四项菜单）。
+    // 音频菜单弹出层单独抓整窗（它挂在 Overlay 上）。
+    Column {
+        id: v03ticket06Demos
+        x: -5600
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: ticket06AudioRestRow.implicitWidth + Theme.space4 * 2
+            height: ticket06AudioRestRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: ticket06AudioRestRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    id: ticket06AudioRestDemo
+                    audioMode: true
+                    audioLabels: ["保持原样", "MP3", "M4A", "OGG"]
+                    audioIndex: 0
+                    summary: "保持原样"
+                }
+            }
+        }
+
+        Strip {
+            width: ticket06AudioSelectedRow.implicitWidth + Theme.space4 * 2
+            height: ticket06AudioSelectedRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: ticket06AudioSelectedRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    id: ticket06AudioSelectedDemo
+                    audioMode: true
+                    audioLabels: ["保持原样", "MP3", "M4A", "OGG"]
+                    audioIndex: 1
+                    summary: "MP3"
+                }
+            }
+        }
+    }
+
     Column {
         id: ticket02Demos
         x: -5000
@@ -1848,6 +1905,15 @@ TestCase {
             ticket05SubtitlePopupDemo.popup.close()
             wait(300)
 
+            // v0.3 票 06：音频格式下拉两态与单级菜单弹出层整窗。
+            grabItem(v03ticket06Demos, "v03ticket06-audio-formats-" + schemes[s].name + ".png")
+            ticket06AudioRestDemo.menu.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem,
+                     "v03ticket06-audio-menu-" + schemes[s].name + ".png")
+            ticket06AudioRestDemo.menu.close()
+            wait(300)
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1867,7 +1933,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 58  // 每主题二十九张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 62  // 每主题三十一张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
@@ -1875,7 +1941,7 @@ TestCase {
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
                            // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层、
-                           // v0.3 票 05 字幕下拉两形与多选弹层
+                           // v0.3 票 05 字幕下拉两形与多选弹层、v0.3 票 06 音频格式两态与单级菜单
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

@@ -404,6 +404,11 @@ void ApplicationService::setFormatSelection(const FormatSelection &format)
     m_format = format;
 }
 
+void ApplicationService::setAudioFormat(AudioFormat format)
+{
+    m_audioFormat = format;
+}
+
 void ApplicationService::setEmbedSubtitles(bool embed)
 {
     m_embedSubtitles = embed;
@@ -474,8 +479,35 @@ void ApplicationService::beginIngest(const MediaEntry &entry,
                                      const FormatSelection &format,
                                      const QStringList &subtitleFiles)
 {
-    // 要转换的只有「视频 + 选了目标封装 + ffmpeg 在」这一种组合（票 22，ADR-0014）。
-    // 音频不参与；保持原样不动；ffmpeg 缺失走失败路——原文件照常入库 + notice，
+    // 音频产物（v0.3 票 06）：派发承诺 engaged（类型=音频下载，或条目本身是音频）即音频路，
+    // 视频格式选择对它不生效。格式取承诺、承诺缺席退全局（微信路没有派发那一刻）。
+    // 保持原样直接入库；选了目标格式走票 22 队列（缺 ffmpeg / 失败保留原文件 + notice）。
+    const bool audioProduct =
+        entry.requestedAudioFormat.has_value() || entry.mediaType == MediaType::Audio;
+    if (audioProduct) {
+        const AudioFormat audioFormat = entry.requestedAudioFormat.value_or(m_audioFormat);
+        if (audioFormat != AudioFormat::Keep) {
+            if (m_transcoder->hasFfmpeg()) {
+                queueConversion(ConversionJob{stagedFilePath,
+                                              entry.platform,
+                                              entry.contentId,
+                                              FormatSelection{},
+                                              QStringList{},
+                                              audioFormat},
+                                entry,
+                                provenance,
+                                runId,
+                                subtitleFiles);
+                return;
+            }
+            emit conversionFailed(true);
+        }
+        ingestArtifact(entry, stagedFilePath, provenance, runId, subtitleFiles);
+        return;
+    }
+
+    // 视频路（票 22，ADR-0014）：要转换的只有「选了目标封装 + ffmpeg 在」这一种组合。
+    // 保持原样不动；ffmpeg 缺失走失败路——原文件照常入库 + notice，
     // 下载本身是成功的，不能因为转换不了把整条下载标成失败态。
     // 票 05：嵌入开关开着 + 有字幕 + 最终封装收得下（MP4/MKV）时，保持原样也进队列
     // （mux 必须起 ffmpeg）；收不下的容器静默缺席——能力缺席不是失败，不发 notice。
@@ -487,26 +519,37 @@ void ApplicationService::beginIngest(const MediaEntry &entry,
             : containerFormatForName(QFileInfo(stagedFilePath).suffix().toLower())
                   .value_or(ContainerFormat::Keep);
     const bool embedThisTime = wantsEmbed && containerAcceptsSrt(finalContainer);
-    if (entry.mediaType == MediaType::Video && (convertsAnything(format) || embedThisTime)) {
+    if (convertsAnything(format) || embedThisTime) {
         if (m_transcoder->hasFfmpeg()) {
-            m_pendingConversions.insert(stagedFilePath,
-                                        PendingArtifact{entry, provenance, runId, subtitleFiles});
-            emit conversionQueued(entry.platform, entry.contentId);
-            // 直投载体行镜像（与进度同一条理由）：排队态也要落在唯一可见的那行上。
-            const PendingRun run = m_pendingRuns.value(runId);
-            if (run.carrierRow
-                && (run.platform != entry.platform || run.contentId != entry.contentId))
-                emit conversionQueued(run.platform, run.contentId);
-            m_transcoder->enqueue(ConversionJob{stagedFilePath,
-                                                entry.platform,
-                                                entry.contentId,
-                                                format,
-                                                embedThisTime ? subtitleFiles : QStringList{}});
+            queueConversion(ConversionJob{stagedFilePath,
+                                          entry.platform,
+                                          entry.contentId,
+                                          format,
+                                          embedThisTime ? subtitleFiles : QStringList{}},
+                            entry,
+                            provenance,
+                            runId,
+                            subtitleFiles);
             return;
         }
         emit conversionFailed(true);
     }
     ingestArtifact(entry, stagedFilePath, provenance, runId, subtitleFiles);
+}
+
+void ApplicationService::queueConversion(const ConversionJob &job,
+                                         const MediaEntry &entry,
+                                         const Provenance &provenance,
+                                         int runId,
+                                         const QStringList &subtitleFiles)
+{
+    m_pendingConversions.insert(job.inputPath, PendingArtifact{entry, provenance, runId, subtitleFiles});
+    emit conversionQueued(entry.platform, entry.contentId);
+    // 直投载体行镜像（与进度同一条理由）：排队态也要落在唯一可见的那行上。
+    const PendingRun run = m_pendingRuns.value(runId);
+    if (run.carrierRow && (run.platform != entry.platform || run.contentId != entry.contentId))
+        emit conversionQueued(run.platform, run.contentId);
+    m_transcoder->enqueue(job);
 }
 
 void ApplicationService::ingestArtifact(const MediaEntry &entry,

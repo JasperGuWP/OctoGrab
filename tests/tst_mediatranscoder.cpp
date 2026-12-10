@@ -46,6 +46,14 @@ private slots:
     void subtitleTagsOffsetBySourceSubtitleTracks();
     void probeCountsSourceSubtitleStreams();
     void embedOnlyJobRemuxesIntoTheSourceContainer();
+    // v0.3 票 06：音频输出格式（MP3/M4A/OGG）。
+    void audioFormatNamesRoundTrip();
+    void audioModeMatrix();
+    void audioRemuxCommandDropsVideoAndCopiesAudio();
+    void audioTranscodeRecipesPerFormat();
+    void parseProbeMapsCommaContainerNames();
+    void audioJobTranscodesThroughTheRealQueue();
+    void audioJobUntouchedNeverStartsFfmpeg();
 
 private:
     // 假 ffmpeg/ffprobe 夹具：临时目录里拷两个名字，输入文件与日志/闸门路径都备齐。
@@ -99,6 +107,18 @@ private:
                    "{\"codec_type\":\"audio\",\"codec_name\":\"aac\"}";
         return "{" + streams + "],\"format\":{\"duration\":\"10.0\",\"format_name\":\""
                + formatName + "\"}}";
+    }
+    // 纯音频探针：只有一条音频流（无视频），封装名照 ffprobe 的真实报法。
+    static QByteArray audioProbeJson(const QByteArray &audioCodec, const QByteArray &formatName)
+    {
+        return "{\"streams\":[{\"codec_type\":\"audio\",\"codec_name\":\"" + audioCodec
+               + "\"}],\"format\":{\"duration\":\"10.0\",\"format_name\":\"" + formatName + "\"}}";
+    }
+    static ConversionJob audioJob(const QString &input, AudioFormat format)
+    {
+        ConversionJob j{input, QStringLiteral("youtube"), QStringLiteral("id"), FormatSelection{}};
+        j.audioFormat = format;
+        return j;
     }
 };
 
@@ -599,6 +619,178 @@ void TstMediaTranscoder::embedOnlyJobRemuxesIntoTheSourceContainer()
     QCOMPARE(finished.at(0).at(2).toBool(), true);
     QCOMPARE(finished.at(0).at(1).toString(), input + QStringLiteral(".conv.mp4"));
     QVERIFY(bin.readLog().contains(QStringLiteral("-c:s mov_text")));
+}
+
+// ---- v0.3 票 06：音频输出格式 ----
+
+void TstMediaTranscoder::audioFormatNamesRoundTrip()
+{
+    for (const AudioFormat format :
+         {AudioFormat::Keep, AudioFormat::Mp3, AudioFormat::M4a, AudioFormat::Ogg}) {
+        QCOMPARE(audioFormatForName(audioFormatName(format)), format);
+    }
+    QVERIFY(!audioFormatForName(QStringLiteral("wav")).has_value());
+    QCOMPARE(audioFormatSuffix(AudioFormat::Mp3), QStringLiteral("mp3"));
+    QCOMPARE(audioFormatSuffix(AudioFormat::M4a), QStringLiteral("m4a"));
+    QCOMPARE(audioFormatSuffix(AudioFormat::Ogg), QStringLiteral("ogg"));
+    QCOMPARE(audioFormatSuffix(AudioFormat::Keep), QString());
+    QCOMPARE(audioCodecProbeName(AudioFormat::Mp3), QStringLiteral("mp3"));
+    QCOMPARE(audioCodecProbeName(AudioFormat::M4a), QStringLiteral("aac"));
+    QCOMPARE(audioCodecProbeName(AudioFormat::Ogg), QStringLiteral("vorbis"));
+}
+
+void TstMediaTranscoder::audioModeMatrix()
+{
+    // 保持原样：什么都不动。
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("opus"), QStringLiteral("webm"),
+                                           AudioFormat::Keep),
+             ConversionMode::Untouched);
+    // 源编码=目标编码且容器装得下 → 不动（避免有损→有损二次损失）。
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("aac"), QStringLiteral("m4a"),
+                                           AudioFormat::M4a),
+             ConversionMode::Untouched);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("mp3"), QStringLiteral("mp3"),
+                                           AudioFormat::Mp3),
+             ConversionMode::Untouched);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("vorbis"), QStringLiteral("ogg"),
+                                           AudioFormat::Ogg),
+             ConversionMode::Untouched);
+    // 编码已符、封装不符 → 仅换壳（流复制）。
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("aac"), QStringLiteral("mp4"),
+                                           AudioFormat::M4a),
+             ConversionMode::Remux);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("mp3"), QStringLiteral("mkv"),
+                                           AudioFormat::Mp3),
+             ConversionMode::Remux);
+    // 编码不同 → 真转码。Opus→Vorbis 是二次有损（定案 5 如实接受）。
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("opus"), QStringLiteral("webm"),
+                                           AudioFormat::Ogg),
+             ConversionMode::Transcode);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("opus"), QStringLiteral("webm"),
+                                           AudioFormat::M4a),
+             ConversionMode::Transcode);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("vorbis"), QStringLiteral("ogg"),
+                                           AudioFormat::Mp3),
+             ConversionMode::Transcode);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("aac"), QStringLiteral("m4a"),
+                                           AudioFormat::Mp3),
+             ConversionMode::Transcode);
+    // OGG 装 Vorbis：opus 源不算编码已符。
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("opus"), QStringLiteral("ogg"),
+                                           AudioFormat::Ogg),
+             ConversionMode::Transcode);
+    // 探针失败（源编码空串）→ 保守转码；封装未知但编码已符 → 换壳。
+    QCOMPARE(MediaTranscoder::audioModeFor(QString(), QStringLiteral("m4a"), AudioFormat::M4a),
+             ConversionMode::Transcode);
+    QCOMPARE(MediaTranscoder::audioModeFor(QStringLiteral("aac"), QString(), AudioFormat::M4a),
+             ConversionMode::Remux);
+}
+
+void TstMediaTranscoder::audioRemuxCommandDropsVideoAndCopiesAudio()
+{
+    const QStringList args =
+        MediaTranscoder::audioRemuxArguments(QStringLiteral("in.mp4"), QStringLiteral("out.m4a"));
+    QCOMPARE(args.first(), QStringLiteral("-nostdin"));
+    QVERIFY(args.contains(QStringLiteral("-vn")));
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("copy"));
+    QCOMPARE(args.at(args.indexOf(QStringLiteral("-progress")) + 1), QStringLiteral("pipe:1"));
+    QCOMPARE(args.last(), QStringLiteral("out.m4a"));
+    QVERIFY(args.indexOf(QStringLiteral("in.mp4")) >= 0);
+}
+
+void TstMediaTranscoder::audioTranscodeRecipesPerFormat()
+{
+    // MP3 = LAME VBR V0；M4A = AAC 192k；OGG = Vorbis q6（定案 6，单档固定值）。
+    const QStringList mp3 = MediaTranscoder::audioTranscodeArguments(
+        QStringLiteral("in.webm"), QStringLiteral("out.mp3"), AudioFormat::Mp3);
+    QVERIFY(mp3.contains(QStringLiteral("-vn")));
+    QCOMPARE(mp3.at(mp3.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("libmp3lame"));
+    QCOMPARE(mp3.at(mp3.indexOf(QStringLiteral("-q:a")) + 1), QStringLiteral("0"));
+    QVERIFY(!mp3.contains(QStringLiteral("-b:a")));
+    QCOMPARE(mp3.at(mp3.indexOf(QStringLiteral("-progress")) + 1), QStringLiteral("pipe:1"));
+    QCOMPARE(mp3.last(), QStringLiteral("out.mp3"));
+
+    const QStringList m4a = MediaTranscoder::audioTranscodeArguments(
+        QStringLiteral("in.webm"), QStringLiteral("out.m4a"), AudioFormat::M4a);
+    QCOMPARE(m4a.at(m4a.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("aac"));
+    QCOMPARE(m4a.at(m4a.indexOf(QStringLiteral("-b:a")) + 1), QStringLiteral("192k"));
+    QVERIFY(m4a.contains(QStringLiteral("-vn")));
+
+    const QStringList ogg = MediaTranscoder::audioTranscodeArguments(
+        QStringLiteral("in.webm"), QStringLiteral("out.ogg"), AudioFormat::Ogg);
+    QCOMPARE(ogg.at(ogg.indexOf(QStringLiteral("-c:a")) + 1), QStringLiteral("libvorbis"));
+    QCOMPARE(ogg.at(ogg.indexOf(QStringLiteral("-q:a")) + 1), QStringLiteral("6"));
+    QVERIFY(ogg.contains(QStringLiteral("-vn")));
+}
+
+void TstMediaTranscoder::parseProbeMapsCommaContainerNames()
+{
+    // ffprobe 对 mp4/m4a 家族报逗号列表；matroska 与 webm 也常并列。要认得出来。
+    QCOMPARE(MediaTranscoder::parseProbe(audioProbeJson("aac", "mov,mp4,m4a,3gp,3g2,mj2"))
+                 .containerSuffix,
+             QStringLiteral("mp4"));
+    QCOMPARE(MediaTranscoder::parseProbe(audioProbeJson("opus", "matroska,webm")).containerSuffix,
+             QStringLiteral("mkv"));
+    QCOMPARE(MediaTranscoder::parseProbe(audioProbeJson("opus", "webm")).containerSuffix,
+             QStringLiteral("webm"));
+    QCOMPARE(MediaTranscoder::parseProbe(audioProbeJson("mp3", "mp3")).containerSuffix,
+             QStringLiteral("mp3"));
+    QCOMPARE(MediaTranscoder::parseProbe(audioProbeJson("vorbis", "ogg")).containerSuffix,
+             QStringLiteral("ogg"));
+    // 纯音频：没有视频流，videoCodec 空。
+    const MediaTranscoder::ProbeInfo info =
+        MediaTranscoder::parseProbe(audioProbeJson("aac", "mov,mp4,m4a,3gp,3g2,mj2"));
+    QCOMPARE(info.audioCodec, QStringLiteral("aac"));
+    QVERIFY(info.videoCodec.isEmpty());
+}
+
+void TstMediaTranscoder::audioJobTranscodesThroughTheRealQueue()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    setProbeJson(audioProbeJson("opus", "matroska,webm"));
+    const QString input = bin.plant(QStringLiteral("song.webm"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    QSignalSpy progressed(&transcoder, &MediaTranscoder::progressed);
+    transcoder.enqueue(audioJob(input, AudioFormat::Mp3));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), true);
+    const QString output = input + QStringLiteral(".conv.mp3");
+    QCOMPARE(finished.at(0).at(1).toString(), output);
+    QVERIFY(QFileInfo::exists(output));
+    QVERIFY(!QFileInfo::exists(input));
+    const QString log = bin.readLog();
+    QVERIFY(log.contains(QStringLiteral("-vn")));
+    QVERIFY(log.contains(QStringLiteral("-c:a libmp3lame")));
+    QVERIFY(log.contains(QStringLiteral("-q:a 0")));
+    bool sawHalf = false;
+    for (const QList<QVariant> &call : progressed)
+        sawHalf |= call.at(2).toInt() == 50;
+    QVERIFY(sawHalf);
+}
+
+void TstMediaTranscoder::audioJobUntouchedNeverStartsFfmpeg()
+{
+    FakeBin bin;
+    qputenv("OCTOGRAB_FAKEFFMPEG_MODE", "copy");
+    qputenv("OCTOGRAB_FAKEFFMPEG_LOG", bin.logPath().toUtf8());
+    // m4a 文件探针报 mp4 家族逗号列表：按扩展名认出 m4a，源 aac=目标 aac → 不动。
+    setProbeJson(audioProbeJson("aac", "mov,mp4,m4a,3gp,3g2,mj2"));
+    const QString input = bin.plant(QStringLiteral("song.m4a"));
+
+    MediaTranscoder transcoder;
+    QVERIFY(transcoder.setFfmpegPath(bin.ffmpegPath()));
+    QSignalSpy finished(&transcoder, &MediaTranscoder::finished);
+    transcoder.enqueue(audioJob(input, AudioFormat::M4a));
+    QTRY_COMPARE(finished.size(), 1);
+    QCOMPARE(finished.at(0).at(2).toBool(), true);
+    QCOMPARE(finished.at(0).at(1).toString(), input);
+    QVERIFY(QFileInfo::exists(input));
+    QVERIFY(!QFileInfo::exists(bin.logPath()));
 }
 
 QTEST_GUILESS_MAIN(TstMediaTranscoder)

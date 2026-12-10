@@ -30,6 +30,19 @@ constexpr std::array kCodecChoices{
     CodecChoice{u"H.265", VideoCodec::H265},
 };
 
+struct AudioChoice {
+    QStringView label;
+    AudioFormat value;
+};
+
+// 顺序就是音频菜单里的顺序（v0.3 票 06 定案 1：保持原样 / MP3 / M4A / OGG）。
+constexpr std::array kAudioChoices{
+    AudioChoice{u"保持原样", AudioFormat::Keep},
+    AudioChoice{u"MP3", AudioFormat::Mp3},
+    AudioChoice{u"M4A", AudioFormat::M4a},
+    AudioChoice{u"OGG", AudioFormat::Ogg},
+};
+
 template <typename Choices>
 QStringList labelsOf(const Choices &choices)
 {
@@ -98,6 +111,35 @@ QString containerFormatLabel(ContainerFormat container)
 QString formatSummary(const FormatSelection &format)
 {
     return containerFormatLabel(format.container);
+}
+
+QStringList audioFormatLabels()
+{
+    return labelsOf(kAudioChoices);
+}
+
+std::optional<AudioFormat> audioFormatAt(int index)
+{
+    const auto position = static_cast<std::size_t>(index);
+    if (index < 0 || position >= kAudioChoices.size())
+        return std::nullopt;
+    return kAudioChoices[position].value;
+}
+
+int audioFormatIndexFor(AudioFormat format)
+{
+    return indexOf(kAudioChoices, format);
+}
+
+QString audioFormatLabel(AudioFormat format)
+{
+    const int index = audioFormatIndexFor(format);
+    return index < 0 ? QString() : kAudioChoices[static_cast<std::size_t>(index)].label.toString();
+}
+
+QString audioFormatSummary(AudioFormat format)
+{
+    return audioFormatLabel(format);
 }
 
 } // namespace octograb

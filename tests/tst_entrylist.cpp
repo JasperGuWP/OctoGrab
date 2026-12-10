@@ -208,6 +208,7 @@ private slots:
     void conversionOnALibraryRowIsIgnored();
     void ingestClearsTheConvertingState();
     void formatLabelsIndicesAndSummaryAgree();
+    void audioFormatLabelsIndicesAndSummaryAgree();
 
     // v0.3 票 01：帧率数值列与段内排序（非库行在前的分区不变，票 18）。
     void fpsTextRoleFormatsWholeFrames();
@@ -1909,6 +1910,27 @@ void TstEntryList::formatLabelsIndicesAndSummaryAgree()
              QStringLiteral("MP4"));
     QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mkv, VideoCodec::Source}),
              QStringLiteral("MKV"));
+}
+
+// v0.3 票 06：音频格式四项（保持原样 / MP3 / M4A / OGG），同一张表双向走。
+void TstEntryList::audioFormatLabelsIndicesAndSummaryAgree()
+{
+    const QStringList labels = audioFormatLabels();
+    QCOMPARE(labels.size(), 4);
+    QCOMPARE(labels.at(0), QStringLiteral("保持原样"));
+    QCOMPARE(labels.at(1), QStringLiteral("MP3"));
+    QCOMPARE(labels.at(2), QStringLiteral("M4A"));
+    QCOMPARE(labels.at(3), QStringLiteral("OGG"));
+    for (int index = 0; index < labels.size(); ++index) {
+        const auto format = audioFormatAt(index);
+        QVERIFY(format.has_value());
+        QCOMPARE(audioFormatIndexFor(*format), index);
+        QCOMPARE(audioFormatLabel(*format), labels.at(index));
+        QCOMPARE(audioFormatSummary(*format), labels.at(index));
+    }
+    QVERIFY(!audioFormatAt(4).has_value());
+    QVERIFY(!audioFormatAt(-1).has_value());
+    QCOMPARE(audioFormatIndexFor(AudioFormat::Keep), 0);
 }
 
 // ---- v0.3 票 01：帧率数值列与段内排序 ----

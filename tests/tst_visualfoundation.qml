@@ -80,6 +80,11 @@ TestCase {
         target: formatSelect
         signalName: "containerChosen"
     }
+    SignalSpy {
+        id: audioChoiceSpy
+        target: formatSelect
+        signalName: "audioChosen"
+    }
 
     // 转换两态的行（票 22）：等待转换 / 转换中 x% / 转换中…（探不到时长）。
     EntryRow {
@@ -1046,6 +1051,12 @@ TestCase {
     // 单条测试中途失败也不把灰掉态/开着的菜单留给下一条（连锁红）。
     function cleanup() {
         formatSelect.disabledReason = ""
+        formatSelect.audioMode = false
+        formatSelect.audioIndex = 0
+        formatSelect.audioLabels = []
+        formatSelect.containerIndex = 0
+        formatSelect.codecIndex = 0
+        formatSelect.summary = "保持原样"
         formatSelect.menu.close()
         submenuHost.close()
         comboBox.inline = false
@@ -1168,13 +1179,50 @@ TestCase {
     // 灰掉盒子的原因 tooltip：文案与灰掉语义机器验；悬停送达那半留真窗口真鼠标
     // （本环境合成 hover 不送达活跃窗口以外的窗口，样张页「hover 未送达」警告同因）。
     function test_format_select_disabled_tooltip_shows_reason() {
-        formatSelect.disabledReason = "音频不参与转换"
+        formatSelect.disabledReason = "缺少 ffmpeg"
         tryVerify(function () { return !formatSelect.interactive })
         verify(formatSelect.enabled, "盒子保持 enabled，悬停与 tooltip 才活得下来")
-        compare(formatSelect.hintTooltip.text, "音频不参与转换")
+        compare(formatSelect.hintTooltip.text, "缺少 ffmpeg")
         formatSelect.disabledReason = ""
         tryVerify(function () { return formatSelect.interactive })
         compare(formatSelect.hintTooltip.text, "点击打开格式菜单")
+    }
+
+    // v0.3 票 06：类型=音频时同一颗格式盒换单级四项菜单（无子菜单），当前项打勾，
+    // 点项把下标递出去；切回视频两级子菜单原样回来。弹层契约（铺满盒宽/可读下限/第一项高亮）不变。
+    function test_format_select_audio_menu_single_level() {
+        formatSelect.audioLabels = ["保持原样", "MP3", "M4A", "OGG"]
+        formatSelect.audioIndex = 1
+        formatSelect.summary = "MP3"
+        formatSelect.audioMode = true
+
+        formatSelect.clicked()
+        var menu = formatSelect.menu
+        tryVerify(function () { return menu.visible })
+        compare(menu.width, Math.max(formatSelect.width, Theme.selectPopupMinWidth))
+        compare(menu.count, 4, "音频菜单单级四项，无子菜单")
+        compare(menu.currentIndex, 0, "打开时第一项默认高亮")
+        verify(menu.itemAt(0).subMenu === null, "音频项不带子菜单")
+        verify(menu.itemAt(1).checkable)
+        verify(menu.itemAt(1).checked, "audioIndex=1 → MP3 打勾")
+        verify(!menu.itemAt(0).checked)
+        compare(menu.itemAt(3).text, "OGG")
+
+        audioChoiceSpy.clear()
+        menu.itemAt(2).triggered()
+        compare(audioChoiceSpy.count, 1)
+        compare(audioChoiceSpy.signalArguments[0][0], 2)
+        menu.close()
+        tryVerify(function () { return !menu.visible })
+
+        // 切回视频：生效菜单换回两级子菜单，契约一字不动。
+        formatSelect.audioMode = false
+        formatSelect.clicked()
+        tryVerify(function () { return formatSelect.menu.visible })
+        compare(formatSelect.menu.count, 2)
+        verify(formatSelect.menu.itemAt(0).subMenu !== null)
+        formatSelect.menu.close()
+        tryVerify(function () { return !formatSelect.menu.visible })
     }
 
     // 子菜单箭头（票 22）：带 subMenu 的项才画右箭头，普通项（票 04 出处菜单）零回归。

@@ -86,6 +86,12 @@ class AppSession : public QObject
     Q_PROPERTY(QString formatSummary READ formatSummary NOTIFY formatChanged)
     Q_PROPERTY(bool formatEnabled READ formatEnabled NOTIFY formatSupportChanged)
     Q_PROPERTY(QString formatReason READ formatReason NOTIFY formatSupportChanged)
+    // 音频格式（v0.3 票 06）：类型=音频时同一颗格式盒换单级四项菜单（保持原样/MP3/M4A/OGG），
+    // 盒面摘要显当前音频格式。与视频格式选择互不覆盖、各自持久化。formatAudioMode 随类型变，
+    // 搭 formatChanged 通知（类型切换时发它，盒面摘要与菜单形状一起换）。
+    Q_PROPERTY(QStringList formatAudioLabels READ formatAudioLabels CONSTANT)
+    Q_PROPERTY(int formatAudioIndex READ formatAudioIndex NOTIFY formatChanged)
+    Q_PROPERTY(bool formatAudioMode READ formatAudioMode NOTIFY formatChanged)
 
     // 媒体库的分类 tabs 与搜索（票 03）。过滤本身发生在模型里，这一层只递下标与文本：
     // 界面认下标、核心认枚举，两者的翻译表在 EntryListModel 里，改一边不会漏另一边。
@@ -225,6 +231,9 @@ public:
     QString formatSummary() const;
     bool formatEnabled() const;
     QString formatReason() const;
+    QStringList formatAudioLabels() const;
+    int formatAudioIndex() const;
+    bool formatAudioMode() const;
     QStringList categoryLabels() const;
     int categoryIndex() const;
     QString searchText() const;
@@ -329,6 +338,9 @@ public:
     // 灰掉的盒子递上来会被拒绝（与档位同一条理由）。
     Q_INVOKABLE void setFormatContainer(int index);
     Q_INVOKABLE void setFormatCodec(int index);
+    // 类型=音频时格式盒的单级菜单（v0.3 票 06）。改完立刻持久化并递给服务层；
+    // 灰掉的盒子递上来会被拒绝（与视频格式同一条理由）。
+    Q_INVOKABLE void setFormatAudio(int index);
     // 设置窗那一节「默认档位」。改完立刻也在工具条上生效：用户改完看不到工具条跟着动，
     // 会以为没存上。当前上下文兑现不了它时，可用性重算会把它改回来并说明原因。
     Q_INVOKABLE void setDefaultMediaType(int index);
@@ -458,6 +470,9 @@ private:
     QList<MediaEntry> pendingSelectableEntries() const;
     // 解析窗派发时这一条点名的字幕：勾选 ∩ 该条候选（缺的静默跳过）；音频路空。
     QStringList subtitleRequestsFor(const MediaEntry &entry) const;
+    // 派发时这一条的音频输出格式承诺（v0.3 票 06）：类型=音频或条目本身是音频时
+    // engaged（值=当前工具条音频格式选择），否则 nullopt（视频路）。重试继承领走时记下的那份。
+    std::optional<AudioFormat> audioFormatFor(const MediaEntry &entry) const;
     // 这一条这一次下载要不要钉死候选（票 04 决策 3/8）：单条批的派发，或该条失败后
     // 作为唯一未入库领走行的重试。批量与音频路一律 false。
     bool pinFormatsFor(const MediaEntry &entry) const;
@@ -567,6 +582,8 @@ private:
     TierSelection m_tier;
     // 格式选择（票 22）。只有一份：工具条是唯一入口，选择本身即默认（持久化）。
     FormatSelection m_format;
+    // 音频格式选择（v0.3 票 06）：与视频格式互不覆盖，独立持久化（download/audioFormat）。
+    AudioFormat m_audioFormat = AudioFormat::Keep;
     QString m_formatReason;
     // 可用性变化时重算的两份原因列表（与 labels 同序）。缓存下来、比对过再发通知：
     // 批量下载期间每入库一条都会触发一次重算，次次发通知会让那两个下拉白白重建模型。

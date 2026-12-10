@@ -9,6 +9,7 @@
 #include <QUrl>
 
 #include <core/backendid.h>
+#include <core/format.h>
 #include <core/tier.h>
 
 namespace octograb {
@@ -107,6 +108,10 @@ struct MediaEntry {
     // 派发时点名的字幕语言（v0.3 票 05）：AppSession 领走条目时记下（照 pinTierFormats
     // 先例），重试继承、不事后反推。可含 glob（Smart Mode 预设 zh.*,en.*）。记忆only。
     QStringList requestedSubtitles;
+    // 派发时认下的音频输出格式（v0.3 票 06）：engaged = 这一次下载是音频（类型=音频，
+    // 或条目本身就是音频），值即当时工具条的音频格式选择；重试继承（照 requestedSubtitles
+    // 先例）。nullopt = 视频路，走视频格式选择。记忆only，不进 sidecar。
+    std::optional<AudioFormat> requestedAudioFormat;
     // 库里实际有的外挂字幕语言（v0.3 票 05）：入库时从附件落定，写进 sidecar、重建读回。
     // 与 subtitleCandidates 的区别：那是平台上有什么（会话时效），这是库里有什么（持久）。
     QStringList subtitleLanguages;

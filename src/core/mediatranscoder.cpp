@@ -145,6 +145,22 @@ ConversionMode MediaTranscoder::modeFor(const QString &sourceCodec,
     return base;
 }
 
+ConversionMode MediaTranscoder::audioModeFor(const QString &sourceCodec,
+                                             const QString &inputSuffix,
+                                             AudioFormat format)
+{
+    if (format == AudioFormat::Keep)
+        return ConversionMode::Untouched;
+    const bool containerMatches = inputSuffix == audioFormatSuffix(format);
+    // 源编码空串（探针失败）不匹配任何目标编码，自然落转码（保守路）。
+    const bool codecMatches = sourceCodec == audioCodecProbeName(format);
+    if (containerMatches && codecMatches)
+        return ConversionMode::Untouched;
+    if (codecMatches)
+        return ConversionMode::Remux;
+    return ConversionMode::Transcode;
+}
+
 QString MediaTranscoder::subtitleLanguageTag(const QString &code)
 {
     // ISO 639-2/T。常见语言一张表；认不出不猜（返回空串，调用方省略 language 元数据）。
@@ -347,6 +363,54 @@ QStringList MediaTranscoder::transcodeArguments(const QString &inputPath,
     return args;
 }
 
+QStringList MediaTranscoder::audioRemuxArguments(const QString &inputPath,
+                                                 const QString &outputPath)
+{
+    return {QStringLiteral("-nostdin"),
+            QStringLiteral("-loglevel"),
+            QStringLiteral("error"),
+            QStringLiteral("-y"),
+            QStringLiteral("-progress"),
+            QStringLiteral("pipe:1"),
+            QStringLiteral("-i"),
+            inputPath,
+            QStringLiteral("-vn"),
+            QStringLiteral("-c:a"),
+            QStringLiteral("copy"),
+            outputPath};
+}
+
+QStringList MediaTranscoder::audioTranscodeArguments(const QString &inputPath,
+                                                     const QString &outputPath,
+                                                     AudioFormat format)
+{
+    QStringList args{QStringLiteral("-nostdin"),
+                     QStringLiteral("-loglevel"),
+                     QStringLiteral("error"),
+                     QStringLiteral("-y"),
+                     QStringLiteral("-progress"),
+                     QStringLiteral("pipe:1"),
+                     QStringLiteral("-i"),
+                     inputPath,
+                     QStringLiteral("-vn"),
+                     QStringLiteral("-c:a")};
+    switch (format) {
+    case AudioFormat::Mp3:
+        args << QStringLiteral("libmp3lame") << QStringLiteral("-q:a") << QStringLiteral("0");
+        break;
+    case AudioFormat::M4a:
+        args << QStringLiteral("aac") << QStringLiteral("-b:a") << QStringLiteral("192k");
+        break;
+    case AudioFormat::Ogg:
+        args << QStringLiteral("libvorbis") << QStringLiteral("-q:a") << QStringLiteral("6");
+        break;
+    case AudioFormat::Keep:
+        break;
+    }
+    args << outputPath;
+    return args;
+}
+
 bool MediaTranscoder::audioCopyable(ContainerFormat container, const QString &audioCodec)
 {
     if (audioCodec.isEmpty() || container == ContainerFormat::Mkv)
@@ -398,13 +462,23 @@ MediaTranscoder::ProbeInfo MediaTranscoder::parseProbe(const QByteArray &json)
     const QJsonObject format = root.value(QLatin1String("format")).toObject();
     info.durationSeconds = format.value(QLatin1String("duration")).toString().toDouble();
     const QString formatName = format.value(QLatin1String("format_name")).toString().toLower();
-    // ffprobe 的封装名与扩展名不是一套词：matroska 就是 mkv，mov 与 mp4 同质。
-    // 其余名字原样返回（avi/webm…），与目标后缀比不上自然判不符。
-    if (formatName == QLatin1String("matroska"))
+    // ffprobe 的封装名与扩展名不是一套词，且常报逗号列表（mp4/m4a 家族报
+    // "mov,mp4,m4a,3gp,3g2,mj2"，webm 报 "matroska,webm"）。按成员认：matroska 就是 mkv，
+    // mov 与 mp4 同质。认不出的名字原样返回（与目标后缀比不上自然判不符）。
+    const QStringList names = formatName.split(QLatin1Char(','), Qt::SkipEmptyParts);
+    // matroska 优先于 webm：ffprobe 对 .mkv 与 .webm 都报 "matroska,webm"，按 ADR-0014
+    // matroska→mkv 认（纯 webm 名才落 webm）。音频路不受影响（编码不同照样转码）。
+    if (names.contains(QLatin1String("matroska")))
         info.containerSuffix = QStringLiteral("mkv");
-    else if (formatName == QLatin1String("mov") || formatName == QLatin1String("mp4")
-             || formatName == QLatin1String("m4v"))
+    else if (names.contains(QLatin1String("webm")))
+        info.containerSuffix = QStringLiteral("webm");
+    else if (names.contains(QLatin1String("mp4")) || names.contains(QLatin1String("mov"))
+             || names.contains(QLatin1String("m4v")) || names.contains(QLatin1String("m4a")))
         info.containerSuffix = QStringLiteral("mp4");
+    else if (names.contains(QLatin1String("mp3")))
+        info.containerSuffix = QStringLiteral("mp3");
+    else if (names.contains(QLatin1String("ogg")))
+        info.containerSuffix = QStringLiteral("ogg");
     else
         info.containerSuffix = formatName;
     return info;
@@ -496,17 +570,25 @@ void MediaTranscoder::startConvert()
 {
     emit progressed(m_current.platform, m_current.contentId, -1);
     m_process->setProgram(m_ffmpegPath);
-    m_process->setArguments(m_mode == ConversionMode::Remux
-                                ? remuxArguments(m_current.inputPath,
-                                                 m_outputPath,
-                                                 m_current.subtitlePaths,
-                                                 m_sourceSubtitleCount)
-                                : transcodeArguments(m_current.inputPath,
+    if (m_current.audioFormat) {
+        m_process->setArguments(m_mode == ConversionMode::Remux
+                                    ? audioRemuxArguments(m_current.inputPath, m_outputPath)
+                                    : audioTranscodeArguments(m_current.inputPath,
+                                                              m_outputPath,
+                                                              *m_current.audioFormat));
+    } else {
+        m_process->setArguments(m_mode == ConversionMode::Remux
+                                    ? remuxArguments(m_current.inputPath,
                                                      m_outputPath,
-                                                     m_current.format.codec,
-                                                     m_copyAudio,
                                                      m_current.subtitlePaths,
-                                                     m_sourceSubtitleCount));
+                                                     m_sourceSubtitleCount)
+                                    : transcodeArguments(m_current.inputPath,
+                                                         m_outputPath,
+                                                         m_current.format.codec,
+                                                         m_copyAudio,
+                                                         m_current.subtitlePaths,
+                                                         m_sourceSubtitleCount));
+    }
     m_process->start();
 }
 
@@ -515,6 +597,24 @@ void MediaTranscoder::startAfterProbe(const QString &videoCodec,
                                       const QString &sourceSuffix,
                                       bool audioKnown)
 {
+    // 音频任务（v0.3 票 06）：只看音频编码与封装，视频流与字幕都不参与。
+    if (m_current.audioFormat) {
+        // m4a 与 mp4 探针报同一个家族名：源扩展名是 m4a 时按 m4a 认（否则 aac/m4a 源
+        // 会被判成换壳白起一道 ffmpeg）。其余封装探针名优先（照视频路 probedContainerBeatsFileSuffix）。
+        QString suffix = sourceSuffix;
+        if (suffix == QLatin1String("mp4")
+            && QFileInfo(m_current.inputPath).suffix().toLower() == QLatin1String("m4a"))
+            suffix = QStringLiteral("m4a");
+        m_mode = audioModeFor(audioCodec, suffix, *m_current.audioFormat);
+        if (m_mode == ConversionMode::Untouched) {
+            finishJob(true);
+            return;
+        }
+        m_outputPath =
+            m_current.inputPath + QStringLiteral(".conv.") + audioFormatSuffix(*m_current.audioFormat);
+        startConvert();
+        return;
+    }
     m_mode = modeFor(videoCodec,
                      sourceSuffix,
                      m_current.format,

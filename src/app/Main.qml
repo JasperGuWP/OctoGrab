@@ -203,10 +203,14 @@ Window {
                     codecLabels: app.formatCodecLabels
                     containerIndex: app.formatContainerIndex
                     codecIndex: app.formatCodecIndex
+                    audioMode: app.formatAudioMode
+                    audioLabels: app.formatAudioLabels
+                    audioIndex: app.formatAudioIndex
                     summary: app.formatSummary
                     disabledReason: app.formatEnabled ? "" : app.formatReason
                     onContainerChosen: function (index) { app.setFormatContainer(index) }
                     onCodecChosen: function (index) { app.setFormatCodec(index) }
+                    onAudioChosen: function (index) { app.setFormatAudio(index) }
                 }
 
                 // 保存位置可点换目录（票 19）；yt-dlp 路径不在工具条显示——设置窗状态卡有「现在生效的是」，

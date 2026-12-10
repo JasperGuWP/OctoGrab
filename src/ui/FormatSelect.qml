@@ -20,6 +20,11 @@ T.AbstractButton {
     property int containerIndex: 0
     property int codecIndex: 0
     property string summary: ""
+    // 音频模式（v0.3 票 06）：类型=音频时同一颗盒子换单级四项菜单（保持原样/MP3/M4A/OGG），
+    // 视频两级子菜单整体退场。盒面摘要由外面喂（音频时即当前音频格式名）。
+    property bool audioMode: false
+    property var audioLabels: []
+    property int audioIndex: 0
     // 非空 = 盒子灰掉，tooltip 显示这句原因（与档位灰掉项的原因同一个模式）。
     property string disabledReason: ""
 
@@ -30,10 +35,12 @@ T.AbstractButton {
 
     signal containerChosen(int index)
     signal codecChosen(int index)
+    signal audioChosen(int index)
 
     readonly property alias summaryLabel: summaryText
     readonly property alias chevron: chevronGlyph
-    readonly property alias menu: formatMenu
+    // 当前生效的菜单：音频模式指 audioMenu，否则指视频两级子菜单 formatMenu。
+    readonly property Menu menu: audioMode ? audioMenu : formatMenu
     readonly property alias hintTooltip: hint
 
     text: summary
@@ -45,7 +52,7 @@ T.AbstractButton {
     rightPadding: Theme.space1
     verticalPadding: 0
 
-    onClicked: if (interactive) formatMenu.open()
+    onClicked: if (interactive) menu.open()
 
     // AbstractButton 只认空格不认回车（票 19 真窗口实测），契约承诺 Enter/空格都打开。
     Keys.onReturnPressed: clicked()
@@ -112,18 +119,21 @@ T.AbstractButton {
     // 弹层照 ComboBox 弹层契约（票 19 定案，SaveLocationPath 同款）：宽度铺满盒宽、
     // 左对齐、贴不下翻到上方、上下边距 space2、打开时第一项带默认高亮。
     // 盒宽窄于可读下限时弹层取下限（内联自然宽可能窄于 100），菜单项不省略。
+    // 视频两级子菜单与音频单级菜单共用这套几何（两份 Menu，按 audioMode 切换生效的那份）。
+    readonly property real controlBottomInWindow: control.Window
+        ? control.mapToItem(control.Window.contentItem, 0, control.height).y : 0
+    function menuFitsBelow(menuHeight) {
+        return !control.Window
+            || controlBottomInWindow + Theme.space1 + menuHeight
+               <= control.Window.height - Theme.space2
+    }
+
     Menu {
         id: formatMenu
 
-        readonly property real controlBottomInWindow: control.Window
-            ? control.mapToItem(control.Window.contentItem, 0, control.height).y : 0
-        readonly property bool fitsBelow: !control.Window
-            || controlBottomInWindow + Theme.space1 + height
-               <= control.Window.height - bottomMargin
-
         width: Math.max(control.width, Theme.selectPopupMinWidth)
         x: 0
-        y: fitsBelow ? control.height + Theme.space1 : -height - Theme.space1
+        y: control.menuFitsBelow(height) ? control.height + Theme.space1 : -height - Theme.space1
         overlap: 0
         topMargin: Theme.space2
         bottomMargin: Theme.space2
@@ -179,6 +189,38 @@ T.AbstractButton {
         }
     }
 
+    // 音频单级菜单（v0.3 票 06 定案 1）：四项「保持原样 / MP3 / M4A / OGG」，无子菜单。
+    Menu {
+        id: audioMenu
+
+        width: Math.max(control.width, Theme.selectPopupMinWidth)
+        x: 0
+        y: control.menuFitsBelow(height) ? control.height + Theme.space1 : -height - Theme.space1
+        overlap: 0
+        topMargin: Theme.space2
+        bottomMargin: Theme.space2
+
+        onAboutToShow: {
+            currentIndex = 0
+            hintDelay.stop()
+            hint.visible = false
+        }
+
+        Repeater {
+            model: control.audioLabels
+
+            MenuItem {
+                required property int index
+                required property var modelData
+
+                text: modelData
+                checkable: true
+                checked: control.audioIndex === index
+                onTriggered: control.audioChosen(index)
+            }
+        }
+    }
+
     ToolTip {
         id: hint
 
@@ -196,7 +238,7 @@ T.AbstractButton {
     }
 
     onHoveredChanged: {
-        if (hovered && !formatMenu.visible) {
+        if (hovered && !menu.visible) {
             hintDelay.restart()
         } else {
             hintDelay.stop()

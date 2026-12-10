@@ -28,4 +28,13 @@ QString containerFormatLabel(ContainerFormat container);
 // 留在子菜单的勾里（2026-11-30 用户反馈「格式菜单不需要显示详情」）。
 QString formatSummary(const FormatSelection &format);
 
+// 音频格式（v0.3 票 06）：类型=音频时格式盒换的单级四项「保持原样 / MP3 / M4A / OGG」。
+// 与视频那两张表同一个分工：labels / 下标 ↔ 枚举 ↔ 显示名出自同一张表。
+QStringList audioFormatLabels();
+std::optional<AudioFormat> audioFormatAt(int index);
+int audioFormatIndexFor(AudioFormat format);
+QString audioFormatLabel(AudioFormat format);
+// 音频盒面摘要即当前格式名（单级菜单，无编码详情可藏）。
+QString audioFormatSummary(AudioFormat format);
+
 } // namespace octograb
