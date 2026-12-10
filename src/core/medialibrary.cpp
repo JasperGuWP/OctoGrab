@@ -53,6 +53,7 @@ const QString kKeyAuthor = QStringLiteral("author");
 const QString kKeyDurationSeconds = QStringLiteral("durationSeconds");
 const QString kKeySizeBytes = QStringLiteral("sizeBytes");
 const QString kKeyResolutionHeight = QStringLiteral("resolutionHeight");
+const QString kKeyFps = QStringLiteral("fps");
 const QString kKeyUploadDate = QStringLiteral("uploadDate");
 const QString kKeyProvenance = QStringLiteral("provenance");
 const QString kKeyBackend = QStringLiteral("backend");
@@ -154,6 +155,8 @@ bool writeSidecar(const QString &sidecarPath,
         sidecar.insert(kKeySizeBytes, *entry.sizeBytes);
     if (entry.resolutionHeight.has_value())
         sidecar.insert(kKeyResolutionHeight, *entry.resolutionHeight);
+    if (entry.fps.has_value())
+        sidecar.insert(kKeyFps, *entry.fps);
     if (entry.uploadDate.has_value())
         sidecar.insert(kKeyUploadDate, entry.uploadDate->toString(Qt::ISODate));
 
@@ -228,6 +231,12 @@ std::optional<MediaEntry> entryFromSidecar(const QFileInfo &sidecarFile)
         entry.sizeBytes = sidecar.value(kKeySizeBytes).toVariant().toLongLong();
     if (sidecar.contains(kKeyResolutionHeight))
         entry.resolutionHeight = sidecar.value(kKeyResolutionHeight).toInt();
+    if (sidecar.contains(kKeyFps)) {
+        // 与解析侧同一条门：0 按没报，手改/老 sidecar 写 0 也不显「0fps」。
+        const int fps = sidecar.value(kKeyFps).toInt();
+        if (fps > 0)
+            entry.fps = fps;
+    }
     // 解析不出来的日期当成没有：存一个无效的 QDate 进去，界面就得多判一种「有值但没意义」。
     if (const QDate uploadDate =
             QDate::fromString(sidecar.value(kKeyUploadDate).toString(), Qt::ISODate);

@@ -1,5 +1,6 @@
 #include "entrylistmodel.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -42,6 +43,18 @@ constexpr std::array kCategoryChoices{
     CategoryChoice{u"播放列表", EntryListModel::Category::Playlist},
     CategoryChoice{u"频道", EntryListModel::Category::Channel},
     CategoryChoice{u"已处理", EntryListModel::Category::Processed},
+};
+
+struct SortChoice {
+    QStringView label;
+    EntryListModel::SortOrder value;
+};
+
+// 顺序就是排序菜单从上到下的顺序，也是下标（与分类表同一个做法）。
+constexpr std::array kSortChoices{
+    SortChoice{u"默认", EntryListModel::SortOrder::Default},
+    SortChoice{u"名称", EntryListModel::SortOrder::Title},
+    SortChoice{u"上传日期", EntryListModel::SortOrder::UploadDate},
 };
 
 QString formatDuration(qint64 seconds)
@@ -143,6 +156,28 @@ int EntryListModel::defaultCategoryIndex()
     return 0;
 }
 
+QStringList EntryListModel::sortLabels()
+{
+    QStringList labels;
+    labels.reserve(static_cast<qsizetype>(kSortChoices.size()));
+    for (const auto &choice : kSortChoices)
+        labels.append(choice.label.toString());
+    return labels;
+}
+
+std::optional<EntryListModel::SortOrder> EntryListModel::sortOrderAt(int index)
+{
+    const auto position = static_cast<std::size_t>(index);
+    if (index < 0 || position >= kSortChoices.size())
+        return std::nullopt;
+    return kSortChoices[position].value;
+}
+
+int EntryListModel::defaultSortOrderIndex()
+{
+    return 0;
+}
+
 int EntryListModel::rowCount(const QModelIndex &parent) const
 {
     return parent.isValid() ? 0 : static_cast<int>(m_visible.size());
@@ -156,6 +191,7 @@ QHash<int, QByteArray> EntryListModel::roleNames() const
         {DurationTextRole, "durationText"},
         {SizeTextRole, "sizeText"},
         {ResolutionTextRole, "resolutionText"},
+        {FpsTextRole, "fpsText"},
         {ThumbnailUrlRole, "thumbnailUrl"},
         {DownloadStateRole, "downloadState"},
         {ProgressRole, "downloadProgress"},
@@ -191,6 +227,8 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
     case ResolutionTextRole:
         return entry.resolutionHeight ? QStringLiteral("%1p").arg(*entry.resolutionHeight)
                                       : QString();
+    case FpsTextRole:
+        return entry.fps ? QStringLiteral("%1fps").arg(*entry.fps) : QString();
     case ThumbnailUrlRole:
         // 本地优先、远端兜底（票 21，ADR-0013；翻转票 20 的远端优先）：本地 jpg 在就用本地
         //（库行是同主名 jpg，未入库行是临时区封面），从此不依赖网络；没有本地才回远端；
@@ -399,6 +437,14 @@ void EntryListModel::setCategory(Category category)
     applyFilter();
 }
 
+void EntryListModel::setSortOrder(SortOrder order)
+{
+    if (m_sortOrder == order)
+        return;
+    m_sortOrder = order;
+    applyFilter();
+}
+
 void EntryListModel::setSearchText(const QString &text)
 {
     // 首尾的空白不算搜索词：从别处粘一个词进来常常带着换行。
@@ -464,6 +510,37 @@ QList<int> EntryListModel::visibleSourceRows() const
         if (matches(m_rows.at(source)))
             visible.append(source);
     }
+    // 排序只作用于库段（v0.3 票 01）：非库行（在飞/待下载/失败/载体）整体仍在库行
+    // 之前（票 18「在飞在前」），且段内恒首次出现序——重排在飞段会让进度行乱跳
+    // （行号会跳的列表点不准）。库段内 stable_sort 保住同键行的首次出现序，
+    // Default 档比较器恒假即原序。分段判据与 Processed 分类同认 downloadState。
+    const auto segmentOf = [](const Row &row) {
+        return row.downloadState == stateLibrary ? 1 : 0;
+    };
+    std::stable_sort(visible.begin(), visible.end(), [&](int left, int right) {
+        const Row &a = m_rows.at(left);
+        const Row &b = m_rows.at(right);
+        const int segmentA = segmentOf(a);
+        const int segmentB = segmentOf(b);
+        if (segmentA != segmentB)
+            return segmentA < segmentB;
+        if (segmentA == 0)
+            return false;
+        switch (m_sortOrder) {
+        case SortOrder::Title:
+            return QString::localeAwareCompare(a.entry.title, b.entry.title) < 0;
+        case SortOrder::UploadDate:
+            // 缺值排段尾；都有值时新的在前。
+            if (a.entry.uploadDate.has_value() != b.entry.uploadDate.has_value())
+                return a.entry.uploadDate.has_value();
+            if (a.entry.uploadDate && b.entry.uploadDate)
+                return *a.entry.uploadDate > *b.entry.uploadDate;
+            return false;
+        case SortOrder::Default:
+            return false;
+        }
+        return false;
+    });
     return visible;
 }
 

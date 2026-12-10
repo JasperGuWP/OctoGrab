@@ -11,6 +11,12 @@ Item {
     // <0 表示没有可显示的进度（总大小未知或没在下载）：overlay 整条不画。
     property real progress: -1
     property string durationText
+    // 播放叠层（v0.3 票 01）：有可播的本地文件时中央一颗 scrim 圆底播放钮。
+    // 住在 Thumbnail 里而不是 EntryRow 里：层序要在时长角标之下（角标后声明），
+    // 跨父项的 z 序做不到「叠层压图、角标压叠层」。
+    property bool playOverlayVisible: false
+
+    signal playOverlayClicked()
 
     implicitWidth: Theme.thumbnailWidth
     implicitHeight: Theme.thumbnailHeight
@@ -82,6 +88,33 @@ Item {
         // 进度不补间：ui.md 规定后端推多快就显多快，补间会让速度读数滞后于真实进度。
         color: Theme.accentEmphasis
         visible: thumbnail.progress >= 0
+    }
+
+    // 播放叠层（v0.3 票 01，对齐 4KVD+）：常驻显形不依赖 hover——键盘路径由
+    // 行尾播放钮兜，叠层是鼠标捷径不是唯一入口。声明在时长角标之前：角标压叠层。
+    Rectangle {
+        id: playOverlay
+
+        anchors.centerIn: parent
+        width: Theme.hitAreaIcon + Theme.space1
+        height: Theme.hitAreaIcon + Theme.space1
+        radius: width / 2
+        color: Theme.thumbnailScrim
+        visible: thumbnail.playOverlayVisible
+
+        Text {
+            anchors.centerIn: parent
+            text: Theme.iconPlay
+            font.family: Theme.fontFamilyIcon
+            font.pixelSize: Theme.fontSizeSection
+            color: Theme.fgOnEmphasis
+        }
+
+        MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: thumbnail.playOverlayClicked()
+        }
     }
 
     // 时长角标。放在图上而不是元数据行里，元数据行留给作者 / 大小 / 分辨率。

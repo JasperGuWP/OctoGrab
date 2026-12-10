@@ -144,6 +144,7 @@ TestCase {
         author: "Beeble - VIDEO TO VFX"
         sizeText: "72.9 MB"
         resolutionText: "2160p"
+        fpsText: "25fps"
         backendName: "yt-dlp"
         watermarkFree: true
     }
@@ -166,6 +167,7 @@ TestCase {
         author: "FORMULA 1"
         sizeText: "158 MB"
         resolutionText: "1080p"
+        fpsText: "60fps"
         backendName: "wx_channels_download"
         watermarkFree: true
     }
@@ -189,6 +191,30 @@ TestCase {
         watermarkFree: true
         choices: ["wx_channels_download", "yt-dlp"]
     }
+
+    // 播放叠层（v0.3 票 01）：库行有、非库行没有；点击递 playClicked。
+    // 摆在右外侧，不与别的样张行叠在一起（mouseClick 要落在它自己身上）。
+    EntryRow {
+        id: overlayRowLibrary
+        x: 1200
+        width: 900
+        downloadState: "library"
+        title: "有本地文件的库条目"
+        author: "作者"
+        fpsText: "25fps"
+        backendName: "yt-dlp"
+        watermarkFree: true
+    }
+    EntryRow {
+        id: overlayRowPending
+        x: 1200
+        y: Theme.entryRowHeight
+        width: 900
+        downloadState: "pending"
+        title: "还没下载的条目"
+        author: "作者"
+    }
+    SignalSpy { id: overlayPlaySpy; target: overlayRowLibrary; signalName: "playClicked" }
 
     Item { id: ringTarget; width: 100; height: Theme.controlHeight }
     FocusRing { id: ring; anchors.fill: ringTarget; cornerRadius: Theme.radiusMd }
@@ -729,6 +755,7 @@ TestCase {
         compare(Theme.iconFolder, "\ue838")
         compare(Theme.iconSettings, "\ue713", "设置是齿轮 E713；E777 是逆时针环形箭头")
         compare(Theme.iconWarning, "\ue7ba", "警告是三角 E7BA；E9CE 是圆圈问号")
+        compare(Theme.iconSort, "\ue8cb", "排序是上下箭头 E8CB（v0.3 票 01），字形经栅格化比对")
     }
 
     // ToolTip 是弹出层：1px border.default + canvas.default，不套 ControlSurface
@@ -825,7 +852,8 @@ TestCase {
     function metricColumns(item, out) {
         for (var i = 0; i < item.children.length; ++i) {
             var c = item.children[i]
-            if (c.text !== undefined && c.width === Theme.metadataColumnWidth)
+            if (c.text !== undefined
+                    && (c.width === Theme.metadataColumnWidth || c.width === Theme.fpsColumnWidth))
                 out.push(c)
             metricColumns(c, out)
         }
@@ -845,7 +873,7 @@ TestCase {
             var watermark = findColoredRect(rows[i], Theme.doneMuted)
             verify(watermark !== null, "第 " + i + " 行没找到水印徽章")
             var cols = metricColumns(rows[i], [])
-            compare(cols.length, 2, "数值列空文本也留固定占位")
+            compare(cols.length, 3, "数值列（大小/分辨率/帧率）空文本也留固定占位")
 
             var chipPos = chip.mapToItem(testCase, 0, 0)
             var watermarkPos = watermark.mapToItem(testCase, watermark.width, 0)
@@ -866,6 +894,36 @@ TestCase {
         }
         verify(alignBadgeWorst.implicitWidth <= Theme.provenanceColumnWidth,
                "最长后端名 + 覆盖箭头 + 水印徽章装不进出处列宽")
+    }
+
+    // 播放叠层（v0.3 票 01）：scrim 圆底（radius = 宽的一半，与时长角标的 radiusSm 区分）、
+    // 库行常驻显形、非库行不画；点击与行尾播放钮同一个信号。
+    function findPlayOverlay(item) {
+        for (var i = 0; i < item.children.length; ++i) {
+            var c = item.children[i]
+            // 按固定尺寸认：空时长角标宽 8 时 radius×2 也等于宽，光看圆形会认错。
+            if (c.width === Theme.hitAreaIcon + Theme.space1
+                    && c.height === Theme.hitAreaIcon + Theme.space1
+                    && c.radius * 2 === c.width
+                    && Qt.colorEqual(c.color, Theme.thumbnailScrim))
+                return c
+            var deep = findPlayOverlay(c)
+            if (deep)
+                return deep
+        }
+        return null
+    }
+
+    function test_entry_row_play_overlay_only_for_library() {
+        var libraryOverlay = findPlayOverlay(overlayRowLibrary)
+        verify(libraryOverlay !== null, "库行没找到播放叠层")
+        verify(libraryOverlay.visible, "库行的播放叠层应常驻显形")
+        verify(findPlayOverlay(overlayRowPending) === null
+                   || !findPlayOverlay(overlayRowPending).visible,
+               "非库行不该画播放叠层")
+
+        mouseClick(libraryOverlay, libraryOverlay.width / 2, libraryOverlay.height / 2)
+        compare(overlayPlaySpy.count, 1, "点叠层应递 playClicked")
     }
 
     // ---- 票 22：格式下拉与子菜单箭头 ----

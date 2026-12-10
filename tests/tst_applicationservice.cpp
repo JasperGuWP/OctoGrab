@@ -549,6 +549,7 @@ MediaEntry fullyReportedCandidate()
     scripted.durationSeconds = 213;
     scripted.sizeBytes = 243768398;
     scripted.resolutionHeight = 2160;
+    scripted.fps = 25;
     scripted.uploadDate = QDate{2009, 10, 25};
     scripted.thumbnailUrl = QUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
     scripted.collection = Collection{CollectionKind::Playlist,
@@ -619,6 +620,7 @@ private slots:
     void collectionInformationIsWrittenToTheSidecar();
     void rebuiltEntryCarriesItsCollection();
     void unknownCollectionKindDropsOnlyThatField();
+    void zeroFpsInSidecarReadsAsUnreported();
 
     // 票 04：路由、抖音默认、回退与出处。
     void douyinLinkIsRoutedToTheSpecializedBackendByDefault();
@@ -885,6 +887,7 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
     scripted.durationSeconds = 213;
     scripted.sizeBytes = 243768398;
     scripted.resolutionHeight = 2160;
+    scripted.fps = 25;
     scripted.uploadDate = QDate{2009, 10, 25};
     scripted.thumbnailUrl = QUrl{QStringLiteral("https://i.ytimg.com/vi/dQw4w9WgXcQ/maxres.jpg")};
 
@@ -911,6 +914,7 @@ void TstApplicationService::sidecarSitsBesideMediaFileWithSameStem()
     QCOMPARE(sidecar.value(QStringLiteral("sizeBytes")).toVariant().toLongLong(),
              qint64{243768398});
     QCOMPARE(sidecar.value(QStringLiteral("resolutionHeight")).toInt(), 2160);
+    QCOMPARE(sidecar.value(QStringLiteral("fps")).toInt(), 25);
     QCOMPARE(sidecar.value(QStringLiteral("uploadDate")).toString(),
              QStringLiteral("2009-10-25"));
     // 缩略图地址也要存：票 03 只靠扫描库目录重建索引，不存就重建不出条目行的图。
@@ -946,6 +950,7 @@ void TstApplicationService::sidecarOmitsFieldsTheBackendDidNotReport()
                             "durationSeconds",
                             "sizeBytes",
                             "resolutionHeight",
+                            "fps",
                             "uploadDate",
                             "thumbnailUrl",
                             "collection"}) {
@@ -1054,6 +1059,8 @@ void TstApplicationService::libraryIsRebuiltFromTheDirectoryAlone()
     QCOMPARE(*rebuilt.sizeBytes, *scripted.sizeBytes);
     QVERIFY(rebuilt.resolutionHeight.has_value());
     QCOMPARE(*rebuilt.resolutionHeight, *scripted.resolutionHeight);
+    QVERIFY(rebuilt.fps.has_value());
+    QCOMPARE(*rebuilt.fps, *scripted.fps);
     QVERIFY(rebuilt.uploadDate.has_value());
     QCOMPARE(rebuilt.uploadDate->toString(Qt::ISODate),
              scripted.uploadDate->toString(Qt::ISODate));
@@ -1837,6 +1844,23 @@ void TstApplicationService::unknownCollectionKindDropsOnlyThatField()
     QCOMPARE(rebuilt.contentId, kContentId);
     QCOMPARE(rebuilt.title, kTitle);
     QVERIFY(!rebuilt.collection.has_value());
+}
+
+// sidecar 里的 fps:0 读回按「没报」：与解析侧同一条门（0 fps 的视频不存在），
+// 老版本/手改的 sidecar 写进 0 也不该在界面上显「0fps」。
+void TstApplicationService::zeroFpsInSidecarReadsAsUnreported()
+{
+    MainSeam seam;
+    const auto ingested = seam.ingest(fullyReportedCandidate());
+    QVERIFY(ingested.has_value());
+
+    patchSidecar(ingested->libraryPath, [](QJsonObject &sidecar) {
+        sidecar.insert(QStringLiteral("fps"), 0);
+    });
+
+    const ApplicationService restarted{MediaLibrary{seam.libraryDir.path()}};
+    QCOMPARE(restarted.library().entries().size(), qsizetype{1});
+    QVERIFY(!restarted.library().entries().first().fps.has_value());
 }
 
 // 验收项 3：重跑同一个合集，已经在库里的条目报「已处理」。

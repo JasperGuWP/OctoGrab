@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <limits>
 
+#include <QtMath>
+
 #include <QDate>
 #include <QDir>
 #include <QJsonArray>
@@ -176,6 +178,14 @@ std::optional<MediaEntry> entryFromInfo(const QJsonObject &info, const QUrl &req
         const auto height = optionalInteger(info, QStringLiteral("height"));
         return height ? std::optional{static_cast<int>(*height)} : std::nullopt;
     }();
+
+    // 帧率上游报浮点（29.97 / 59.94），界面只收整数帧；门在取整之后——
+    // 0.4 取整成 0 也按没报（0 fps 的视频不存在）。
+    if (const QJsonValue fps = info.value(QStringLiteral("fps")); fps.isDouble()) {
+        const int rounded = qRound(fps.toDouble());
+        if (rounded > 0)
+            entry.fps = rounded;
+    }
 
     auto sizeBytes = optionalInteger(info, QStringLiteral("filesize"));
     if (!sizeBytes)

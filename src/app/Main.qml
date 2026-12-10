@@ -336,6 +336,51 @@ Window {
                     }
                 }
 
+                // 计数与排序（v0.3 票 01，对齐 4KVD+ 的「N items」+ 排序钮）。
+                // 计数 = 过滤后的可见行数，随分类/搜索联动；排序段内生效（模型层），
+                // 会话内有效、不持久化。解析窗不加排序（批次序 = 后端序）。
+                Text {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: qsTr("%1 条").arg(entryList.count)
+                    color: Theme.fgMuted
+                    font.pixelSize: Theme.fontSizeMeta
+                    font.weight: Theme.fontWeightRegular
+                    font.contextFontMerging: true
+                    font.features: Theme.fontFeaturesTabular
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Theme.lineHeightMeta
+                }
+
+                IconButton {
+                    id: sortButton
+
+                    Layout.alignment: Qt.AlignVCenter
+                    glyph: Theme.iconSort
+                    text: qsTr("排序")
+                    onClicked: sortMenu.open()
+
+                    Menu {
+                        id: sortMenu
+
+                        x: 0
+                        y: sortButton.height + Theme.space1
+
+                        Repeater {
+                            model: app.sortLabels
+
+                            MenuItem {
+                                required property int index
+                                required property string modelData
+
+                                text: modelData
+                                checkable: true
+                                checked: app.sortOrderIndex === index
+                                onTriggered: app.setSortOrderIndex(index)
+                            }
+                        }
+                    }
+                }
+
                 TextField {
                     id: searchField
 
@@ -372,6 +417,7 @@ Window {
                     durationText: model.durationText
                     sizeText: model.sizeText
                     resolutionText: model.resolutionText
+                    fpsText: model.fpsText
                     thumbnailSource: model.thumbnailUrl
                     downloadState: model.downloadState
                     progress: model.downloadProgress

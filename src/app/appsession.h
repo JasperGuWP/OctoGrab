@@ -84,6 +84,9 @@ class AppSession : public QObject
     Q_PROPERTY(QStringList categoryLabels READ categoryLabels CONSTANT)
     Q_PROPERTY(int categoryIndex READ categoryIndex NOTIFY categoryIndexChanged)
     Q_PROPERTY(QString searchText READ searchText NOTIFY searchTextChanged)
+    // 排序（v0.3 票 01）：只作用于主列表模型，解析窗的批次序 = 后端序，不随排序。
+    Q_PROPERTY(QStringList sortLabels READ sortLabels CONSTANT)
+    Q_PROPERTY(int sortOrderIndex READ sortOrderIndex NOTIFY sortOrderIndexChanged)
 
     // ---- 批量勾选（票 05，票 18 移进解析窗）----
 
@@ -197,6 +200,8 @@ public:
     QStringList categoryLabels() const;
     int categoryIndex() const;
     QString searchText() const;
+    QStringList sortLabels() const;
+    int sortOrderIndex() const;
     int selectedCount() const;
     int selectableRowCount() const;
     bool allVisibleSelected() const;
@@ -290,6 +295,7 @@ public:
     // 媒体库的浏览与操作（票 03）。
     Q_INVOKABLE void setCategoryIndex(int index);
     Q_INVOKABLE void setSearchText(const QString &text);
+    Q_INVOKABLE void setSortOrderIndex(int index);
     Q_INVOKABLE void play(int row);
     Q_INVOKABLE void openContainingFolder(int row);
     Q_INVOKABLE void openLibraryDirectory();
@@ -335,6 +341,7 @@ signals:
     void settingsNoticeChanged();
     void categoryIndexChanged();
     void searchTextChanged();
+    void sortOrderIndexChanged();
     // 工具条上那两个下拉（票 06）：选择变了与可用性变了分成两个通知——
     // 用户换一次档只该动选中项，不该让下拉把整份列表重建一遍。
     void tierChanged();
@@ -461,6 +468,7 @@ private:
     QString m_proxyFailureNotice;
     QString m_settingsNoticeTone = QStringLiteral("accent");
     int m_categoryIndex = EntryListModel::defaultCategoryIndex();
+    int m_sortOrderIndex = EntryListModel::defaultSortOrderIndex();
     QString m_searchText;
     // 上一次的 resolving：分得清「这一次通知是解析收尾」与「是解析开始」（票 15）。
     bool m_wasResolving = false;

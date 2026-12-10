@@ -1,3 +1,4 @@
+#include <QDate>
 #include <QSignalSpy>
 #include <QUrl>
 #include <QVariant>
@@ -207,6 +208,14 @@ private slots:
     void conversionOnALibraryRowIsIgnored();
     void ingestClearsTheConvertingState();
     void formatLabelsIndicesAndSummaryAgree();
+
+    // v0.3 票 01：帧率数值列与段内排序（非库行在前的分区不变，票 18）。
+    void fpsTextRoleFormatsWholeFrames();
+    void sortDefaultKeepsFirstSeenOrderWithinSegments();
+    void sortByTitleKeepsInFlightSegmentFirst();
+    void sortByUploadDateNewestFirstMissingLast();
+    void sortLabelsAndIndicesAgree();
+    void sortSurvivesNewSyncAndFiltering();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -1896,6 +1905,115 @@ void TstEntryList::formatLabelsIndicesAndSummaryAgree()
              QStringLiteral("MP4"));
     QCOMPARE(formatSummary(FormatSelection{ContainerFormat::Mkv, VideoCodec::Source}),
              QStringLiteral("MKV"));
+}
+
+// ---- v0.3 票 01：帧率数值列与段内排序 ----
+
+void TstEntryList::fpsTextRoleFormatsWholeFrames()
+{
+    EntryListModel model;
+    auto withFps = entry(QStringLiteral("a"), QStringLiteral("A"));
+    withFps.fps = 30;
+    const auto withoutFps = entry(QStringLiteral("b"), QStringLiteral("B"));
+    model.sync({withFps, withoutFps}, {});
+
+    QCOMPARE(roleAt(model, 0, EntryListModel::FpsTextRole).toString(), QStringLiteral("30fps"));
+    // 后端没报就是空串，界面按缺字段整段省略（数值列占位不缩）。
+    QCOMPARE(roleAt(model, 1, EntryListModel::FpsTextRole).toString(), QString());
+}
+
+void TstEntryList::sortDefaultKeepsFirstSeenOrderWithinSegments()
+{
+    EntryListModel model;
+    const auto pendingZ = entry(QStringLiteral("z"), QStringLiteral("Zulu"));
+    const auto pendingA = entry(QStringLiteral("p"), QStringLiteral("Alpha Pending"));
+    const auto libB = ingested(entry(QStringLiteral("b"), QStringLiteral("Beta")));
+    const auto libA = ingested(entry(QStringLiteral("a"), QStringLiteral("Alpha")));
+    model.sync({pendingZ, pendingA}, {libB, libA});
+
+    // 默认 = 现状：非库行在前、库行在后，段内首次出现序。
+    const QStringList expected{QStringLiteral("Zulu"), QStringLiteral("Alpha Pending"),
+                               QStringLiteral("Beta"), QStringLiteral("Alpha")};
+    for (int row = 0; row < expected.size(); ++row)
+        QCOMPARE(roleAt(model, row, EntryListModel::TitleRole).toString(), expected.at(row));
+
+    model.setSortOrder(EntryListModel::SortOrder::Default);
+    for (int row = 0; row < expected.size(); ++row)
+        QCOMPARE(roleAt(model, row, EntryListModel::TitleRole).toString(), expected.at(row));
+}
+
+void TstEntryList::sortByTitleKeepsInFlightSegmentFirst()
+{
+    EntryListModel model;
+    const auto pendingZ = entry(QStringLiteral("z"), QStringLiteral("Zulu"));
+    const auto pendingA = entry(QStringLiteral("p"), QStringLiteral("Alpha Pending"));
+    const auto libB = ingested(entry(QStringLiteral("b"), QStringLiteral("Beta")));
+    const auto libA = ingested(entry(QStringLiteral("a"), QStringLiteral("Alpha")));
+    model.sync({pendingZ, pendingA}, {libB, libA});
+
+    model.setSortOrder(EntryListModel::SortOrder::Title);
+
+    // 排序只作用于库段：在飞段恒首次出现序（重排它会让进度行乱跳，票 18 的理由），
+    // 且整体仍在库段之前。
+    const QStringList expected{QStringLiteral("Zulu"), QStringLiteral("Alpha Pending"),
+                               QStringLiteral("Alpha"), QStringLiteral("Beta")};
+    for (int row = 0; row < expected.size(); ++row)
+        QCOMPARE(roleAt(model, row, EntryListModel::TitleRole).toString(), expected.at(row));
+}
+
+void TstEntryList::sortByUploadDateNewestFirstMissingLast()
+{
+    EntryListModel model;
+    auto older = ingested(entry(QStringLiteral("o"), QStringLiteral("Older")));
+    older.uploadDate = QDate{2020, 1, 1};
+    auto newer = ingested(entry(QStringLiteral("n"), QStringLiteral("Newer")));
+    newer.uploadDate = QDate{2024, 1, 1};
+    const auto undated = ingested(entry(QStringLiteral("u"), QStringLiteral("Undated")));
+    const auto pending = entry(QStringLiteral("p"), QStringLiteral("Pending"));
+    model.sync({pending}, {older, newer, undated});
+
+    model.setSortOrder(EntryListModel::SortOrder::UploadDate);
+
+    const QStringList expected{QStringLiteral("Pending"), QStringLiteral("Newer"),
+                               QStringLiteral("Older"), QStringLiteral("Undated")};
+    for (int row = 0; row < expected.size(); ++row)
+        QCOMPARE(roleAt(model, row, EntryListModel::TitleRole).toString(), expected.at(row));
+}
+
+void TstEntryList::sortLabelsAndIndicesAgree()
+{
+    const QStringList labels = EntryListModel::sortLabels();
+    QCOMPARE(labels.size(), 3);
+    QCOMPARE(labels.at(0), QStringLiteral("默认"));
+    QCOMPARE(EntryListModel::defaultSortOrderIndex(), 0);
+    for (int index = 0; index < labels.size(); ++index) {
+        const auto order = EntryListModel::sortOrderAt(index);
+        QVERIFY(order.has_value());
+    }
+    QVERIFY(!EntryListModel::sortOrderAt(3).has_value());
+    QVERIFY(!EntryListModel::sortOrderAt(-1).has_value());
+}
+
+void TstEntryList::sortSurvivesNewSyncAndFiltering()
+{
+    EntryListModel model;
+    const auto libB = ingested(entry(QStringLiteral("b"), QStringLiteral("Beta")));
+    const auto libA = ingested(entry(QStringLiteral("a"), QStringLiteral("Alpha")));
+    model.sync({}, {libB, libA});
+    model.setSortOrder(EntryListModel::SortOrder::Title);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("Alpha"));
+
+    // 新 sync（库多一条）不打乱已选排序；搜索过滤后相对序不变。
+    const auto libC = ingested(entry(QStringLiteral("c"), QStringLiteral("Aardvark")));
+    model.sync({}, {libB, libA, libC});
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("Aardvark"));
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), QStringLiteral("Alpha"));
+
+    model.setSearchText(QStringLiteral("a"));
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(roleAt(model, 0, EntryListModel::TitleRole).toString(), QStringLiteral("Aardvark"));
+    QCOMPARE(roleAt(model, 1, EntryListModel::TitleRole).toString(), QStringLiteral("Alpha"));
+    QCOMPARE(roleAt(model, 2, EntryListModel::TitleRole).toString(), QStringLiteral("Beta"));
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

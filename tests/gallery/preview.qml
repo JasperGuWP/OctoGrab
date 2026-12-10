@@ -443,6 +443,61 @@ TestCase {
         }
     }
 
+    // v0.3 票 01 的样张：帧率数值列（有值 / 缺值占位）与库行缩略图播放叠层。
+    // 三行混排：yt-dlp 库行（全元数据 + 叠层）、待下载行（有帧率无叠层）、
+    // douyin 库行（缺帧率列留空占位，列位不许漂）。放窗口左外侧单独抓。
+    Column {
+        id: v03ticket01Demos
+        x: -5000
+        y: 60
+        spacing: 0
+
+        Rectangle {
+            width: 900
+            height: Theme.entryRowHeight * 3
+            color: Theme.canvasDefault
+            border.width: Theme.borderWidth
+            border.color: Theme.borderMuted
+
+            Column {
+                anchors.fill: parent
+
+                EntryRow {
+                    width: parent.width
+                    downloadState: "library"
+                    title: "Introducing SwitchX 3.0 | Beeble"
+                    author: "Beeble - VIDEO TO VFX"
+                    durationText: "2:44"
+                    sizeText: "72.9 MB"
+                    resolutionText: "2160p"
+                    fpsText: "25fps"
+                    backendName: "yt-dlp"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    width: parent.width
+                    downloadState: "pending"
+                    title: "解析出来还没下载的条目"
+                    author: "作者"
+                    durationText: "16:13"
+                    sizeText: "87.7 MB"
+                    resolutionText: "1080p"
+                    fpsText: "30fps"
+                    backendName: "yt-dlp"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    width: parent.width
+                    downloadState: "library"
+                    title: "差点忘了Google Vids也能生成视频"
+                    author: "秋裤"
+                    backendName: "douyin-downloader"
+                    watermarkFree: true
+                }
+            }
+        }
+    }
+
     // 票 06 的样张：档位下拉的两种上下文——全可用（YouTube 那类链接）与抖音
     // （音频档与 4K 档灰掉，原因就跟在项后面）。同样放在窗口左外侧单独抓。
     Column {
@@ -1539,6 +1594,9 @@ TestCase {
             // v0.2 票 02：设置窗外壳（左栏五类导航 + 右 pane 顶行）。
             grabItem(ticket02Demos, "ticket02-settings-window-" + schemes[s].name + ".png")
 
+            // v0.3 票 01：帧率列与播放叠层三行混排。
+            grabItem(v03ticket01Demos, "v03ticket01-list-info-" + schemes[s].name + ".png")
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1558,13 +1616,13 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 46  // 每主题二十三张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 48  // 每主题二十四张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
                            // 票 19 保存位置菜单弹出层、列位对齐样张、票 22 格式控件列、票 22 子菜单弹出层、
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
-                           // v0.2 票 02 设置窗外壳
+                           // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

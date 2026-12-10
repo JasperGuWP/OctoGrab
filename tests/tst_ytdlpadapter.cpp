@@ -62,6 +62,7 @@ class TstYtDlpAdapter : public QObject
 
 private slots:
     void dumpJsonFixtureProducesEntryWithRealMetadata();
+    void fpsRoundsToWholeFramesAndZeroOrAbsentStaysEmpty();
     void dumpJsonSkipsLinesThatAreNotInfoObjects();
     void playlistDumpJsonYieldsEveryEntryWithItsCollection();
     void channelDumpJsonReportsTheCollectionAsAChannel();
@@ -102,6 +103,8 @@ void TstYtDlpAdapter::dumpJsonFixtureProducesEntryWithRealMetadata()
     QCOMPARE(*entry.durationSeconds, qint64{213});
     QVERIFY(entry.resolutionHeight.has_value());
     QCOMPARE(*entry.resolutionHeight, 2160);
+    QVERIFY(entry.fps.has_value());
+    QCOMPARE(*entry.fps, 25);
     QVERIFY(entry.uploadDate.has_value());
     // 具名变量而不是就地 QDate{2009, 10, 25}：QCOMPARE 是宏，构造参数里的逗号会被当成宏分隔符。
     const QDate expectedUploadDate{2009, 10, 25};
@@ -120,6 +123,28 @@ void TstYtDlpAdapter::dumpJsonFixtureProducesEntryWithRealMetadata()
     // 解析出来还没入库。
     QVERIFY(!entry.provenance.has_value());
     QVERIFY(entry.libraryPath.isEmpty());
+}
+
+// 帧率上游报浮点（29.97 / 59.94 常见），界面数值列只收整数帧（4KVD+ 同样显 30fps / 60fps）。
+// 0 与缺失都按「没报」处理：0 fps 的视频不存在，写 0fps 是编造值。
+void TstYtDlpAdapter::fpsRoundsToWholeFramesAndZeroOrAbsentStaysEmpty()
+{
+    const QByteArray output =
+        "{\"extractor\":\"youtube\",\"id\":\"a\",\"title\":\"A\",\"fps\":29.97}\n"
+        "{\"extractor\":\"youtube\",\"id\":\"b\",\"title\":\"B\",\"fps\":60}\n"
+        "{\"extractor\":\"youtube\",\"id\":\"c\",\"title\":\"C\",\"fps\":0}\n"
+        "{\"extractor\":\"youtube\",\"id\":\"d\",\"title\":\"D\"}\n"
+        "{\"extractor\":\"youtube\",\"id\":\"e\",\"title\":\"E\",\"fps\":0.4}\n";
+    const QList<MediaEntry> entries = ytdlp::parseDumpJson(output, kYouTubeUrl);
+    QCOMPARE(entries.size(), qsizetype{5});
+    QVERIFY(entries[0].fps.has_value());
+    QCOMPARE(*entries[0].fps, 30);
+    QVERIFY(entries[1].fps.has_value());
+    QCOMPARE(*entries[1].fps, 60);
+    QVERIFY(!entries[2].fps.has_value());
+    QVERIFY(!entries[3].fps.has_value());
+    // 取整后是 0 也按没报：门在取整之后，不在取整之前。
+    QVERIFY(!entries[4].fps.has_value());
 }
 
 // 同一份解析器喂另一种真实输出（进度日志）：一行都不该被当成条目，也不该崩。

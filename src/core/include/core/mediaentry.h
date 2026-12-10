@@ -76,6 +76,8 @@ struct MediaEntry {
     std::optional<qint64> durationSeconds;
     std::optional<qint64> sizeBytes;
     std::optional<int> resolutionHeight;
+    // 整数帧（上游浮点四舍五入，29.97→30）；0 与缺失都按「没报」处理。
+    std::optional<int> fps;
     std::optional<QDate> uploadDate;
 
     // 从合集（播放列表 / 频道 / 主页）解析出来时才有值。单条链接解析出来的是空的。

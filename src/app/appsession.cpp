@@ -1065,6 +1065,27 @@ void AppSession::setCategoryIndex(int index)
     emit categoryIndexChanged();
 }
 
+QStringList AppSession::sortLabels() const
+{
+    return EntryListModel::sortLabels();
+}
+
+int AppSession::sortOrderIndex() const
+{
+    return m_sortOrderIndex;
+}
+
+void AppSession::setSortOrderIndex(int index)
+{
+    const auto order = EntryListModel::sortOrderAt(index);
+    if (!order || m_sortOrderIndex == index)
+        return;
+
+    m_sortOrderIndex = index;
+    m_model.setSortOrder(*order);
+    emit sortOrderIndexChanged();
+}
+
 void AppSession::setSearchText(const QString &text)
 {
     if (m_searchText == text)

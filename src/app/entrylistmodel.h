@@ -42,6 +42,7 @@ public:
         DurationTextRole,
         SizeTextRole,
         ResolutionTextRole,
+        FpsTextRole,
         ThumbnailUrlRole,
         DownloadStateRole,
         ProgressRole,
@@ -91,6 +92,20 @@ public:
     static QStringList categoryLabels();
     static std::optional<Category> categoryAt(int index);
     static int defaultCategoryIndex();
+
+    // 排序（v0.3 票 01，对齐 4KVD+ 的名称/日期排序）。**只作用于库段**：非库行在前、
+    // 库行在后的分区不变（票 18「在飞在前」），在飞段恒首次出现序（重排它进度行会乱跳）；
+    // 库段内默认 = 首次出现序。上传日期新的在前、缺值排段尾；名称用 localeAwareCompare。
+    // 不持久化（会话内有效）。
+    enum class SortOrder {
+        Default,
+        Title,
+        UploadDate,
+    };
+    static QStringList sortLabels();
+    static std::optional<SortOrder> sortOrderAt(int index);
+    static int defaultSortOrderIndex();
+    void setSortOrder(SortOrder order);
 
     explicit EntryListModel(QObject *parent = nullptr);
 
@@ -232,6 +247,7 @@ private:
     // 它的进度事件还在来，换个分类回来时状态得是对的。
     QList<int> m_visible;
     Category m_category = Category::All;
+    SortOrder m_sortOrder = SortOrder::Default;
     QString m_searchText;
     bool m_selectionEnabled = true;
 };

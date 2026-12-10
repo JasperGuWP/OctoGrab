@@ -83,6 +83,8 @@ QtObject {
     // 子菜单箭头（票 22）：E76C 两族都收，字形经样张人审（右向尖角，与 E70D 同族形状）。
     readonly property string iconChevronRight: "\ue76c"
     readonly property string iconPlay: "\ue768"
+    // 排序（v0.3 票 01）：E8CB 两族字体栅格化比对确认是上下箭头（qt-qml-visual-traps 实测清单）。
+    readonly property string iconSort: "\ue8cb"
     readonly property string iconFolder: "\ue838"
     readonly property string iconDelete: "\ue74d"
     // 票 07 起用：设置入口（工具条右端）与环境检测的缺项标记。
@@ -156,6 +158,9 @@ QtObject {
     readonly property int thumbnailProgressThickness: 3
     // 元数据数值列的固定列宽。ui.md 屏幕骨架 5：超宽屏上的扫读靠固定列位右对齐，不靠居中。
     readonly property int metadataColumnWidth: 64
+    // 帧率列（v0.3 票 01）：最坏「240fps」12px 等宽数字约 40，留 4 余量。
+    // 空值仍占位（缺字段整段省略但列位不缩），与大小/分辨率列同一条对齐政策。
+    readonly property int fpsColumnWidth: 44
     // 出处列的固定列宽。徽章簇钉在行右端，出处徽章若随后端名取自然宽，名字长短会把
     // 已处理徽章与数值列逐行推着走（2026-11-12 真窗口复审抓到：yt-dlp 行与 douyin 行差 73px）。
     // 按最坏内容实测预留（12px 字）：wx_channels_download 124 + 芯片两侧 padding 16

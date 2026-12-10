@@ -11,6 +11,7 @@ Item {
     property string durationText
     property string sizeText
     property string resolutionText
+    property string fpsText
     property url thumbnailSource
     // 七个取值来自 EntryListModel 的 downloadState 角色：
     // pending / queued / downloading / waitingConvert / converting / library / failed。
@@ -125,6 +126,8 @@ Item {
         source: row.thumbnailSource
         durationText: row.durationText
         progress: row.downloading || row.converting ? row.progress : -1
+        playOverlayVisible: row.inLibrary
+        onPlayOverlayClicked: row.playClicked()
     }
 
     // 右侧动作区。ui.md：下载中时这一格临时换成速度文字，不同时出现两套动作。
@@ -247,6 +250,11 @@ Item {
 
         MetricColumn {
             text: row.resolutionText
+        }
+
+        MetricColumn {
+            width: Theme.fpsColumnWidth
+            text: row.fpsText
         }
 
         // 出处列：固定列宽、徽章列内右对齐。列宽按最长后端名 + 覆盖箭头 + 水印徽章预留

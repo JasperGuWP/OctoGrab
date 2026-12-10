@@ -242,6 +242,7 @@ Window {
                     durationText: model.durationText
                     sizeText: model.sizeText
                     resolutionText: model.resolutionText
+                    fpsText: model.fpsText
                     thumbnailSource: model.thumbnailUrl
                     downloadState: model.downloadState
                     progress: model.downloadProgress

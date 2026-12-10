@@ -60,3 +60,6 @@ Desktop.ini
 
 # VS Code 的启动/任务配置写死了本机 Qt 路径，各机器自备，不入库
 .vscode/
+
+# v0.3 调研参考截图仅本地留存（仓库无二进制先例）
+.scratch/v0.3/ref/*.png
