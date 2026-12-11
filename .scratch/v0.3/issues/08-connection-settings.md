@@ -72,6 +72,8 @@ ui.md 骨架 6 五类→六类 + AGENTS.md 回写。
 
 ### 2026-12-11 — 落地记
 
+提交哈希：d3625e9（2026-12-11 /implement 指令提交，未推送）。
+
 按七问定案全量落地。形状：左栏六类（「连接」插第 2 位，key `connection`，后端四类
 pageIndex 顺移 2–5），页内一张 Card（代理节 + 并发 + 限速三节，CardTitle 16px 内联
 component）；core 新增 `ProxyProbe`（QNAM + QNetworkProxy，GET generate_204，10s
