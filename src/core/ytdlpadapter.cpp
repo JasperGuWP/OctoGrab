@@ -90,6 +90,16 @@ void YtDlpAdapter::setFfmpegLocation(const QString &path)
     m_ffmpegLocation = path;
 }
 
+void YtDlpAdapter::setProxyUrl(const QString &proxyUrl)
+{
+    m_proxyUrl = proxyUrl;
+}
+
+void YtDlpAdapter::setLimitRate(const QString &limitRate)
+{
+    m_limitRate = limitRate;
+}
+
 bool YtDlpAdapter::accepts(const QUrl &url) const
 {
     // 通用后端：yt-dlp 支持上千个站点，逐个列 host 既列不全也维护不动。
@@ -118,7 +128,7 @@ QProcess *YtDlpAdapter::prepareProcess(const QStringList &arguments)
 
 void YtDlpAdapter::resolve(const QUrl &url)
 {
-    QProcess *process = prepareProcess(ytdlp::resolveArguments(url));
+    QProcess *process = prepareProcess(ytdlp::resolveArguments(url, m_proxyUrl));
 
     // 解析结果要回带请求 URL：真实子进程是异步的，迟到的结果不能覆盖更新的一次请求。
     connect(process,
@@ -179,7 +189,7 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     QProcess *process = prepareProcess(
         ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl,
                                  m_ffmpegLocation, ytdlp::pinnedFormatFor(entry, tier),
-                                 entry.requestedSubtitles));
+                                 entry.requestedSubtitles, m_proxyUrl, m_limitRate));
 
     // --newline 保证一行一条进度，所以能按行读；半行留在 QIODevice 的行缓冲里等下一次。
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {

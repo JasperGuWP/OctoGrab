@@ -15,6 +15,7 @@
 #include <core/linkprobe.h>
 #include <core/networktransfer.h>
 #include <core/provisioning.h>
+#include <core/proxyprobe.h>
 #include <core/wechatadapter.h>
 #include <core/ytdlpadapter.h>
 #include <core/ytdlpoutput.h>
@@ -142,6 +143,38 @@ class AppSession : public QObject
     Q_PROPERTY(bool embedSubtitlesEnabled READ embedSubtitlesEnabled NOTIFY formatSupportChanged)
     Q_PROPERTY(QString embedSubtitlesReason READ embedSubtitlesReason NOTIFY formatSupportChanged)
 
+    // ---- 连接（v0.3 票 08，设置窗「连接」类）----
+    //
+    // 下载代理（yt-dlp 解析 + 下载都走，定案 1）/ 同时下载数（1–8 默认 3，四后端共用
+    // 全局队列）/ 限速（仅 yt-dlp 下载进程，每任务口径）。八键住 download 组，起进程时
+    // 读当前值——代理是网络环境不是内容属性，不做逐条派发承诺（定案 6）。
+    // 抖音/微信/dtk 各自上游机制不受影响；微信系统代理（抓包用）与这里完全两层。
+    // 这一组属性共用一个通知：它们在提交边界上一起变（照 resolveWindowChanged 先例）。
+    Q_PROPERTY(bool proxyEnabled READ proxyEnabled NOTIFY proxyChanged)
+    // Switch 可用性：仅「从未配好过」（地址+端口从未合法提交）时灰 + 原因细行（定案 5，
+    // 照票 05 嵌入开关缺 ffmpeg 先例）——杜绝「开了代理却静默直连」的隐私泄漏式失败。
+    Q_PROPERTY(bool proxyConfigured READ proxyConfigured NOTIFY proxyChanged)
+    Q_PROPERTY(QStringList proxyTypeLabels READ proxyTypeLabels CONSTANT)
+    Q_PROPERTY(int proxyTypeIndex READ proxyTypeIndex NOTIFY proxyChanged)
+    // 已提交的合法值：输入框初值取一次（Component.onCompleted），之后输入框自己管。
+    Q_PROPERTY(QString proxyHost READ proxyHost NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyPort READ proxyPort NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyUser READ proxyUser NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyPassword READ proxyPassword NOTIFY proxyChanged)
+    // A 案非法输入的红字细行（地址空/端口非 1–65535：不提交不持久化、保留上次合法值）。
+    // 空串 = 无错。改合法即清。
+    Q_PROPERTY(QString proxyError READ proxyError NOTIFY proxyChanged)
+    // 测试连接结论（照 dtk 卡先例）：untested / testing / ok / failed。改任一代理字段
+    // 清回未测试——旧结论说的是旧配置。
+    Q_PROPERTY(QString proxyTestLabel READ proxyTestLabel NOTIFY proxyChanged)
+    Q_PROPERTY(QString proxyTestTone READ proxyTestTone NOTIFY proxyChanged)
+    Q_PROPERTY(bool proxyTestEnabled READ proxyTestEnabled NOTIFY proxyChanged)
+    Q_PROPERTY(QStringList maxConcurrentLabels READ maxConcurrentLabels CONSTANT)
+    Q_PROPERTY(int maxConcurrentIndex READ maxConcurrentIndex NOTIFY maxConcurrentChanged)
+    // 已提交的规范化限速（空 = 不限速）与非法输入红字（不生效不持久化）。
+    Q_PROPERTY(QString limitRate READ limitRate NOTIFY limitRateChanged)
+    Q_PROPERTY(QString limitRateError READ limitRateError NOTIFY limitRateChanged)
+
     // ---- 解析窗（票 18，ADR-0011）----
     //
     // 窗口的显隐、芯片三档与置前都在这一层接线（照票 16 G1 的分工：服务层持有事实，
@@ -256,6 +289,23 @@ public:
     bool embedSubtitles() const;
     bool embedSubtitlesEnabled() const;
     QString embedSubtitlesReason() const;
+
+    bool proxyEnabled() const;
+    bool proxyConfigured() const;
+    QStringList proxyTypeLabels() const;
+    int proxyTypeIndex() const;
+    QString proxyHost() const;
+    QString proxyPort() const;
+    QString proxyUser() const;
+    QString proxyPassword() const;
+    QString proxyError() const;
+    QString proxyTestLabel() const;
+    QString proxyTestTone() const;
+    bool proxyTestEnabled() const;
+    QStringList maxConcurrentLabels() const;
+    int maxConcurrentIndex() const;
+    QString limitRate() const;
+    QString limitRateError() const;
 
     bool resolveWindowVisible() const;
     QString resolveWindowTitle() const;
@@ -376,6 +426,24 @@ public:
     Q_INVOKABLE void setDtkAddress(const QString &address);
     Q_INVOKABLE void setDtkApiKey(const QString &apiKey);
     Q_INVOKABLE void testDtkConnection();
+    // ---- 连接类的动作（v0.3 票 08）----
+    // 启用开关：从未配好过时递上来会被拒绝（界面上它灰着，键盘那一路仍可能送到这里）。
+    Q_INVOKABLE void setProxyEnabled(bool enabled);
+    Q_INVOKABLE void setProxyTypeIndex(int index);
+    // A 案提交：非法（地址空/端口非 1–65535）返回 false + proxyError 红字，不持久化、
+    // 保留上次合法值生效；合法即存并清错。改任一代理字段把测试结论清回未测试。
+    Q_INVOKABLE bool commitProxyHost(const QString &host);
+    Q_INVOKABLE bool commitProxyPort(const QString &port);
+    Q_INVOKABLE void commitProxyUser(const QString &user);
+    Q_INVOKABLE void commitProxyPassword(const QString &password);
+    // QNAM + QNetworkProxy 按已提交字段配代理，GET YouTube generate_204，10s 超时。
+    // 测「代理可达 + 鉴权通过」，非 yt-dlp 进程端到端（局限卡面如实说）。
+    Q_INVOKABLE void testProxyConnection();
+    // 1–8 默认 3。即时生效：调大即泵队列多起、调小不取消在飞（服务层语义）。
+    Q_INVOKABLE void setMaxConcurrentIndex(int index);
+    // 限速提交：空 = 不限速；纯数字或 K/M 后缀（大小写不敏感、允许小数）规范化后存；
+    // 非法返回 false + limitRateError 红字，不生效不持久化。
+    Q_INVOKABLE bool commitLimitRate(const QString &text);
     // fromSettingsWindow 只决定「文件没跟着搬」那句提示说给哪个面：设置窗改的留在设置窗，
     // 工具条 / 解析窗改的走主窗 notice——改目录时用户站在哪个面，话就说给哪个面。
     Q_INVOKABLE void setLibraryDirectory(const QString &path, bool fromSettingsWindow);
@@ -423,6 +491,10 @@ signals:
     void subtitleSelectionChanged();
     void subtitlePresetChanged();
     void embedSubtitlesChanged();
+    // 连接类那一组属性共用的通知（提交边界上一起变，理由见属性声明处）。
+    void proxyChanged();
+    void maxConcurrentChanged();
+    void limitRateChanged();
     // 解析窗那一组属性（显隐 / 标题 / 芯片 / 失败原因）共用的通知，理由见属性声明处。
     void resolveWindowChanged();
     // 把解析窗置前（raise + requestActivate）。显隐由 resolveWindowVisible 驱动，
@@ -502,6 +574,11 @@ private:
     void applyThemeMode(int mode);
     void loadPersistedSettings();
     bool ytdlpFileAvailable() const;
+    // 连接类提交后的统一接线（v0.3 票 08）：按已提交字段算代理 URL（启用且配好才非空）
+    // 递给适配器，限速一并递。起进程时读值，在飞进程不受影响（定案 6）。
+    void applyConnectionSettings();
+    // 改任一代理字段把测试结论清回未测试（照 dtk 地址/key 先例）。
+    void clearProxyTest();
 
     QString m_ytdlpPath;
     QString m_ytdlpOverride;
@@ -566,6 +643,29 @@ private:
     // Smart Mode 字幕预设与嵌入开关：持久化偏好（设置窗 yt-dlp 类）。
     ytdlp::SubtitlePreset m_subtitlePreset = ytdlp::SubtitlePreset::None;
     bool m_embedSubtitles = false;
+
+    // ---- 连接（v0.3 票 08）----
+    // 已提交的合法值（A 案：非法输入不落这里）。默认类型 SOCKS5（本地 Clash 类混合
+    // 端口最常见形态，定案 5）；账密可空 = 无鉴权，密码明文存 QSettings 照 dtk key 先例。
+    bool m_proxyEnabled = false;
+    ytdlp::ProxyType m_proxyType = ytdlp::ProxyType::Socks5;
+    QString m_proxyHost;
+    QString m_proxyPort;
+    QString m_proxyUser;
+    QString m_proxyPassword;
+    // 红字按字段各持一份：合法提交地址不该清掉端口的红字（端口非法输入还留在框里）。
+    QString m_proxyHostError;
+    QString m_proxyPortError;
+    QString m_proxyTestKey = QStringLiteral("untested");
+    QString m_proxyTestDetail;
+    // 配置代际：改任一代理字段递增；测试结论落地时对代际，不符即弃——
+    // testing 中改字段后，旧结论不许复活覆盖「未测试」。
+    int m_proxyConfigRevision = 0;
+    int m_proxyTestRevision = 0;
+    int m_maxConcurrent = 3;
+    QString m_limitRate;
+    QString m_limitRateError;
+    ProxyProbe m_proxyProbe;
 
     // ---- 解析窗的状态（票 18）----
     // 当前 / 最近一次解析是不是「拥有窗口的」那种（非直投）。直投不开窗，芯片也不出现。

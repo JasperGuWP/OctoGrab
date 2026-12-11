@@ -7,8 +7,8 @@ import OctoGrab.UI
 
 // 设置窗（v0.2 票 02，ui.md 屏幕骨架 6 反转）：设置的唯一住所。主窗推入式设置页随本票退役。
 // 非模态、原生标题栏、任务栏独立一条、关即藏、开时居中于主窗——照解析窗（票 18，ADR-0011）
-// 同一包语义。左栏五类：常规 + 每后端一类；右 pane 顶行是分类大标题与跨分类常驻的
-// 「检查后端更新」，顶行下方是 settingsNotice 细行（跨分类可见，非空才出现）。
+// 同一包语义。左栏六类（v0.3 票 08 起）：常规 + 连接 + 每后端一类；右 pane 顶行是分类大标题
+// 与跨分类常驻的「检查后端更新」，顶行下方是 settingsNotice 细行（跨分类可见，非空才出现）。
 //
 // 分类页常驻、visible 切换，不用 Loader：yt-dlp 覆盖框与 dtk 地址/key 走「初值取一次、
 // 之后自己管」的模式，销毁重建会丢未提交输入；各类滚动位置也顺势保住（骨架 6 不用 Loader
@@ -95,7 +95,17 @@ Window {
         wrapMode: Text.Wrap
     }
 
-    // 分类页外壳：常驻 + visible 切换 + 独立滚动，五类共一个形状。内容走 default alias
+    // 卡内小节标题（v0.3 票 08 连接卡）：16px 档，比页级 SectionTitle（20px）低一档。
+    component CardTitle: Text {
+        color: Theme.fgDefault
+        font.pixelSize: Theme.fontSizeSection
+        font.weight: Theme.fontWeightSemibold
+        font.contextFontMerging: true
+        lineHeightMode: Text.FixedHeight
+        lineHeight: Theme.lineHeightSection
+    }
+
+    // 分类页外壳：常驻 + visible 切换 + 独立滚动，六类共一个形状。内容走 default alias
     // 进页内列；状态卡由根上的 Instantiator 重parent 进 column（或页内声明的卡槽）。
     // paneWidth 从外面递页容器宽：列宽不能绑 contentItem 宽（Flickable 的 contentWidth
     // 反过来由子项隐式宽算，会成绑定环）。
@@ -328,7 +338,7 @@ Window {
                 wrapMode: Text.Wrap
             }
 
-            // ---- 五类页：常驻、visible 切换，各类独立滚动 ----
+            // ---- 六类页：常驻、visible 切换，各类独立滚动 ----
             Item {
                 id: categoryPane
 
@@ -534,9 +544,217 @@ Window {
                     }
                 }
 
-                // ---- yt-dlp：供给说明 + 状态卡 + 路径覆盖 ----
+                // ---- 连接（v0.3 票 08）：一张连接卡（代理节 + 并发 + 限速），无状态卡 ----
                 CategoryPage {
                     pageIndex: 1
+                    paneWidth: categoryPane.width
+
+                    Card {
+                        Layout.fillWidth: true
+                        implicitHeight: connectionBody.implicitHeight + padding * 2
+
+                        ColumnLayout {
+                            id: connectionBody
+
+                            anchors.fill: parent
+                            spacing: Theme.space2
+
+                            // ---- 下载代理 ----
+                            CardTitle {
+                                text: qsTr("下载代理")
+                            }
+
+                            HintText {
+                                text: qsTr("只作用于 yt-dlp 的解析与下载进程。抖音 / 微信视频号 / dtk "
+                                           + "走各自上游机制，不受这里影响；微信的「启动代理」是抓包用的"
+                                           + "系统代理，与这里互不干扰。")
+                            }
+
+                            Switch {
+                                text: qsTr("启用下载代理")
+                                checked: settingsWindow.session.proxyEnabled
+                                enabled: settingsWindow.session.proxyConfigured
+                                onToggled: settingsWindow.session.setProxyEnabled(checked)
+                            }
+
+                            HintText {
+                                visible: !settingsWindow.session.proxyConfigured
+                                text: qsTr("先填好代理地址与端口，才能启用。")
+                                color: Theme.severeFg
+                            }
+
+                            RowLayout {
+                                spacing: Theme.space2
+
+                                FieldLabel {
+                                    text: qsTr("类型")
+                                }
+
+                                ComboBox {
+                                    model: settingsWindow.session.proxyTypeLabels
+                                    Component.onCompleted: currentIndex = settingsWindow.session.proxyTypeIndex
+                                    onActivated: settingsWindow.session.setProxyTypeIndex(currentIndex)
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.space2
+
+                                FieldLabel {
+                                    text: qsTr("地址")
+                                }
+
+                                TextField {
+                                    Layout.fillWidth: true
+                                    font.family: Theme.fontFamilyMono
+                                    font.pixelSize: Theme.fontSizeMeta
+                                    // 初值取一次、editingFinished 提交（照 dtk/yt-dlp 覆盖框先例）。
+                                    // A 案：非法输入红字不提交，保留上次合法值生效。
+                                    Component.onCompleted: text = settingsWindow.session.proxyHost
+                                    onEditingFinished: settingsWindow.session.commitProxyHost(text)
+                                }
+
+                                FieldLabel {
+                                    Layout.leftMargin: Theme.space3
+                                    text: qsTr("端口")
+                                }
+
+                                TextField {
+                                    Layout.preferredWidth: 90
+                                    font.family: Theme.fontFamilyMono
+                                    font.pixelSize: Theme.fontSizeMeta
+                                    Component.onCompleted: text = settingsWindow.session.proxyPort
+                                    onEditingFinished: settingsWindow.session.commitProxyPort(text)
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: Theme.space2
+
+                                FieldLabel {
+                                    text: qsTr("账号")
+                                }
+
+                                TextField {
+                                    Layout.fillWidth: true
+                                    font.family: Theme.fontFamilyMono
+                                    font.pixelSize: Theme.fontSizeMeta
+                                    Component.onCompleted: text = settingsWindow.session.proxyUser
+                                    onEditingFinished: settingsWindow.session.commitProxyUser(text)
+                                }
+
+                                FieldLabel {
+                                    Layout.leftMargin: Theme.space3
+                                    text: qsTr("密码")
+                                }
+
+                                TextField {
+                                    Layout.fillWidth: true
+                                    echoMode: TextInput.Password
+                                    font.family: Theme.fontFamilyMono
+                                    font.pixelSize: Theme.fontSizeMeta
+                                    Component.onCompleted: text = settingsWindow.session.proxyPassword
+                                    onEditingFinished: settingsWindow.session.commitProxyPassword(text)
+                                }
+                            }
+
+                            HintText {
+                                text: qsTr("账号与密码可留空（无鉴权）。密码与 dtk 的 API key 一样，"
+                                           + "明文保存在本机设置里。")
+                            }
+
+                            RowLayout {
+                                spacing: Theme.space2
+
+                                Button {
+                                    text: qsTr("测试连接")
+                                    enabled: settingsWindow.session.proxyTestEnabled
+                                    onClicked: settingsWindow.session.testProxyConnection()
+                                }
+
+                                Text {
+                                    Layout.fillWidth: true
+                                    text: settingsWindow.session.proxyTestLabel
+                                    color: settingsWindow.session.proxyTestTone === "success" ? Theme.successFg
+                                            : settingsWindow.session.proxyTestTone === "danger" ? Theme.dangerFg
+                                            : settingsWindow.session.proxyTestTone === "accent" ? Theme.accentFg
+                                            : Theme.fgMuted
+                                    font.pixelSize: Theme.fontSizeMeta
+                                    font.contextFontMerging: true
+                                    verticalAlignment: Text.AlignVCenter
+                                    lineHeightMode: Text.FixedHeight
+                                    lineHeight: Theme.lineHeightMeta
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+
+                            HintText {
+                                text: qsTr("测试验证的是代理可达与鉴权通过（访问 YouTube 的连通探针），"
+                                           + "不代表 yt-dlp 进程端到端连通。")
+                            }
+
+                            HintText {
+                                visible: settingsWindow.session.proxyError.length > 0
+                                text: settingsWindow.session.proxyError
+                                color: Theme.severeFg
+                            }
+
+                            // ---- 同时下载数 ----
+                            CardTitle {
+                                Layout.topMargin: Theme.space3
+                                text: qsTr("同时下载数")
+                            }
+
+                            RowLayout {
+                                spacing: Theme.space2
+
+                                ComboBox {
+                                    model: settingsWindow.session.maxConcurrentLabels
+                                    Component.onCompleted: currentIndex = settingsWindow.session.maxConcurrentIndex
+                                    onActivated: settingsWindow.session.setMaxConcurrentIndex(currentIndex)
+                                }
+                            }
+
+                            HintText {
+                                text: qsTr("同时在飞的下载上限，四个后端共用。调大立即多起；"
+                                           + "调小不打断在飞的下载，它们跑完后落到新上限。")
+                            }
+
+                            // ---- 限速 ----
+                            CardTitle {
+                                Layout.topMargin: Theme.space3
+                                text: qsTr("限速")
+                            }
+
+                            TextField {
+                                Layout.preferredWidth: 240
+                                placeholderText: qsTr("如 500K 或 2M，留空不限速")
+                                font.family: Theme.fontFamilyMono
+                                font.pixelSize: Theme.fontSizeMeta
+                                Component.onCompleted: text = settingsWindow.session.limitRate
+                                onEditingFinished: settingsWindow.session.commitLimitRate(text)
+                            }
+
+                            HintText {
+                                visible: settingsWindow.session.limitRateError.length > 0
+                                text: settingsWindow.session.limitRateError
+                                color: Theme.severeFg
+                            }
+
+                            HintText {
+                                text: qsTr("只对 yt-dlp 下载进程生效，是每个任务各自的限速："
+                                           + "并发 3 × 限速 2M = 总吞吐最高约 6M。"
+                                           + "抖音 / 微信视频号 / dtk 上游没有这个能力。")
+                            }
+                        }
+                    }
+                }
+
+                // ---- yt-dlp：供给说明 + 状态卡 + 路径覆盖 ----
+                CategoryPage {
+                    pageIndex: 2
                     paneWidth: categoryPane.width
 
                     HintText {
@@ -654,7 +872,7 @@ Window {
                 CategoryPage {
                     id: douyinPage
 
-                    pageIndex: 2
+                    pageIndex: 3
                     paneWidth: categoryPane.width
 
                     HintText {
@@ -668,7 +886,7 @@ Window {
                 CategoryPage {
                     id: wechatPage
 
-                    pageIndex: 3
+                    pageIndex: 4
                     paneWidth: categoryPane.width
 
                     HintText {
@@ -682,7 +900,7 @@ Window {
                 CategoryPage {
                     id: dtkPage
 
-                    pageIndex: 4
+                    pageIndex: 5
                     paneWidth: categoryPane.width
 
                     HintText {

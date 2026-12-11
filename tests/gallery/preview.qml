@@ -1636,13 +1636,290 @@ TestCase {
         }
     }
 
+    // v0.3 票 08：连接卡两态——已配好启用（代理节 + 并发 + 限速）与从未配好
+    //（Switch 灰 + 原因细行 + 非法输入红字）。真卡住 app 层（SettingsWindow.qml，
+    // 依赖 AppSession），进不了只链 UI 模块的样张；用基础组件拼同款，整体组合由
+    // 真窗口验收兜（票 02 设置窗外壳同款先例）。
+    Column {
+        id: v03ticket08Demos
+        x: -6200
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            id: ticket08ConfiguredStrip
+            width: ticket08ConfiguredCard.width + Theme.space4 * 2
+            height: ticket08ConfiguredCard.implicitHeight + Theme.space3 * 2
+
+            Card {
+                id: ticket08ConfiguredCard
+
+                x: Theme.space4
+                y: Theme.space3
+                width: 560
+                implicitHeight: ticket08ConfiguredBody.implicitHeight + padding * 2
+
+                ColumnLayout {
+                    id: ticket08ConfiguredBody
+
+                    anchors.fill: parent
+                    spacing: Theme.space2
+
+                    Text {
+                        text: "下载代理"
+                        color: Theme.fgDefault
+                        font.pixelSize: Theme.fontSizeSection
+                        font.weight: Theme.fontWeightSemibold
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightSection
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "只作用于 yt-dlp 的解析与下载进程。抖音 / 微信视频号 / dtk 走各自上游机制，不受这里影响。"
+                        color: Theme.fgMuted
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                        wrapMode: Text.Wrap
+                    }
+                    Switch {
+                        text: "启用下载代理"
+                        checked: true
+                    }
+                    RowLayout {
+                        spacing: Theme.space2
+                        Text {
+                            text: "类型"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizeBody
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightBody
+                        }
+                        ComboBox {
+                            model: ["HTTP", "HTTPS", "SOCKS5"]
+                            currentIndex: 2
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.space2
+                        Text {
+                            text: "地址"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizeBody
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightBody
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            text: "127.0.0.1"
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                        Text {
+                            Layout.leftMargin: Theme.space3
+                            text: "端口"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizeBody
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightBody
+                        }
+                        TextField {
+                            Layout.preferredWidth: 90
+                            text: "7890"
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.space2
+                        Text {
+                            text: "账号"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizeBody
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightBody
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            text: "user"
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                        Text {
+                            Layout.leftMargin: Theme.space3
+                            text: "密码"
+                            color: Theme.fgDefault
+                            font.pixelSize: Theme.fontSizeBody
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightBody
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            text: "secret"
+                            echoMode: TextInput.Password
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                    }
+                    RowLayout {
+                        spacing: Theme.space2
+                        Button { text: "测试连接" }
+                        Text {
+                            text: "已连通：代理可达，YouTube 探针通过。"
+                            color: Theme.successFg
+                            font.pixelSize: Theme.fontSizeMeta
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightMeta
+                        }
+                    }
+                    Text {
+                        Layout.topMargin: Theme.space3
+                        text: "同时下载数"
+                        color: Theme.fgDefault
+                        font.pixelSize: Theme.fontSizeSection
+                        font.weight: Theme.fontWeightSemibold
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightSection
+                    }
+                    ComboBox {
+                        model: ["1", "2", "3", "4", "5", "6", "7", "8"]
+                        currentIndex: 2
+                    }
+                    Text {
+                        Layout.topMargin: Theme.space3
+                        text: "限速"
+                        color: Theme.fgDefault
+                        font.pixelSize: Theme.fontSizeSection
+                        font.weight: Theme.fontWeightSemibold
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightSection
+                    }
+                    TextField {
+                        Layout.preferredWidth: 240
+                        text: "2M"
+                        placeholderText: "如 500K 或 2M，留空不限速"
+                        font.family: Theme.fontFamilyMono
+                        font.pixelSize: Theme.fontSizeMeta
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "只对 yt-dlp 下载进程生效，是每个任务各自的限速：并发 3 × 限速 2M = 总吞吐最高约 6M。"
+                        color: Theme.fgMuted
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+        }
+
+        Strip {
+            id: ticket08UnconfiguredStrip
+            width: ticket08UnconfiguredCard.width + Theme.space4 * 2
+            height: ticket08UnconfiguredCard.implicitHeight + Theme.space3 * 2
+
+            Card {
+                id: ticket08UnconfiguredCard
+
+                x: Theme.space4
+                y: Theme.space3
+                width: 560
+                implicitHeight: ticket08UnconfiguredBody.implicitHeight + padding * 2
+
+                ColumnLayout {
+                    id: ticket08UnconfiguredBody
+
+                    anchors.fill: parent
+                    spacing: Theme.space2
+
+                    Text {
+                        text: "下载代理（从未配好）"
+                        color: Theme.fgDefault
+                        font.pixelSize: Theme.fontSizeSection
+                        font.weight: Theme.fontWeightSemibold
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightSection
+                    }
+                    Switch {
+                        text: "启用下载代理"
+                        checked: false
+                        enabled: false
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "先填好代理地址与端口，才能启用。"
+                        color: Theme.severeFg
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.space2
+                        TextField {
+                            Layout.fillWidth: true
+                            placeholderText: "代理服务器地址"
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                        TextField {
+                            Layout.preferredWidth: 90
+                            text: "99999"
+                            font.family: Theme.fontFamilyMono
+                            font.pixelSize: Theme.fontSizeMeta
+                        }
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        text: "端口要是 1–65535 的数字，这次修改没有保存。"
+                        color: Theme.severeFg
+                        font.pixelSize: Theme.fontSizeMeta
+                        font.contextFontMerging: true
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Theme.lineHeightMeta
+                        wrapMode: Text.Wrap
+                    }
+                    RowLayout {
+                        spacing: Theme.space2
+                        Button { text: "测试连接"; enabled: false }
+                        Text {
+                            text: "尚未测试。配好后点「测试连接」验证代理。"
+                            color: Theme.fgMuted
+                            font.pixelSize: Theme.fontSizeMeta
+                            font.contextFontMerging: true
+                            lineHeightMode: Text.FixedHeight
+                            lineHeight: Theme.lineHeightMeta
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     Column {
         id: ticket02Demos
         x: -5000
         y: 60
         spacing: Theme.space3
 
-        // 设置窗外壳（v0.2 票 02）：左栏五类导航 + 右 pane 顶行。真窗住 app 层
+        // 设置窗外壳（v0.2 票 02）：左栏六类导航（v0.3 票 08 起）+ 右 pane 顶行。真窗住 app 层
         //（SettingsWindow.qml，依赖 AppSession），进不了只链 UI 模块的样张；外壳用基础组件
         // 拼，整体组合由真窗口验收兜（票 01 同款先例）。
         Rectangle {
@@ -1681,6 +1958,7 @@ TestCase {
                         spacing: Theme.space1
 
                         NavItem { Layout.fillWidth: true; text: "常规"; checked: true }
+                        NavItem { Layout.fillWidth: true; text: "连接" }
                         NavItem { Layout.fillWidth: true; text: "yt-dlp" }
                         NavItem { Layout.fillWidth: true; text: "抖音" }
                         NavItem { Layout.fillWidth: true; text: "微信视频号" }
@@ -1878,7 +2156,7 @@ TestCase {
             // v0.2 票 01：工具条左段新形状（粘贴按钮 + 智能模式灯泡 Switch）两态。
             grabItem(ticket01Demos, "ticket01-paste-entry-" + schemes[s].name + ".png")
 
-            // v0.2 票 02：设置窗外壳（左栏五类导航 + 右 pane 顶行）。
+            // v0.2 票 02：设置窗外壳（左栏六类导航 + 右 pane 顶行）。
             grabItem(ticket02Demos, "ticket02-settings-window-" + schemes[s].name + ".png")
 
             // v0.3 票 01：帧率列与播放叠层三行混排。
@@ -1914,6 +2192,10 @@ TestCase {
             ticket06AudioRestDemo.menu.close()
             wait(300)
 
+            // v0.3 票 08：连接卡两态（已配好启用 / 从未配好灰 Switch + 红字）。
+            grabItem(ticket08ConfiguredStrip, "v03ticket08-connection-configured-" + schemes[s].name + ".png")
+            grabItem(ticket08UnconfiguredStrip, "v03ticket08-connection-unconfigured-" + schemes[s].name + ".png")
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -1933,7 +2215,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 62  // 每主题三十一张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 66  // 每主题三十三张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
@@ -1941,7 +2223,8 @@ TestCase {
                            // 票 23 dtk 卡列、票 23 全灰档位弹出层、v0.2 票 01 粘贴入口列、
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
                            // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层、
-                           // v0.3 票 05 字幕下拉两形与多选弹层、v0.3 票 06 音频格式两态与单级菜单
+                           // v0.3 票 05 字幕下拉两形与多选弹层、v0.3 票 06 音频格式两态与单级菜单、
+                           // v0.3 票 08 连接卡两态
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

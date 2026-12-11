@@ -90,6 +90,17 @@ target_link_libraries(tst_dtkadapter PRIVATE
     octograb_core
 )
 
+# 下载代理连通探针（v0.3 票 08）。QNAM + QNetworkProxy 指 loopback 假代理真跑一遍
+# HTTP 代理 / SOCKS5 握手 / 407 鉴权往返，不碰外网（照 fakedtkserver 先例）。
+qt_add_executable(tst_proxyprobe
+    tst_proxyprobe.cpp
+)
+
+target_link_libraries(tst_proxyprobe PRIVATE
+    Qt6::Test
+    octograb_core
+)
+
 # 后端供给（ADR-0003 的自动那一半）。fixtures/provisioning 下是裁剪过的真实 GitHub
 # releases/latest 响应与一个顶替 wx 发行包的小 zip——测试不联网，也不把 37MB 的真包入库。
 qt_add_executable(tst_provisioning
@@ -225,7 +236,7 @@ target_link_libraries(tst_pastedlink PRIVATE
     Qt6::Test
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont tst_pastedlink)
+foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_proxyprobe tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont tst_pastedlink)
     add_test(NAME ${test} COMMAND ${test})
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。

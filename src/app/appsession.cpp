@@ -55,6 +55,16 @@ const QLatin1StringView kKeySubtitlePreset{"download/subtitlePreset"};
 const QLatin1StringView kKeyEmbedSubtitles{"download/embedSubtitles"};
 // 旧键（票 16 的「解析后自动下载」）：只在启动迁移时读一次，读旧写新后删除。
 const QLatin1StringView kKeyAutoDownloadLegacy{"download/autoAfterResolve"};
+// 连接（v0.3 票 08）：八键住 download 组（照 audioFormat 先例）。代理类型存名字不存
+// 下标；密码明文（照 dtk key 先例，卡面注明）；限速存规范化字符串；并发存整数。
+const QLatin1StringView kKeyProxyEnabled{"download/proxyEnabled"};
+const QLatin1StringView kKeyProxyType{"download/proxyType"};
+const QLatin1StringView kKeyProxyHost{"download/proxyHost"};
+const QLatin1StringView kKeyProxyPort{"download/proxyPort"};
+const QLatin1StringView kKeyProxyUser{"download/proxyUser"};
+const QLatin1StringView kKeyProxyPassword{"download/proxyPassword"};
+const QLatin1StringView kKeyMaxConcurrent{"download/maxConcurrent"};
+const QLatin1StringView kKeyLimitRate{"download/limitRate"};
 // 代理进程的 pid。OctoGrab 自己崩了之后，下一次起来还要能把那个进程收掉：
 // 接过来的代理不是我们的子进程，杀不到，只能按记下来的 pid 找它。
 const QLatin1StringView kKeyWeChatProxyPid{"backend/wechat/proxyPid"};
@@ -169,8 +179,11 @@ int firstAvailableIndex(const QStringList &reasons)
 
 // 设置窗分类（v0.2 票 02）：顺序即左栏顺序，0 = 常规。key 是深链的稳定名字，
 // 与档位存名字不存下标同一条规则——左栏重排不会让芯片深链指错类。
+// 「连接」插第 2 位（v0.3 票 08 定案 7）：跨后端通用下载设置与常规同属「非后端」组，
+// 符合 4KVD+ General→Connection 顺序感；后端四类相对序不动。
 const QStringList kSettingsCategoryLabels = {
     QStringLiteral("常规"),
+    QStringLiteral("连接"),
     QStringLiteral("yt-dlp"),
     QStringLiteral("抖音"),
     QStringLiteral("微信视频号"),
@@ -181,6 +194,7 @@ int settingsCategoryIndexForKey(const QString &key)
 {
     static const QStringList keys = {
         QStringLiteral("general"),
+        QStringLiteral("connection"),
         QStringLiteral("ytdlp"),
         QStringLiteral("douyin"),
         QStringLiteral("wechat"),
@@ -231,6 +245,15 @@ AppSession::AppSession(QObject *parent)
                 refreshBackendCards();
                 emit backendsChanged();
             });
+    // 下载代理的测试结论（v0.3 票 08）：住连接卡那一行，不进状态卡（四张卡各归后端类）。
+    // 对配置代际：testing 中改过字段的话，这份结论说的是旧配置，丢弃。
+    connect(&m_proxyProbe, &ProxyProbe::tested, this, [this](bool ok, const QString &detail) {
+        if (m_proxyTestRevision != m_proxyConfigRevision)
+            return;
+        m_proxyTestKey = ok ? QStringLiteral("ok") : QStringLiteral("failed");
+        m_proxyTestDetail = detail;
+        emit proxyChanged();
+    });
     // 微信后端不进路由：视频号没有 URL 入口，粘进来的链接一条也不会分派给它（ADR-0002）。
     // 服务层从它这儿只收"临时区里出现了一个写完的产物"，收到就入库。
     m_service.addWeChatAdapter(&m_wechat);
@@ -1077,6 +1100,257 @@ QString AppSession::embedSubtitlesReason() const
     return m_service.formatSupport().reason;
 }
 
+// ---- 连接（v0.3 票 08）----
+
+bool AppSession::proxyEnabled() const
+{
+    return m_proxyEnabled;
+}
+
+bool AppSession::proxyConfigured() const
+{
+    // 只有合法值才提交得进来（A 案），所以「配好过」= 地址与端口都非空。
+    return !m_proxyHost.isEmpty() && !m_proxyPort.isEmpty();
+}
+
+QStringList AppSession::proxyTypeLabels() const
+{
+    return {QStringLiteral("HTTP"), QStringLiteral("HTTPS"), QStringLiteral("SOCKS5")};
+}
+
+int AppSession::proxyTypeIndex() const
+{
+    return static_cast<int>(m_proxyType);
+}
+
+QString AppSession::proxyHost() const
+{
+    return m_proxyHost;
+}
+
+QString AppSession::proxyPort() const
+{
+    return m_proxyPort;
+}
+
+QString AppSession::proxyUser() const
+{
+    return m_proxyUser;
+}
+
+QString AppSession::proxyPassword() const
+{
+    return m_proxyPassword;
+}
+
+QString AppSession::proxyError() const
+{
+    if (!m_proxyHostError.isEmpty() && !m_proxyPortError.isEmpty())
+        return m_proxyHostError + QLatin1Char(' ') + m_proxyPortError;
+    return m_proxyHostError.isEmpty() ? m_proxyPortError : m_proxyHostError;
+}
+
+QString AppSession::proxyTestLabel() const
+{
+    if (m_proxyTestKey == QLatin1StringView{"testing"})
+        return QStringLiteral("正在测试连接…");
+    if (m_proxyTestKey == QLatin1StringView{"ok"} || m_proxyTestKey == QLatin1StringView{"failed"})
+        return m_proxyTestDetail;
+    return QStringLiteral("尚未测试。配好后点「测试连接」验证代理。");
+}
+
+QString AppSession::proxyTestTone() const
+{
+    if (m_proxyTestKey == QLatin1StringView{"ok"})
+        return QStringLiteral("success");
+    if (m_proxyTestKey == QLatin1StringView{"failed"})
+        return QStringLiteral("danger");
+    if (m_proxyTestKey == QLatin1StringView{"testing"})
+        return QStringLiteral("accent");
+    return QStringLiteral("muted");
+}
+
+bool AppSession::proxyTestEnabled() const
+{
+    return proxyConfigured() && m_proxyTestKey != QLatin1StringView{"testing"};
+}
+
+QStringList AppSession::maxConcurrentLabels() const
+{
+    QStringList labels;
+    for (int value = 1; value <= 8; ++value)
+        labels.append(QString::number(value));
+    return labels;
+}
+
+int AppSession::maxConcurrentIndex() const
+{
+    return m_maxConcurrent - 1;
+}
+
+QString AppSession::limitRate() const
+{
+    return m_limitRate;
+}
+
+QString AppSession::limitRateError() const
+{
+    return m_limitRateError;
+}
+
+void AppSession::applyConnectionSettings()
+{
+    QString proxyUrl;
+    if (m_proxyEnabled && proxyConfigured()) {
+        proxyUrl = ytdlp::proxyUrlFor(m_proxyType, m_proxyHost, m_proxyPort,
+                                      m_proxyUser, m_proxyPassword)
+                       .value_or(QString());
+    }
+    m_adapter.setProxyUrl(proxyUrl);
+    m_adapter.setLimitRate(m_limitRate);
+}
+
+void AppSession::clearProxyTest()
+{
+    ++m_proxyConfigRevision;
+    m_proxyTestKey = QStringLiteral("untested");
+    m_proxyTestDetail.clear();
+}
+
+void AppSession::setProxyEnabled(bool enabled)
+{
+    // 从未配好过时拒绝：开了代理却静默直连是隐私泄漏式失败（定案 5）。
+    if (enabled && !proxyConfigured())
+        return;
+    if (enabled == m_proxyEnabled)
+        return;
+    m_proxyEnabled = enabled;
+    QSettings().setValue(QString::fromLatin1(kKeyProxyEnabled), enabled);
+    applyConnectionSettings();
+    emit proxyChanged();
+}
+
+void AppSession::setProxyTypeIndex(int index)
+{
+    if (index < 0 || index > 2 || index == static_cast<int>(m_proxyType))
+        return;
+    m_proxyType = static_cast<ytdlp::ProxyType>(index);
+    storeValue(QString::fromLatin1(kKeyProxyType), ytdlp::proxyTypeName(m_proxyType));
+    clearProxyTest();
+    applyConnectionSettings();
+    emit proxyChanged();
+}
+
+bool AppSession::commitProxyHost(const QString &host)
+{
+    const QString trimmed = host.trimmed();
+    // A 案：地址空/夹空白不提交不持久化，保留上次合法值生效。校验与 URL 构造同一处
+    //（proxyUrlFor），端口用占位合法值——这里只裁地址这一维。
+    if (!ytdlp::proxyUrlFor(m_proxyType, trimmed, QStringLiteral("1"), QString(), QString())) {
+        m_proxyHostError = QStringLiteral("代理地址不能为空或含空格，这次修改没有保存。");
+        emit proxyChanged();
+        return false;
+    }
+    m_proxyHostError.clear();
+    if (trimmed != m_proxyHost) {
+        m_proxyHost = trimmed;
+        storeValue(QString::fromLatin1(kKeyProxyHost), trimmed);
+        clearProxyTest();
+        applyConnectionSettings();
+    }
+    emit proxyChanged();
+    return true;
+}
+
+bool AppSession::commitProxyPort(const QString &port)
+{
+    const QString trimmed = port.trimmed();
+    if (!ytdlp::proxyUrlFor(m_proxyType, QStringLiteral("127.0.0.1"), trimmed,
+                            QString(), QString())) {
+        m_proxyPortError = QStringLiteral("端口要是 1–65535 的数字，这次修改没有保存。");
+        emit proxyChanged();
+        return false;
+    }
+    m_proxyPortError.clear();
+    if (trimmed != m_proxyPort) {
+        m_proxyPort = trimmed;
+        storeValue(QString::fromLatin1(kKeyProxyPort), trimmed);
+        clearProxyTest();
+        applyConnectionSettings();
+    }
+    emit proxyChanged();
+    return true;
+}
+
+void AppSession::commitProxyUser(const QString &user)
+{
+    // 账密不修剪：真实凭证的首尾空格不能被静默改写（其余键走 storedValue 的修剪，
+    // 这两个键的读侧也原样读）。空 = 无鉴权。
+    if (user == m_proxyUser)
+        return;
+    m_proxyUser = user;
+    storeValue(QString::fromLatin1(kKeyProxyUser), user);
+    clearProxyTest();
+    applyConnectionSettings();
+    emit proxyChanged();
+}
+
+void AppSession::commitProxyPassword(const QString &password)
+{
+    if (password == m_proxyPassword)
+        return;
+    m_proxyPassword = password;
+    storeValue(QString::fromLatin1(kKeyProxyPassword), password);
+    clearProxyTest();
+    applyConnectionSettings();
+    emit proxyChanged();
+}
+
+void AppSession::testProxyConnection()
+{
+    if (!proxyTestEnabled())
+        return;
+    m_proxyTestKey = QStringLiteral("testing");
+    m_proxyTestDetail.clear();
+    m_proxyTestRevision = m_proxyConfigRevision;
+    emit proxyChanged();
+    // 测的是已提交字段配出的代理，与启用开关无关：用户配好先测再启用是正常顺序。
+    const QString proxyUrl =
+        ytdlp::proxyUrlFor(m_proxyType, m_proxyHost, m_proxyPort, m_proxyUser, m_proxyPassword)
+            .value_or(QString());
+    m_proxyProbe.test(proxyUrl);
+}
+
+void AppSession::setMaxConcurrentIndex(int index)
+{
+    const int value = qBound(1, index + 1, 8);
+    if (value == m_maxConcurrent)
+        return;
+    m_maxConcurrent = value;
+    QSettings().setValue(QString::fromLatin1(kKeyMaxConcurrent), value);
+    m_service.setMaxConcurrentDownloads(value);
+    emit maxConcurrentChanged();
+}
+
+bool AppSession::commitLimitRate(const QString &text)
+{
+    const auto normalized = ytdlp::normalizeLimitRate(text);
+    if (!normalized) {
+        m_limitRateError =
+            QStringLiteral("认不出这个限速写法。用纯数字或 K/M 后缀，如 500K 或 2M。");
+        emit limitRateChanged();
+        return false;
+    }
+    m_limitRateError.clear();
+    if (*normalized != m_limitRate) {
+        m_limitRate = *normalized;
+        storeValue(QString::fromLatin1(kKeyLimitRate), m_limitRate);
+        applyConnectionSettings();
+    }
+    emit limitRateChanged();
+    return true;
+}
+
 void AppSession::setSubtitleLanguageChecked(int index, bool checked)
 {
     const QString language = subtitleLanguages().value(index);
@@ -1892,6 +2166,30 @@ void AppSession::loadPersistedSettings()
         m_subtitlePreset = *preset;
     m_embedSubtitles = settings.value(QString::fromLatin1(kKeyEmbedSubtitles), false).toBool();
     m_service.setEmbedSubtitles(m_embedSubtitles);
+
+    // 连接（v0.3 票 08）：八键住 download 组。认不出的名字/值不猜，留在内置默认。
+    // 地址+端口一起过一遍 proxyUrlFor 才认（注册表被手改坏时不发明半个配置）；
+    // 启用位只在配好过时才认——杜绝「开了代理却静默直连」。
+    if (const auto type = ytdlp::proxyTypeForName(
+            settings.value(QString::fromLatin1(kKeyProxyType)).toString()))
+        m_proxyType = *type;
+    const QString proxyHost = storedValue(QString::fromLatin1(kKeyProxyHost));
+    const QString proxyPort = storedValue(QString::fromLatin1(kKeyProxyPort));
+    if (ytdlp::proxyUrlFor(m_proxyType, proxyHost, proxyPort, QString(), QString())) {
+        m_proxyHost = proxyHost;
+        m_proxyPort = proxyPort;
+    }
+    // 账密原样读（不修剪）：与提交侧同一条理由，真实凭证的首尾空格不被改写。
+    m_proxyUser = settings.value(QString::fromLatin1(kKeyProxyUser)).toString();
+    m_proxyPassword = settings.value(QString::fromLatin1(kKeyProxyPassword)).toString();
+    m_proxyEnabled = settings.value(QString::fromLatin1(kKeyProxyEnabled), false).toBool()
+                     && proxyConfigured();
+    m_maxConcurrent = qBound(1, settings.value(QString::fromLatin1(kKeyMaxConcurrent), 3).toInt(), 8);
+    m_service.setMaxConcurrentDownloads(m_maxConcurrent);
+    // 存的是规范化字符串；万一被手改成认不出的写法，按不限速处理，不猜。
+    m_limitRate = ytdlp::normalizeLimitRate(storedValue(QString::fromLatin1(kKeyLimitRate)))
+                      .value_or(QString());
+    applyConnectionSettings();
 }
 
 void AppSession::refreshTierSupport()

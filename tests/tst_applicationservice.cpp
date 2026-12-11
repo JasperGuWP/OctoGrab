@@ -773,6 +773,13 @@ private slots:
     void importDedupesSameKeyWithinFile();
     void importWeChatHashKeyEntryHasEmptyRoutes();
     void importCreatesNoLibraryRecordsAndTriggersNoDownload();
+
+    // v0.3 票 08：并发上限进配置（原硬编码 3）。1–8 默认 3，调大即泵队列多起、
+    // 调小不取消在飞自然跑完落到新上限（定案 3）。
+    void concurrentLimitIsConfigurableDownToOne();
+    void raisingTheLimitPumpsQueuedDownloadsImmediately();
+    void loweringTheLimitLetsInFlightDownloadsFinish();
+    void concurrentLimitIsClampedToTheSupportedRange();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -3984,6 +3991,99 @@ void TstApplicationService::importCreatesNoLibraryRecordsAndTriggersNoDownload()
     QVERIFY(seam.service.library().entries().isEmpty());
     QCOMPARE(seam.adapter.startedDownloads(), 0);
     QVERIFY(seam.service.resolvedEntries().isEmpty());
+}
+
+// 上限调到 1：七条照收，但同一时刻只有一条真起了进程；完成一条补一条。
+void TstApplicationService::concurrentLimitIsConfigurableDownToOne()
+{
+    MainSeam seam;
+    seam.service.setMaxConcurrentDownloads(1);
+    QList<MediaEntry> batch;
+    for (int index = 0; index < 7; ++index)
+        batch.append(candidate(kTitle, kAuthor, QStringLiteral("id%1").arg(index)));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 7);
+    QCOMPARE(seam.adapter.startedDownloads(), 1);
+
+    seam.adapter.completeNextDownload();
+    QCOMPARE(seam.adapter.startedDownloads(), 2);
+    while (seam.adapter.hasHeldDownloads())
+        seam.adapter.completeNextDownload();
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{7});
+}
+
+// 调大即生效：三条在飞、四条排队时把上限调到 5，排队的立刻补两条上来，不等谁完成。
+void TstApplicationService::raisingTheLimitPumpsQueuedDownloadsImmediately()
+{
+    MainSeam seam;
+    QList<MediaEntry> batch;
+    for (int index = 0; index < 7; ++index)
+        batch.append(candidate(kTitle, kAuthor, QStringLiteral("id%1").arg(index)));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 7);
+    QCOMPARE(seam.adapter.startedDownloads(), 3);
+
+    seam.service.setMaxConcurrentDownloads(5);
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+}
+
+// 调小不取消在飞：五条在飞时把上限调到 2，一条都不打断；完成三条之后队列才继续，
+// 且补到两条为止——在飞的自然跑完落到新上限。
+void TstApplicationService::loweringTheLimitLetsInFlightDownloadsFinish()
+{
+    MainSeam seam;
+    seam.service.setMaxConcurrentDownloads(5);
+    QList<MediaEntry> batch;
+    for (int index = 0; index < 8; ++index)
+        batch.append(candidate(kTitle, kAuthor, QStringLiteral("id%1").arg(index)));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 8);
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+
+    seam.service.setMaxConcurrentDownloads(2);
+    QCOMPARE(seam.adapter.startedDownloads(), 5); // 没有取消，也没有新起。
+
+    seam.adapter.completeNextDownload(); // 在飞 4，仍高于新上限：不补。
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+    seam.adapter.completeNextDownload(); // 在飞 3：不补。
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+    seam.adapter.completeNextDownload(); // 在飞 2：不补。
+    QCOMPARE(seam.adapter.startedDownloads(), 5);
+    seam.adapter.completeNextDownload(); // 在飞 1：补一条到 2。
+    QCOMPARE(seam.adapter.startedDownloads(), 6);
+
+    while (seam.adapter.hasHeldDownloads())
+        seam.adapter.completeNextDownload();
+    QCOMPARE(seam.service.library().entries().size(), qsizetype{8});
+    QCOMPARE(seam.adapter.startedDownloads(), 8);
+}
+
+// 界面上只有 1–8 的选项，但服务层不假设界面递对了：越界值收到边界上。
+void TstApplicationService::concurrentLimitIsClampedToTheSupportedRange()
+{
+    MainSeam seam;
+    QList<MediaEntry> batch;
+    for (int index = 0; index < 10; ++index)
+        batch.append(candidate(kTitle, kAuthor, QStringLiteral("id%1").arg(index)));
+    seam.adapter.scriptResolution(batch);
+    QVERIFY(seam.service.resolveUrl(batch.first().sourceUrl));
+    seam.adapter.holdDownload(true);
+
+    seam.service.setMaxConcurrentDownloads(0);
+    QCOMPARE(seam.service.downloadBatch(requestsFor(batch), TierSelection{}).size(), 10);
+    QCOMPARE(seam.adapter.startedDownloads(), 1);
+
+    seam.service.setMaxConcurrentDownloads(99);
+    QCOMPARE(seam.adapter.startedDownloads(), 8);
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

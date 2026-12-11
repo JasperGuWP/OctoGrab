@@ -38,6 +38,11 @@ public:
     // 托管 yt-dlp 配托管 ffmpeg 时由 AppSession 递进来；下载参数会带上
     // --ffmpeg-location，合流不再依赖用户 PATH 上碰巧有没有 ffmpeg。
     void setFfmpegLocation(const QString &path);
+    // 下载代理与限速（v0.3 票 08）：AppSession 在设置提交时递进来，起进程时读当前值——
+    // 代理是网络环境不是内容属性，不做逐条派发承诺（定案 6），在飞进程不受改动影响。
+    // 代理作用于解析 + 下载（定案 1），限速只作用于下载（定案 4）。空串 = 不带该参数。
+    void setProxyUrl(const QString &proxyUrl);
+    void setLimitRate(const QString &limitRate);
 
 private:
     // 建好进程、填上程序与参数，但不 start()：调用方连完信号再启动，
@@ -47,6 +52,8 @@ private:
     QString m_executablePath;
     QString m_ffmpegLocation;
     QString m_stagingDirectory;
+    QString m_proxyUrl;
+    QString m_limitRate;
 };
 
 } // namespace octograb

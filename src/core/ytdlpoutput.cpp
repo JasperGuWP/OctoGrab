@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QJsonValue>
+#include <QRegularExpression>
 
 #include <core/platform.h>
 
@@ -711,9 +712,9 @@ QString parseVersionOutput(const QByteArray &output)
     return {};
 }
 
-QStringList resolveArguments(const QUrl &url)
+QStringList resolveArguments(const QUrl &url, const QString &proxyUrl)
 {
-    return {
+    QStringList arguments{
         // 不带 --no-playlist：合集类 URL（播放列表、频道、主页）就是要展开成条目列表，
         // 那正是解析的用途。代价是 watch?v=X&list=PL 这种链接也会展开成整个播放列表——
         // 这是 yt-dlp 自己的默认读法（2026-10-30 本机实测三条全出），不按平台去嗅 URL 形状。
@@ -723,8 +724,12 @@ QStringList resolveArguments(const QUrl &url)
         // 代价是逐条完整解析，大合集期间界面停在骨架屏上（不做增量流式：那会反复重排列表）。
         QStringLiteral("--no-warnings"),
         QStringLiteral("--dump-json"),
-        url.toString(),
     };
+    // 代理（v0.3 票 08 定案 1）：解析也走——直连不通的网络环境里，解析不走代理第一步就失败。
+    if (!proxyUrl.isEmpty())
+        arguments << QStringLiteral("--proxy") << proxyUrl;
+    arguments << url.toString();
+    return arguments;
 }
 
 QStringList downloadArguments(const TierSelection &tier,
@@ -733,7 +738,9 @@ QStringList downloadArguments(const TierSelection &tier,
                               const QUrl &url,
                               const QString &ffmpegLocation,
                               std::optional<TierFormatCandidate> pinned,
-                              const QStringList &subtitleLanguages)
+                              const QStringList &subtitleLanguages,
+                              const QString &proxyUrl,
+                              const QString &limitRate)
 {
     // 钉死（票 04）：显示的那个格式排最前，既有档位表达式作兜底链——候选失效时
     // yt-dlp 沿链静默回退，不新造失败态。音频档无视钉死（音频路不动）。
@@ -770,9 +777,79 @@ QStringList downloadArguments(const TierSelection &tier,
         arguments << QStringLiteral("--ffmpeg-location") << ffmpegLocation;
     // 字幕（票 05）：空清单时一个字都不加，既有下载参数零回归。
     arguments << subtitleArguments(subtitleLanguages);
+    // 代理与限速（v0.3 票 08）：空串时一个字都不加。限速只住下载参数（解析不加）。
+    if (!proxyUrl.isEmpty())
+        arguments << QStringLiteral("--proxy") << proxyUrl;
+    if (!limitRate.isEmpty())
+        arguments << QStringLiteral("--limit-rate") << limitRate;
     // URL 必须是最后一个：混在中间会被 yt-dlp 当成第二个位置参数。
     arguments << url.toString();
     return arguments;
+}
+
+QString proxyTypeName(ProxyType type)
+{
+    switch (type) {
+    case ProxyType::Http:
+        return QStringLiteral("http");
+    case ProxyType::Https:
+        return QStringLiteral("https");
+    case ProxyType::Socks5:
+        return QStringLiteral("socks5");
+    }
+    return {};
+}
+
+std::optional<ProxyType> proxyTypeForName(const QString &name)
+{
+    for (const auto type : {ProxyType::Http, ProxyType::Https, ProxyType::Socks5}) {
+        if (proxyTypeName(type) == name)
+            return type;
+    }
+    return std::nullopt;
+}
+
+std::optional<QString> proxyUrlFor(ProxyType type,
+                                   const QString &host,
+                                   const QString &port,
+                                   const QString &user,
+                                   const QString &password)
+{
+    const QString trimmedHost = host.trimmed();
+    if (trimmedHost.isEmpty() || trimmedHost.contains(QRegularExpression(QStringLiteral("\\s"))))
+        return std::nullopt;
+    const QString trimmedPort = port.trimmed();
+    if (trimmedPort.isEmpty()
+        || !std::all_of(trimmedPort.begin(), trimmedPort.end(), [](QChar character) {
+               return character.isDigit();
+           }))
+        return std::nullopt;
+    bool portOk = false;
+    const int portNumber = trimmedPort.toInt(&portOk);
+    if (!portOk || portNumber < 1 || portNumber > 65535)
+        return std::nullopt;
+
+    QString userInfo;
+    if (!user.isEmpty()) {
+        userInfo = QString::fromUtf8(QUrl::toPercentEncoding(user));
+        if (!password.isEmpty())
+            userInfo += QLatin1Char(':') + QString::fromUtf8(QUrl::toPercentEncoding(password));
+        userInfo += QLatin1Char('@');
+    }
+    return QStringLiteral("%1://%2%3:%4")
+        .arg(proxyTypeName(type), userInfo, trimmedHost, trimmedPort);
+}
+
+std::optional<QString> normalizeLimitRate(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return QString();
+    static const QRegularExpression pattern(QStringLiteral("^(\\d+(?:\\.\\d+)?)([kKmM]?)$"));
+    const QRegularExpressionMatch match = pattern.match(trimmed);
+    if (!match.hasMatch())
+        return std::nullopt;
+    return match.captured(1) + match.captured(2).toUpper();
 }
 
 } // namespace octograb::ytdlp

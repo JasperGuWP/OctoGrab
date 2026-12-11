@@ -70,7 +70,9 @@ QStringList subtitleRequestForPreset(SubtitlePreset preset, const MediaEntry &en
 std::optional<DownloadProgress> parseProgressLine(QStringView line);
 
 // 解析参数。合集类 URL 会展开成条目列表（批量就是靠它），理由与代价写在实现处。
-QStringList resolveArguments(const QUrl &url);
+// proxyUrl（v0.3 票 08）：非空时带 --proxy——会配代理的用户几乎都是直连不通的网络
+// 环境，解析不走代理则第一步就失败（定案 1）。空串一个字都不加。
+QStringList resolveArguments(const QUrl &url, const QString &proxyUrl = {});
 
 // `yt-dlp --version` 的输出 → 版本号。它只打一行（形如 "2026.10.26"），但被包管理器
 // 装的 shim 会在前面多打几行告警，所以取第一行非空的、且看起来像版本号的那一行。
@@ -110,12 +112,44 @@ QString productMissingReason(QStringView backendOutput);
 // pinned（v0.3 票 04）：钉死显示的那个格式，-f 写「id+id/既有档位表达式」——候选失效时
 // yt-dlp 沿兜底链静默回退。音频档无视它（音频路不动）。
 // subtitleLanguages（v0.3 票 05）：非空时带上字幕参数，产物 %(id)s.<lang>.srt 落临时区。
+// proxyUrl / limitRate（v0.3 票 08）：非空时分别带 --proxy / --limit-rate。限速只作用于
+// 下载进程（解析元数据量小，不加）；--limit-rate 是每进程限速，不是全局限速（定案 4）。
 QStringList downloadArguments(const TierSelection &tier,
                               const QString &stagingDirectory,
                               const QString &resultFilePath,
                               const QUrl &url,
                               const QString &ffmpegLocation,
                               std::optional<TierFormatCandidate> pinned = std::nullopt,
-                              const QStringList &subtitleLanguages = {});
+                              const QStringList &subtitleLanguages = {},
+                              const QString &proxyUrl = {},
+                              const QString &limitRate = {});
+
+// ---- 下载代理与限速（v0.3 票 08，设置窗「连接」类）----
+
+// 代理类型三项（定案 5：比照做不照抄多收 HTTP——本地 Clash 类混合端口最常见形态，
+// yt-dlp 原生认 http://）。默认 SOCKS5 是调用方的初值，不是这里的翻译规则。
+enum class ProxyType {
+    Http,
+    Https,
+    Socks5,
+};
+
+// 名字持久化（照 subtitlePresetName 先例）：QSettings 存名字不存下标。
+QString proxyTypeName(ProxyType type);
+std::optional<ProxyType> proxyTypeForName(const QString &name);
+
+// 已提交字段 → --proxy 的 URL。A 案（定案 5）：地址空（含纯空白）/ 端口非 1–65535 →
+// nullopt，调用方红字不提交不持久化、保留上次合法值。账密可空 = 无鉴权段；只有密码
+// 没有账号时无从附着，同样无鉴权段。userinfo 里的保留字符 percent-encode。
+std::optional<QString> proxyUrlFor(ProxyType type,
+                                   const QString &host,
+                                   const QString &port,
+                                   const QString &user,
+                                   const QString &password);
+
+// 限速输入 → 规范化字符串（定案 4）：纯数字或 K/M 后缀（大小写不敏感、允许小数，
+// 照 yt-dlp 语法），后缀统一大写。空 / 纯空白 = 不限速（合法，返回空串）。
+// 认不出的写法（abc、5G、2MB 等）→ nullopt，调用方红字不生效不持久化。
+std::optional<QString> normalizeLimitRate(const QString &text);
 
 } // namespace octograb::ytdlp

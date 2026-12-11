@@ -109,6 +109,10 @@ public:
     void setEmbedSubtitles(bool embed);
     bool embedSubtitles() const;
 
+    // 同时在飞的下载上限（v0.3 票 08，原硬编码 3 收进配置）：1–8 默认 3，越界收到边界。
+    // 四后端共用的全局队列。调大即泵队列多起；调小不取消在飞，自然跑完落到新上限。
+    void setMaxConcurrentDownloads(int count);
+
     // 用户动作。没有适配器接受该 URL 时返回 false。
     bool resolveUrl(const QUrl &url);
     // 这一次解析是不是直投（票 18）：承担解析的适配器（路由顺序里第一个 canResolve 的）
@@ -277,8 +281,10 @@ private:
     QList<RoutedEntry> m_resolvedEntries;
     QList<Attempt> m_running;
     // 收下但还没起的下载。全选一个几百条的频道不能起几百个子进程：后端会被平台限流，
-    // 磁盘与内存也扛不住。同时在飞的上限见 applicationservice.cpp 顶部那个常量。
+    // 磁盘与内存也扛不住。同时在飞的上限可配（setMaxConcurrentDownloads），默认 3——
+    // 桌面下载器的通行值（对标的 4K Video Downloader+ 同款默认）。
     QList<Attempt> m_queued;
+    int m_maxConcurrentDownloads = 3;
     QUrl m_pendingResolveUrl;
     QString m_resolveFailureReason;
     // 首帧抽帧（票 20）：入库时抽一条、ffmpeg 到位 / 换库目录时补齐存量。

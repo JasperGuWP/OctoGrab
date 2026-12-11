@@ -89,6 +89,14 @@ private slots:
     void downloadArgumentsCarrySubtitlesBeforeTheUrl();
     void stagedSubtitleFilesPicksOnlyThisContentSrts();
     void subtitlePresetExpandsToGlobsOrTheEntryCandidates();
+    // v0.3 票 08：下载代理与限速（设置窗「连接」类）。参数构造是纯函数，照钉死/字幕先例。
+    void proxyTypeNamesRoundTripAndUnknownIsRejected();
+    void proxyUrlCarriesSchemeCredentialsAndPort();
+    void proxyUrlRejectsEmptyHostAndBadPort();
+    void limitRateNormalizesNumbersAndSuffixes();
+    void limitRateRejectsWhatYtdlpCannotParse();
+    void resolveAndDownloadArgumentsCarryProxyBeforeTheUrl();
+    void downloadArgumentsCarryLimitRateButResolveDoesNot();
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
     void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
@@ -794,6 +802,136 @@ void TstYtDlpAdapter::subtitlePresetExpandsToGlobsOrTheEntryCandidates()
                               ytdlp::SubtitlePreset::All})
         QVERIFY(ytdlp::subtitlePresetForName(ytdlp::subtitlePresetName(preset)) == preset);
     QVERIFY(!ytdlp::subtitlePresetForName(QStringLiteral("nonsense")).has_value());
+}
+
+// 名字持久化往返（QSettings 存名字不存下标）。默认类型是 SOCKS5（本地 Clash 类混合端口
+// 最常见形态），但那是一个默认值不是翻译规则——这里只锁名字与枚举的双向。
+void TstYtDlpAdapter::proxyTypeNamesRoundTripAndUnknownIsRejected()
+{
+    for (const auto type : {ytdlp::ProxyType::Http, ytdlp::ProxyType::Https, ytdlp::ProxyType::Socks5})
+        QVERIFY(ytdlp::proxyTypeForName(ytdlp::proxyTypeName(type)) == type);
+    QVERIFY(!ytdlp::proxyTypeForName(QStringLiteral("ftp")).has_value());
+    QVERIFY(!ytdlp::proxyTypeForName(QString()).has_value());
+}
+
+// 字段 → --proxy 的 URL：scheme 跟类型走，账密 percent-encode 进 userinfo（@ : 这类
+// 字符不编码会把 URL 的 host 段切错），账密都空 = 无鉴权段。
+void TstYtDlpAdapter::proxyUrlCarriesSchemeCredentialsAndPort()
+{
+    const QString host = QStringLiteral("127.0.0.1");
+    const QString port = QStringLiteral("7890");
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, port, QString(), QString()),
+             QStringLiteral("socks5://127.0.0.1:7890"));
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Http, host, port, QString(), QString()),
+             QStringLiteral("http://127.0.0.1:7890"));
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Https, host, port, QString(), QString()),
+             QStringLiteral("https://127.0.0.1:7890"));
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, port,
+                                QStringLiteral("user"), QStringLiteral("pass")),
+             QStringLiteral("socks5://user:pass@127.0.0.1:7890"));
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, port,
+                                QStringLiteral("u@x"), QStringLiteral("p:w")),
+             QStringLiteral("socks5://u%40x:p%3Aw@127.0.0.1:7890"));
+    // 只有账号没有密码：userinfo 只有账号段。只有密码没有账号：无鉴权（密码无从附着）。
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, port,
+                                QStringLiteral("user"), QString()),
+             QStringLiteral("socks5://user@127.0.0.1:7890"));
+    QCOMPARE(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, port,
+                                QString(), QStringLiteral("pass")),
+             QStringLiteral("socks5://127.0.0.1:7890"));
+}
+
+// A 案（定案 5）：地址空 / 端口非 1–65535 → nullopt，调用方红字不提交不持久化。
+void TstYtDlpAdapter::proxyUrlRejectsEmptyHostAndBadPort()
+{
+    const QString host = QStringLiteral("127.0.0.1");
+    QVERIFY(!ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, QString(), QStringLiteral("7890"),
+                                QString(), QString()));
+    QVERIFY(!ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, QStringLiteral("   "),
+                                QStringLiteral("7890"), QString(), QString()));
+    for (const QString &badPort : {QString(), QStringLiteral("0"), QStringLiteral("65536"),
+                                   QStringLiteral("-1"), QStringLiteral("abc"),
+                                   QStringLiteral("80.5"), QStringLiteral("8 0")})
+        QVERIFY(!ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, badPort, QString(), QString()));
+    QVERIFY(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, QStringLiteral("1"),
+                               QString(), QString()));
+    QVERIFY(ytdlp::proxyUrlFor(ytdlp::ProxyType::Socks5, host, QStringLiteral("65535"),
+                               QString(), QString()));
+}
+
+// 限速语法（定案 4）：纯数字或 K/M 后缀，大小写不敏感、允许小数。空 = 不限速（合法，
+// 规范化为空串）；后缀统一成大写存盘。
+void TstYtDlpAdapter::limitRateNormalizesNumbersAndSuffixes()
+{
+    QCOMPARE(ytdlp::normalizeLimitRate(QString()), QStringLiteral(""));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("   ")), QStringLiteral(""));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("500K")), QStringLiteral("500K"));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("500k")), QStringLiteral("500K"));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("2m")), QStringLiteral("2M"));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("1.5M")), QStringLiteral("1.5M"));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral("1048576")), QStringLiteral("1048576"));
+    QCOMPARE(ytdlp::normalizeLimitRate(QStringLiteral(" 2M ")), QStringLiteral("2M"));
+}
+
+void TstYtDlpAdapter::limitRateRejectsWhatYtdlpCannotParse()
+{
+    for (const QString &bad : {QStringLiteral("abc"), QStringLiteral("5G"),
+                               QStringLiteral("2MB"), QStringLiteral("1.2.3"),
+                               QStringLiteral("-5"), QStringLiteral("K"),
+                               QStringLiteral("2 M"), QStringLiteral("1e3")})
+        QVERIFY(!ytdlp::normalizeLimitRate(bad).has_value());
+}
+
+// 代理作用域 = 解析 + 下载都走（定案 1）：两个参数构造都在 URL 之前带 --proxy；
+// 不配代理时两份参数一字不动（既有测试锁着，这里只锁新增段的位置与成对）。
+void TstYtDlpAdapter::resolveAndDownloadArgumentsCarryProxyBeforeTheUrl()
+{
+    const QString proxy = QStringLiteral("socks5://127.0.0.1:7890");
+    const QStringList resolve = ytdlp::resolveArguments(kYouTubeUrl, proxy);
+    const int resolveAt = resolve.indexOf(QStringLiteral("--proxy"));
+    QVERIFY(resolveAt >= 0);
+    QCOMPARE(resolve.value(resolveAt + 1), proxy);
+    QVERIFY(resolveAt < resolve.indexOf(kYouTubeUrl.toString()));
+
+    const QStringList download = ytdlp::downloadArguments(TierSelection{},
+                                                          QDir::tempPath(),
+                                                          QStringLiteral("result.txt"),
+                                                          kYouTubeUrl,
+                                                          QString(),
+                                                          std::nullopt,
+                                                          QStringList{},
+                                                          proxy);
+    const int downloadAt = download.indexOf(QStringLiteral("--proxy"));
+    QVERIFY(downloadAt >= 0);
+    QCOMPARE(download.value(downloadAt + 1), proxy);
+    QCOMPARE(download.last(), kYouTubeUrl.toString());
+}
+
+// 限速只作用于下载进程（定案 4：解析元数据量小，不加）。空限速一个字都不加。
+void TstYtDlpAdapter::downloadArgumentsCarryLimitRateButResolveDoesNot()
+{
+    const QStringList download = ytdlp::downloadArguments(TierSelection{},
+                                                          QDir::tempPath(),
+                                                          QStringLiteral("result.txt"),
+                                                          kYouTubeUrl,
+                                                          QString(),
+                                                          std::nullopt,
+                                                          QStringList{},
+                                                          QString(),
+                                                          QStringLiteral("2M"));
+    const int at = download.indexOf(QStringLiteral("--limit-rate"));
+    QVERIFY(at >= 0);
+    QCOMPARE(download.value(at + 1), QStringLiteral("2M"));
+    QCOMPARE(download.last(), kYouTubeUrl.toString());
+
+    const QStringList unlimited = ytdlp::downloadArguments(TierSelection{},
+                                                           QDir::tempPath(),
+                                                           QStringLiteral("result.txt"),
+                                                           kYouTubeUrl,
+                                                           QString());
+    QVERIFY(!unlimited.contains(QStringLiteral("--limit-rate")));
+    QVERIFY(!unlimited.contains(QStringLiteral("--proxy")));
+    QVERIFY(!ytdlp::resolveArguments(kYouTubeUrl).contains(QStringLiteral("--limit-rate")));
 }
 
 QTEST_GUILESS_MAIN(TstYtDlpAdapter)

@@ -16,6 +16,7 @@ qt_add_library(octograb_core STATIC
     include/core/networktransfer.h
     include/core/platform.h
     include/core/provisioning.h
+    include/core/proxyprobe.h
     include/core/router.h
     include/core/routedentry.h
     include/core/tier.h
@@ -38,6 +39,7 @@ qt_add_library(octograb_core STATIC
     networktransfer.cpp
     platform.cpp
     provisioning.cpp
+    proxyprobe.cpp
     router.cpp
     thumbnailextractor.cpp
     wechatadapter.cpp

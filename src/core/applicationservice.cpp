@@ -15,15 +15,6 @@
 
 namespace octograb {
 
-namespace {
-
-// 同时在飞的下载上限。批量是「一次用户动作收下几百条」，不是「一次起几百个子进程」：
-// 后端会被平台限流，磁盘与内存也扛不住，而用户看得见的是三条在动、其余排队。
-// 3 是桌面下载器的通行值（对标的 4K Video Downloader+ 同款默认）。
-constexpr int kMaxConcurrentDownloads = 3;
-
-} // namespace
-
 ApplicationService::ApplicationService(MediaLibrary library,
                                        HttpTransfer *coverTransfer,
                                        const QString &coverCacheDirectory,
@@ -771,11 +762,20 @@ BackendAdapter *ApplicationService::adapterForEntry(const MediaEntry &entry,
     return adapter;
 }
 
+void ApplicationService::setMaxConcurrentDownloads(int count)
+{
+    // 界面上只有 1–8 的选项，服务层不假设界面递对了：越界收到边界上。
+    m_maxConcurrentDownloads = qBound(1, count, 8);
+    // 调大即生效：排队的那些立刻补进空名额。调小什么都不做——在飞的自然跑完
+    // 落到新上限（pumpQueue 每轮重算），不打断任何一条正在跑的下载（定案 3）。
+    pumpQueue();
+}
+
 void ApplicationService::pumpQueue()
 {
     // 条件是每一轮重新算的，所以同步应答的假适配器在下载里就把完成事件发完、
     // 并在这一句里递归回来泵一次，也不会把在飞的数量顶过上限。
-    while (m_running.size() < kMaxConcurrentDownloads && !m_queued.isEmpty()) {
+    while (m_running.size() < m_maxConcurrentDownloads && !m_queued.isEmpty()) {
         const Attempt next = m_queued.takeFirst();
         // 先记账再启动：同步应答的适配器会在 download() 里就把完成事件发完，
         // 那时 takeRunning 要能找到这一条。
