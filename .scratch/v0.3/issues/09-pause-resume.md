@@ -6,7 +6,7 @@
 
 **Blocked by:** 无（探针先行，实现形状随探针结果 grilling）
 
-**Status:** ready
+**Status:** done
 
 - [x] 探针报告：四后端各自暂停/续传实测结论（进程信号 vs 杀+重启 vs 不支持），落 Comments
 - [x] 支持路：行内暂停/恢复钮（下载中态那一格的动作扩展），暂停态是一态不是失败
@@ -168,3 +168,5 @@ IconButton 按压门跟 interactive）+ 陈旧注释两处（「五个取值」�
 留观两条有先例背书（hint tooltip 第四份拷贝照仓库控件自管政策、能力表三适配器
 列表无公开枚举可用）。Spec 修真缺陷一条（discard 代际守卫，先红后绿）+ 孤儿 ffmpeg
 局限记本落地记；AGENTS.md / ui.md / CONTEXT.md 随改。
+
+提交：31bdaf8（2026-12-13 /implement 指令提交，未推送）。
