@@ -42,7 +42,7 @@ QString apiBaseUrl();
 //
 // 三处覆盖是这条纵切的关键，各自都有一个"不这么做会怎样"：
 // - `download.dir` 指到我们的临时区：上游默认写进用户的「下载」文件夹，那样产物就散在两处，
-//   而库目录是唯一事实来源（CONTEXT.md）。
+//   而库目录是唯一事实来源（GLOSSARY.md）。
 // - `download.filenameTemplate` 换成我们自己的：上游默认是 `{{filename}}_{{spec}}`，
 //   只有标题与一个编解码标记（spec 是 `xWT111` 这种 FileFormat，不是分辨率）。产物没有 URL 与
 //   内容 ID，作者与发布日期只能靠文件名带出来，所以模板是我们的接口的一部分。

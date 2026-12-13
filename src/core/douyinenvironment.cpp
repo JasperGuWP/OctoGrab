@@ -26,7 +26,7 @@ namespace {
 const QString kItemEntryPoint = QStringLiteral("run.py");
 const QString kItemInterpreter = QStringLiteral("Python 解释器");
 const QString kItemDependencies = QStringLiteral("依赖");
-// 「兜底」在 CONTEXT.md 里是回退的避用词，这里说的是 Playwright 那条浏览器路，
+// 「兜底」在 GLOSSARY.md 里是回退的避用词，这里说的是 Playwright 那条浏览器路，
 // 不是后端回退，所以显示名直接写 Playwright，不借那个词。
 const QString kItemBrowserFallback = QStringLiteral("浏览器（Playwright）");
 const QString kItemLogin = QStringLiteral("登录态");

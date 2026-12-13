@@ -106,7 +106,7 @@ public:
     // 直投不开解析窗（ADR-0011：需要挑选的解析结果才开窗）。
     virtual bool resolvesToUrlOnly() const { return false; }
 
-    // 失败之后要不要自动回退到通用后端（CONTEXT.md「回退」）。默认要。
+    // 失败之后要不要自动回退到通用后端（GLOSSARY.md「回退」）。默认要。
     //
     // douyin-downloader 答不要（票 17，ADR-0010）：两个后端对抖音实测必败，回退只是白等一轮，
     // 而穷尽之后的最终话术会是通用后端那句误导句。手动覆盖与路由表不受影响——那是「覆盖」，

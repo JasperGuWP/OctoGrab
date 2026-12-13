@@ -632,7 +632,7 @@ void TstEntryList::videoAndAudioCategoriesSplitTheList()
     QCOMPARE(model.rowCount(), 2);
 }
 
-// 已处理 = 该内容已在媒体库里（CONTEXT.md）。解析出来还没下载的不算。
+// 已处理 = 该内容已在媒体库里（GLOSSARY.md）。解析出来还没下载的不算。
 void TstEntryList::processedCategoryShowsOnlyLibraryRows()
 {
     EntryListModel model;

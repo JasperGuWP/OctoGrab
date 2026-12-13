@@ -56,7 +56,7 @@ ProxyText proxyTextFor(ProxyState state);
 struct BackendCard {
     BackendId backend = BackendId::YtDlp;
     QString backendName;
-    // 通用后端 / 专用后端是 CONTEXT.md 的词汇；代理后端取自 ADR-0002 的代理模式，
+    // 通用后端 / 专用后端是 GLOSSARY.md 的词汇；代理后端取自 ADR-0002 的代理模式，
     // 不是我自己发明的第四种分类。
     QString kindLabel;
     QString versionText;

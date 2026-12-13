@@ -129,7 +129,7 @@ void ApplicationService::addAdapter(BackendAdapter *adapter)
                 for (const MediaEntry &entry : entries) {
                     RoutedEntry routed{entry,
                                        routesFor(entry.sourceUrl, entry.platform),
-                                       // 已处理（CONTEXT.md）：去重键已在库里。界面上的默认
+                                       // 已处理（GLOSSARY.md）：去重键已在库里。界面上的默认
                                        // 勾选照它走，所以重跑同一个合集不会重复下载（spec 故事 9）。
                                        m_library.contains(entry.platform, entry.contentId)};
                     // 直投的载体行（票 17）：承担解析的适配器自己声明产出的是 URL-only 行。

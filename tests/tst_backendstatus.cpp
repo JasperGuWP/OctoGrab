@@ -106,7 +106,7 @@ void TstBackendStatus::cardsComeInAFixedOrder()
     QCOMPARE(cards.at(1).backend, BackendId::DouyinDownloader);
     QCOMPARE(cards.at(2).backend, BackendId::WxChannelsDownload);
     QCOMPARE(cards.at(3).backend, BackendId::Dtk);
-    // 后端名就是上游项目名（CONTEXT.md），不是我们自己起的显示名。
+    // 后端名就是上游项目名（GLOSSARY.md），不是我们自己起的显示名。
     QCOMPARE(cards.at(0).backendName, QStringLiteral("yt-dlp"));
     QCOMPARE(cards.at(1).backendName, QStringLiteral("douyin-downloader"));
     QCOMPARE(cards.at(2).backendName, QStringLiteral("wx_channels_download"));

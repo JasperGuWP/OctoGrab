@@ -482,7 +482,7 @@ bool EntryListModel::matches(const Row &row) const
         break;
     }
     case Category::Processed:
-        // 已处理 = 该内容 ID 已在媒体库里（CONTEXT.md），在行上就是「已经入库」这一态。
+        // 已处理 = 该内容 ID 已在媒体库里（GLOSSARY.md），在行上就是「已经入库」这一态。
         if (row.downloadState != stateLibrary)
             return false;
         break;

@@ -7,7 +7,7 @@
 
 namespace octograb {
 
-// 通用后端：路由表没有意见时的默认选择，也是专用后端失败后的回退目标（CONTEXT.md）。
+// 通用后端：路由表没有意见时的默认选择，也是专用后端失败后的回退目标（GLOSSARY.md）。
 inline constexpr BackendId kGenericBackend = BackendId::YtDlp;
 
 // 「平台 → 默认适配器」的可配置路由表（spec 路由节）。

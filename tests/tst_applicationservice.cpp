@@ -1536,7 +1536,7 @@ void TstApplicationService::douyinFailureDoesNotFallBackToTheGenericBackend()
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
 }
 
-// 手动覆盖不受「不跑自动回退」影响（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。
+// 手动覆盖不受「不跑自动回退」影响（GLOSSARY.md：覆盖由人发起，回退由失败处理发起）。
 void TstApplicationService::douyinOverriddenToGenericStillReachesTheGenericBackend()
 {
     DirectInjectSeam seam;
@@ -2028,7 +2028,7 @@ void TstApplicationService::entriesAlreadyInTheLibraryAreReportedProcessed()
 }
 
 // 同一条内容的两个版本在库里各占一条（spec 故事 21），但「已处理」认的是去重键
-//（平台 + 内容 ID，CONTEXT.md）：只要有一个版本在库里，这个键就算已处理。
+//（平台 + 内容 ID，GLOSSARY.md）：只要有一个版本在库里，这个键就算已处理。
 void TstApplicationService::secondVersionOfTheSameContentIsStillProcessed()
 {
     MainSeam seam;

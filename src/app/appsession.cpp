@@ -131,7 +131,7 @@ QString resolvedYtdlpOverride()
     return qEnvironmentVariable("OCTOGRAB_YTDLP").trimmed();
 }
 
-// 临时区：后端自己的输出目录一律视为临时区，产物入库前暂存于此（CONTEXT.md）。
+// 临时区：后端自己的输出目录一律视为临时区，产物入库前暂存于此（GLOSSARY.md）。
 // 它不进设置项——落哪儿不该由用户操心，也不该由适配器自己决定。
 QString stagingDirectory()
 {
@@ -203,7 +203,7 @@ int settingsCategoryIndexForKey(const QString &key)
     return keys.indexOf(key);
 }
 
-// 去重键相等（平台 + 内容 ID，CONTEXT.md）。票 04 的两处判据共用，不再各写一份。
+// 去重键相等（平台 + 内容 ID，GLOSSARY.md）。票 04 的两处判据共用，不再各写一份。
 bool sameDedupeKey(const MediaEntry &a, const MediaEntry &b)
 {
     return a.platform == b.platform && a.contentId == b.contentId;

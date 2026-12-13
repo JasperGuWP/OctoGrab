@@ -119,7 +119,7 @@ public:
     // 声明自己只合成 URL-only 载体行。解析开始之前就要问——直投全程不开窗，开关关时
     // 解析窗在解析一开始就开（ADR-0011），等结果到达再决定就晚了。没有适配器接这条链接时返回 false。
     bool resolveIsDirectInjection(const QUrl &url) const;
-    // backend 是用户覆盖（CONTEXT.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。
+    // backend 是用户覆盖（GLOSSARY.md：覆盖由人发起，回退由失败处理发起）。不给就按路由表走。
     // format 是收下那一刻的格式快照（票 22）：不给 = 保持原样，现有调用一字不变。
     bool download(const MediaEntry &entry,
                   const TierSelection &tier,
