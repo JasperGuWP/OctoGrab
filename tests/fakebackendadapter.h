@@ -83,8 +83,25 @@ public:
     TierSupport supportsMediaType(MediaType mediaType) const override;
     TierSupport supportsQuality(QualityTier quality) const override;
 
+    // 暂停/恢复/取消（v0.3 票 09）。默认不支持（照真适配器矩阵：只有 yt-dlp 路成立），
+    // 测试按需脚本成支持。cancelDownload 记下每次调用（含删不删半截产物），
+    // 并把挂住的那条下载收掉——被杀的进程不发任何事件，与真 yt-dlp 适配器同形。
+    void scriptPauseSupport(bool supported);
+    bool canPauseDownloads() const override;
+    void cancelDownload(const QString &platform,
+                        const QString &contentId,
+                        bool discardStagedFiles) override;
+    struct CancelCall {
+        QString platform;
+        QString contentId;
+        bool discard;
+    };
+    const QList<CancelCall> &cancelCalls() const;
+
     // 最近一次 download 收到的档位。档位翻译发生在适配器内部，主接缝只负责把用户的选择递进来。
     const std::optional<TierSelection> &lastRequestedTier() const;
+    // 最近一次 download 收到的条目：恢复重下时派发承诺（钉死/字幕/音频格式）还在不在靠它。
+    const std::optional<MediaEntry> &lastRequestedEntry() const;
 
 private:
     void completeDownload(const MediaEntry &entry);
@@ -109,6 +126,9 @@ private:
     QList<std::pair<MediaType, TierSupport>> m_mediaTypeSupport;
     QList<std::pair<QualityTier, TierSupport>> m_qualitySupport;
     std::optional<TierSelection> m_lastRequestedTier;
+    std::optional<MediaEntry> m_lastRequestedEntry;
+    bool m_pauseSupported = false;
+    QList<CancelCall> m_cancelCalls;
 };
 
 } // namespace octograb

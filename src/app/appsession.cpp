@@ -236,6 +236,17 @@ AppSession::AppSession(QObject *parent)
     // dtk 也照样注册（票 23）：它是抖音的可选后端，进路由候选与手动覆盖逃生门。
     // 路由默认仍是 douyin-downloader，选 dtk 才翻回真解析；没配地址时动作可读失败。
     m_service.addAdapter(&m_dtkAdapter);
+    // 暂停/恢复/取消的能力表（v0.3 票 09）：从适配器问来注入模型，模型不内置后端行为。
+    // 探针 09 实测只有 yt-dlp 路成立；微信产物直接入库、没有在飞下载行，不进这张表。
+    QList<BackendId> pauseCapable;
+    for (const BackendAdapter *adapter :
+         {static_cast<const BackendAdapter *>(&m_adapter),
+          static_cast<const BackendAdapter *>(&m_douyinAdapter),
+          static_cast<const BackendAdapter *>(&m_dtkAdapter)}) {
+        if (adapter->canPauseDownloads())
+            pauseCapable.append(adapter->id());
+    }
+    m_model.setPauseCapableBackends(pauseCapable);
     // 测试连接的结论送到状态卡（异步）。改地址/key 会清回未测试，见 setDtkAddress/setDtkApiKey。
     connect(&m_dtkAdapter, &DtkAdapter::connectionTested, this,
             [this](bool ok, const QString &detail, const QString &version) {
@@ -320,6 +331,16 @@ AppSession::AppSession(QObject *parent)
             &EntryListModel::applyProgress);
     // 回退穷尽之后才会到这里：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级）。
     connect(&m_service, &ApplicationService::downloadFailed, &m_model, &EntryListModel::applyFailure);
+    // 暂停/恢复/取消三态（v0.3 票 09）：只住主列表（在飞与暂停的行都在那边，批次是纯挑选面）。
+    connect(&m_service, &ApplicationService::downloadPaused, &m_model, &EntryListModel::applyPaused);
+    connect(&m_service,
+            &ApplicationService::downloadResumed,
+            &m_model,
+            &EntryListModel::applyResumed);
+    connect(&m_service,
+            &ApplicationService::downloadCancelled,
+            &m_model,
+            &EntryListModel::applyCancelled);
     // 直投跑完却一个产物都没有、而上游认这不是失败（票 17）：占位行已经消失，这里说一句
     // info 级的话。走 accent 而不是默认的 danger——它不需要用户修复任何东西（ui.md 状态与反馈 9）。
     connect(&m_service,
@@ -884,6 +905,24 @@ bool AppSession::download(int row)
     // 进度事件一到，行自己会提成下载中。
     m_model.markQueued(row);
     return true;
+}
+
+bool AppSession::pauseDownload(int row)
+{
+    const auto entry = m_model.entryAt(row);
+    return entry && m_service.pauseDownload(entry->platform, entry->contentId);
+}
+
+bool AppSession::resumeDownload(int row)
+{
+    const auto entry = m_model.entryAt(row);
+    return entry && m_service.resumeDownload(entry->platform, entry->contentId);
+}
+
+bool AppSession::cancelDownload(int row)
+{
+    const auto entry = m_model.entryAt(row);
+    return entry && m_service.cancelDownload(entry->platform, entry->contentId);
 }
 
 void AppSession::toggleSelected(int row, bool selected)

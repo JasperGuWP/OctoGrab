@@ -48,6 +48,11 @@ QStringList subtitleArguments(const QStringList &languages);
 // 目录扫描与绝对路径拼接是适配器胶水。
 QStringList stagedSubtitleFiles(const QStringList &stagedFileNames, const QString &contentId);
 
+// 临时区文件名列表 → 这条内容的全部文件（v0.3 票 09，取消下载时删净半截产物）。
+// 与字幕附件同一条命名约定（%(id)s 开头）：.part 半截媒体、.ytdl 续传账、分流中间态、
+// 字幕、结果文件都认「contentId.」前缀。返回排序后的文件名；contentId 空返回空表。
+QStringList stagedFilesForContent(const QStringList &stagedFileNames, const QString &contentId);
+
 // Smart Mode 字幕预设（v0.3 票 05，设置窗 yt-dlp 类，默认 None）。
 // 解析窗的字幕勾选不走它——那里有真实语言清单，逐条取交集。
 enum class SubtitlePreset {

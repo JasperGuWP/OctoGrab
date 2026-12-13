@@ -62,9 +62,13 @@ public:
         //（ui.md 条目行的密度），理由见 isSelectable。
         SelectedRole,
         SelectableRole,
+        // 这一行显示的后端支不支持暂停/恢复/取消（v0.3 票 09）。能力由 AppSession
+        // 从适配器问来注入（setPauseCapableBackends），模型只查表——「哪个后端能做什么」
+        // 是适配器的知识，模型不内置后端行为表。
+        PauseSupportedRole,
     };
 
-    // downloadState 的五个取值。字符串而不是枚举：跨到 QML 那边枚举要注册类型，
+    // downloadState 的八个取值。字符串而不是枚举：跨到 QML 那边枚举要注册类型，
     // 字符串不用，而这一层本来就是给界面读的。
     static inline const QString statePending = QStringLiteral("pending");
     // 用户已经点了下载、条目在服务层的队列里。它可能立刻起、也可能在等名额，
@@ -75,6 +79,9 @@ public:
     // 与正在转换（进度条复用，百分比来自 ffmpeg -progress）。入库后由库行接手。
     static inline const QString stateWaitingConvert = QStringLiteral("waitingConvert");
     static inline const QString stateConverting = QStringLiteral("converting");
+    // 已暂停（v0.3 票 09）：进程已杀、.part 在临时区，进度冻结在当前百分比。
+    // 是一态不是失败（照「取消不是失败」先例）：不标红、不写失败原因，恢复即回排队态。
+    static inline const QString statePaused = QStringLiteral("paused");
     static inline const QString stateLibrary = QStringLiteral("library");
     // 回退穷尽之后的失败态。它与「取消」不是一回事（ui.md：取消不是失败，不标红），
     // 也与下载中不是一回事——票 02 留下的「失败行永远停在下载中」就是这个态补上的。
@@ -141,6 +148,14 @@ public:
     // percent 0–99 画进度条；-1 = 探不到时长，只显「转换中…」不显百分比。
     void applyConversionQueued(const QString &platform, const QString &contentId);
     void applyConversionProgress(const QString &platform, const QString &contentId, int percent);
+    // 暂停/恢复/取消三态（v0.3 票 09）：暂停冻结进度清速度（只认下载中的行）；
+    // 恢复回排队态（重新入队等名额，进度事件到了才提成下载中）；取消回未下载态
+    //（不标红、不写失败原因——取消不是失败）。库行一律不收（迟到事件不动既成事实）。
+    void applyPaused(const QString &platform, const QString &contentId);
+    void applyResumed(const QString &platform, const QString &contentId);
+    void applyCancelled(const QString &platform, const QString &contentId);
+    // 支持暂停/恢复/取消的后端集合（v0.3 票 09）：AppSession 启动时从适配器问来注入。
+    void setPauseCapableBackends(const QList<BackendId> &backends);
     // 回退穷尽之后的失败：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级：内联）。
     void applyFailure(const DownloadFailure &failure);
     // 这一行的下载已经收尾、而它不会变成库行（票 17：直投的占位行在 run 结束时消失）。
@@ -253,6 +268,8 @@ private:
     SortOrder m_sortOrder = SortOrder::Default;
     QString m_searchText;
     bool m_selectionEnabled = true;
+    // 支持暂停/恢复/取消的后端（v0.3 票 09）：pauseSupported 角色查它。
+    QList<BackendId> m_pauseCapableBackends;
 };
 
 } // namespace octograb

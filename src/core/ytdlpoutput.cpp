@@ -490,9 +490,21 @@ QStringList stagedSubtitleFiles(const QStringList &stagedFileNames, const QStrin
 {
     const QString prefix = contentId + QLatin1Char('.');
     QStringList matches;
+    for (const QString &name : stagedFilesForContent(stagedFileNames, contentId)) {
+        if (name.endsWith(QStringLiteral(".srt")) && name.size() > prefix.size() + 4)
+            matches.append(name);
+    }
+    return matches;
+}
+
+QStringList stagedFilesForContent(const QStringList &stagedFileNames, const QString &contentId)
+{
+    if (contentId.isEmpty())
+        return {};
+    const QString prefix = contentId + QLatin1Char('.');
+    QStringList matches;
     for (const QString &name : stagedFileNames) {
-        if (name.startsWith(prefix) && name.endsWith(QStringLiteral(".srt"))
-            && name.size() > prefix.size() + 4)
+        if (name.startsWith(prefix))
             matches.append(name);
     }
     matches.sort();

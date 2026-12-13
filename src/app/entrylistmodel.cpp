@@ -200,6 +200,7 @@ QHash<int, QByteArray> EntryListModel::roleNames() const
         {FailureReasonRole, "failureReason"},
         {SelectedRole, "selected"},
         {SelectableRole, "selectable"},
+        {PauseSupportedRole, "pauseSupported"},
     };
 }
 
@@ -269,6 +270,10 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
         return row.selected;
     case SelectableRole:
         return offersSelection(row);
+    case PauseSupportedRole: {
+        const auto provenance = displayedProvenance(row);
+        return provenance && m_pauseCapableBackends.contains(provenance->backend);
+    }
     }
     return {};
 }
@@ -276,7 +281,7 @@ QVariant EntryListModel::data(const QModelIndex &index, int role) const
 bool EntryListModel::isSelectable(const Row &row)
 {
     return row.downloadState != stateLibrary && row.downloadState != stateQueued
-           && row.downloadState != stateDownloading
+           && row.downloadState != stateDownloading && row.downloadState != statePaused
            && row.downloadState != stateWaitingConvert && row.downloadState != stateConverting;
 }
 
@@ -348,9 +353,11 @@ void EntryListModel::sync(const QList<RoutedEntry> &resolvedEntries,
             // 排队与下载中的行即使这一次两份输入里都没有也要留着：用户中途粘了新链接会把
             // 解析结果换掉，而这些行的进度事件还在来，删了行进度就没地方显示。
             // 转换两态同理（票 22）：产物还在转换队列里，事件还会来。
+            // 已暂停同理（票 09）：尝试在服务层的暂停账上，恢复之后进度事件还会来。
             // 已经被 retireRow() 收掉的那一行除外：它的下载结束了，没有进度还会来。
             if (!old.retired
                 && (old.downloadState == stateQueued || old.downloadState == stateDownloading
+                    || old.downloadState == statePaused
                     || old.downloadState == stateWaitingConvert
                     || old.downloadState == stateConverting))
                 activeRows.append(old);
@@ -714,7 +721,8 @@ void EntryListModel::applyProgress(const DownloadProgress &progress)
 
     Row &target = m_rows[source];
     // 已入库的行不再接受进度：多格式合并时 finished 行之后还可能有迟到的进度。
-    if (target.downloadState == stateLibrary)
+    // 已暂停的行同理（票 09）：进程已杀，不该再有进度；恢复走 applyResumed 回排队态。
+    if (target.downloadState == stateLibrary || target.downloadState == statePaused)
         return;
 
     const bool wasSelectable = isSelectable(target);
@@ -819,6 +827,87 @@ void EntryListModel::applyConversionState(const QString &platform,
     }
     if (selectableFlipped)
         emit selectionChanged();
+}
+
+// ---- 暂停/恢复/取消三态（v0.3 票 09）----
+
+void EntryListModel::applyPaused(const QString &platform, const QString &contentId)
+{
+    const int source = sourceRowFor(platform, contentId);
+    if (source < 0)
+        return;
+    Row &target = m_rows[source];
+    // 只认下载中的行：暂停杀的是在飞进程，待下载/排队/库行都没有进程可杀。
+    if (target.downloadState != stateDownloading)
+        return;
+
+    target.downloadState = statePaused;
+    // 进度冻结在当前百分比（定案 4），速度文字让位给「已暂停」（界面拼）。
+    target.speedText.clear();
+    target.failureReason.clear();
+
+    const int row = visibleRowFor(source);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
+    // 下载中与已暂停都不可勾，可勾性没翻，不补 selectionChanged。
+}
+
+void EntryListModel::applyResumed(const QString &platform, const QString &contentId)
+{
+    const int source = sourceRowFor(platform, contentId);
+    if (source < 0)
+        return;
+    Row &target = m_rows[source];
+    if (target.downloadState != statePaused)
+        return;
+
+    // 恢复 = 重新入队等名额（定案 7）：回排队态，第一条进度到达才提成下载中。
+    putOnItsWay(target.selected,
+                target.downloadState,
+                target.progress,
+                target.speedText,
+                target.failureReason);
+
+    const int row = visibleRowFor(source);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
+}
+
+void EntryListModel::applyCancelled(const QString &platform, const QString &contentId)
+{
+    const int source = sourceRowFor(platform, contentId);
+    if (source < 0)
+        return;
+    Row &target = m_rows[source];
+    // 取消不是失败（ui.md 状态与反馈 5）：回未下载态，不标红、不写失败原因。
+    // 只认在飞与已暂停的行；库行不收（迟到的取消不动既成事实）。
+    if (target.downloadState != stateDownloading && target.downloadState != statePaused)
+        return;
+
+    const bool wasSelectable = isSelectable(target);
+    target.downloadState = statePending;
+    target.progress = -1.0;
+    target.speedText.clear();
+    target.failureReason.clear();
+    const bool selectableFlipped = isSelectable(target) != wasSelectable;
+
+    const int row = visibleRowFor(source);
+    if (row >= 0) {
+        const QModelIndex changed = index(row);
+        emit dataChanged(changed, changed);
+    }
+    // 回未下载态让行重新可勾（可再下），同 applyFailure 的理由补一发。
+    if (selectableFlipped)
+        emit selectionChanged();
+}
+
+void EntryListModel::setPauseCapableBackends(const QList<BackendId> &backends)
+{
+    m_pauseCapableBackends = backends;
 }
 
 // 直投的占位行收尾（票 17）。只打标记不动行：紧随其后的那一次 sync() 会做完整的模型 reset，

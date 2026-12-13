@@ -114,6 +114,50 @@ TestCase {
         author: "作者"
     }
 
+    // v0.3 票 09：行内暂停/恢复/取消三形——下载中（支持）/ 下载中（后端不支持，两钮灰掉）/
+    // 已暂停（进度冻结 + 恢复主按钮 + 取消）。摆右外侧空区，点击落得到自己身上。
+    EntryRow {
+        id: pauseRowSupported
+        x: 1200
+        y: Theme.entryRowHeight * 2
+        width: 900
+        downloadState: "downloading"
+        progress: 0.4
+        speedText: "1.2 MB/s"
+        pauseSupported: true
+        title: "下载中的条目"
+        author: "作者"
+    }
+    EntryRow {
+        id: pauseRowUnsupported
+        x: 1200
+        y: Theme.entryRowHeight * 3
+        width: 900
+        downloadState: "downloading"
+        progress: 0.4
+        speedText: "800 KB/s"
+        pauseSupported: false
+        title: "不支持暂停的后端"
+        author: "作者"
+    }
+    EntryRow {
+        id: pausedRow
+        x: 1200
+        y: Theme.entryRowHeight * 4
+        width: 900
+        downloadState: "paused"
+        progress: 0.42
+        pauseSupported: true
+        title: "已暂停的条目"
+        author: "作者"
+    }
+    SignalSpy { id: pauseSpy; target: pauseRowSupported; signalName: "pauseClicked" }
+    SignalSpy { id: cancelSpy; target: pauseRowSupported; signalName: "cancelClicked" }
+    SignalSpy { id: resumeSpy; target: pausedRow; signalName: "resumeClicked" }
+    SignalSpy { id: pausedCancelSpy; target: pausedRow; signalName: "cancelClicked" }
+    SignalSpy { id: unsupportedPauseSpy; target: pauseRowUnsupported; signalName: "pauseClicked" }
+    SignalSpy { id: unsupportedCancelSpy; target: pauseRowUnsupported; signalName: "cancelClicked" }
+
     // 票 23：dtk 卡的配置段（地址 + API key + 测试连接）与全灰档位下拉。
     BackendStatusCard {
         id: dtkCard
@@ -787,6 +831,8 @@ TestCase {
         compare(Theme.iconWarning, "\ue7ba", "警告是三角 E7BA；E9CE 是圆圈问号")
         compare(Theme.iconSort, "\ue8cb", "排序是上下箭头 E8CB（v0.3 票 01），字形经栅格化比对")
         compare(Theme.iconLightbulb, "\ue82f", "Smart Mode 灯泡 E82F（v0.3 票 03），字形经两族栅格化比对")
+        compare(Theme.iconPause, "\ue769", "暂停 E769（v0.3 票 09），与 E768 播放同族，字形经两族栅格化比对")
+        compare(Theme.iconCancel, "\ue711", "取消 E711（v0.3 票 09），字形经两族栅格化比对")
     }
 
     // Smart Mode 开关（v0.3 票 03）：轨道 40×20 全圆、拇指 16；开态绿轨道白拇指、
@@ -1257,6 +1303,87 @@ TestCase {
         // 三态都不再显下载按钮（与下载中同一条理由：已经在路上了）。
         verify(findText(convertRowWaiting, "下载") === null)
         verify(findText(convertRowPercent, "下载") === null)
+    }
+
+    // ---- v0.3 票 09：行内暂停/恢复/取消 ----
+
+    // 行的缩略图（认 source + progress + durationText 三个属性都在的那个子项）。
+    function thumbnailOf(row) {
+        for (var i = 0; i < row.children.length; ++i) {
+            var c = row.children[i]
+            if (c.source !== undefined && c.progress !== undefined && c.durationText !== undefined)
+                return c
+        }
+        return null
+    }
+
+    function test_entry_row_pause_resume_states() {
+        // 下载中（支持）：速度文字 + 暂停 + 取消并排常驻，下载按钮让位。
+        verify(findText(pauseRowSupported, "1.2 MB/s") !== null)
+        verify(pauseRowSupported.pauseButton.visible)
+        verify(pauseRowSupported.cancelButton.visible)
+        verify(pauseRowSupported.pauseButton.interactive)
+        verify(findText(pauseRowSupported, "下载") === null)
+        compare(thumbnailOf(pauseRowSupported).progress, 0.4)
+        pauseSpy.clear()
+        cancelSpy.clear()
+        pauseRowSupported.pauseButton.clicked()
+        compare(pauseSpy.count, 1)
+        pauseRowSupported.cancelButton.clicked()
+        compare(cancelSpy.count, 1)
+
+        // 下载中（不支持）：两钮灰掉但保持 enabled（disabled 子树收不到悬停，票 22 先例），
+        // 点击不递动作，tooltip 说原因。
+        verify(pauseRowUnsupported.pauseButton.visible)
+        verify(pauseRowUnsupported.cancelButton.visible)
+        verify(pauseRowUnsupported.pauseButton.enabled)
+        verify(!pauseRowUnsupported.pauseButton.interactive)
+        verify(Qt.colorEqual(pauseRowUnsupported.pauseButton.contentItem.color, Theme.fgDisabled))
+        verify(Qt.colorEqual(pauseRowUnsupported.cancelButton.contentItem.color, Theme.fgDisabled))
+        compare(pauseRowUnsupported.pauseButton.hintTooltip.text, "此后端不支持断点续传")
+        compare(pauseRowUnsupported.cancelButton.hintTooltip.text, "此后端暂不支持取消")
+        unsupportedPauseSpy.clear()
+        unsupportedCancelSpy.clear()
+        pauseRowUnsupported.pauseButton.clicked()
+        pauseRowUnsupported.cancelButton.clicked()
+        compare(unsupportedPauseSpy.count, 0)
+        compare(unsupportedCancelSpy.count, 0)
+
+        // 已暂停：进度冻结当前百分比、「已暂停」占速度格、主按钮换「恢复」（位置照下载/重试
+        // 不变）、取消常驻；暂停钮让位（没有进程可再杀）。
+        verify(findText(pausedRow, "已暂停") !== null)
+        var resumeText = findText(pausedRow, "恢复")
+        verify(resumeText !== null)
+        var resumeControl = resumeText.clicked !== undefined ? resumeText : resumeText.parent
+        verify(!pausedRow.pauseButton.visible)
+        verify(pausedRow.cancelButton.visible)
+        compare(thumbnailOf(pausedRow).progress, 0.42)
+        resumeSpy.clear()
+        pausedCancelSpy.clear()
+        resumeControl.clicked()
+        compare(resumeSpy.count, 1)
+        pausedRow.cancelButton.clicked()
+        compare(pausedCancelSpy.count, 1)
+
+        // 待下载行没有进程可杀：两钮都不出现。
+        verify(!overlayRowPending.pauseButton.visible)
+        verify(!overlayRowPending.cancelButton.visible)
+    }
+
+    // IconButton 的 interactive + hint（v0.3 票 09 基础层扩展，照票 22 格式盒先例）：
+    // 灰掉走 interactive 不走 enabled，字形降 fg.disabled、焦点收掉、底不亮，tooltip 活得下来。
+    function test_icon_button_interactive_and_hint() {
+        iconButtonDemo.hint = "此后端不支持断点续传"
+        iconButtonDemo.interactive = false
+        verify(iconButtonDemo.enabled, "灰掉走 interactive 不走 enabled，悬停与 tooltip 才活得下来")
+        verify(Qt.colorEqual(iconButtonDemo.contentItem.color, Theme.fgDisabled))
+        compare(iconButtonDemo.focusPolicy, Qt.NoFocus)
+        verify(!iconButtonDemo.background.interactive)
+        compare(iconButtonDemo.hintTooltip.text, "此后端不支持断点续传")
+        iconButtonDemo.interactive = true
+        iconButtonDemo.hint = ""
+        verify(Qt.colorEqual(iconButtonDemo.contentItem.color, Theme.fgMuted))
+        compare(iconButtonDemo.focusPolicy, Qt.StrongFocus)
     }
 
     // ---- 票 23：dtk 卡配置段与全灰档位 ----

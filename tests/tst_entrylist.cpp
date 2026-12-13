@@ -221,6 +221,15 @@ private slots:
     // v0.3 票 04：附注拼装与编码友好名是纯函数，生成逻辑自己要有矩阵。
     void tierFormatDetailAndCodecLabels();
     void subtitleLabelsAndSummaryMatrix();
+
+    // v0.3 票 09：已暂停是一态不是失败；取消回未下载态；pauseSupported 随出处后端。
+    void pausedStateFreezesProgressAndClearsSpeed();
+    void pausedRowIsNotSelectableAndSurvivesANewResolve();
+    void resumedRowGoesBackToQueued();
+    void cancelledRowReturnsToPendingWithoutFailure();
+    void pauseResumeCancelOnLibraryRowsAreIgnored();
+    void pauseOnlyAppliesToDownloadingRows();
+    void pauseSupportedFollowsDisplayedBackendAndOverride();
 };
 
 void TstEntryList::resolvedEntryBecomesARowWithDisplayTexts()
@@ -2097,6 +2106,121 @@ void TstEntryList::subtitleLabelsAndSummaryMatrix()
     QCOMPARE(presets.at(0), QStringLiteral("不下载"));
     QCOMPARE(presets.at(1), QStringLiteral("中文+英文"));
     QCOMPARE(presets.at(2), QStringLiteral("全部可用语言"));
+}
+
+// ---- v0.3 票 09：已暂停态、取消回未下载、pauseSupported 角色 ----
+
+void TstEntryList::pausedStateFreezesProgressAndClearsSpeed()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePaused);
+    // 进度冻结在当前百分比（定案 4），速度文字让位给「已暂停」（界面拼）。
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), 0.5);
+    QVERIFY(roleAt(model, 0, EntryListModel::SpeedTextRole).toString().isEmpty());
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+}
+
+void TstEntryList::pausedRowIsNotSelectableAndSurvivesANewResolve()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+    // 已暂停的行还归服务层的暂停账管：不可勾（再勾一次下载会排两遍队）。
+    QVERIFY(!selectableAt(model, 0));
+
+    // 用户中途粘了新链接：暂停行照旧留着（恢复之后进度事件还会来）。
+    model.sync({entry(QStringLiteral("new"), QStringLiteral("新批次"))}, {});
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePaused);
+}
+
+void TstEntryList::resumedRowGoesBackToQueued()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+
+    // 恢复 = 重新入队等名额（定案 7）：行回排队态，进度事件到了才提成下载中。
+    model.applyResumed(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateQueued);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+    QVERIFY(!selectableAt(model, 0));
+}
+
+void TstEntryList::cancelledRowReturnsToPendingWithoutFailure()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+
+    // 取消不是失败（ui.md 状态与反馈 5）：回未下载态，不标红、不写失败原因。
+    model.applyCancelled(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+    QCOMPARE(roleAt(model, 0, EntryListModel::ProgressRole).toReal(), -1.0);
+    QVERIFY(roleAt(model, 0, EntryListModel::FailureReasonRole).toString().isEmpty());
+    // 回未下载态即可再勾再下（主列表模型不提供勾选，这里验的是状态机本身）。
+    QVERIFY(selectableAt(model, 0));
+
+    // 下载中直接取消同一条路。
+    model.applyProgress(halfWay(QStringLiteral("abc")));
+    model.applyCancelled(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+}
+
+void TstEntryList::pauseResumeCancelOnLibraryRowsAreIgnored()
+{
+    EntryListModel model;
+    model.sync({}, {ingested(entry(QStringLiteral("abc"), QStringLiteral("标题")))});
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+    model.applyResumed(kPlatform, QStringLiteral("abc"));
+    model.applyCancelled(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::stateLibrary);
+}
+
+void TstEntryList::pauseOnlyAppliesToDownloadingRows()
+{
+    EntryListModel model;
+    model.sync({entry(QStringLiteral("abc"), QStringLiteral("标题"))}, {});
+    // 待下载 / 排队态没有进程可杀：暂停不适用（服务层也只暂停在飞的）。
+    model.applyPaused(kPlatform, QStringLiteral("abc"));
+    QCOMPARE(roleAt(model, 0, EntryListModel::DownloadStateRole).toString(),
+             EntryListModel::statePending);
+}
+
+void TstEntryList::pauseSupportedFollowsDisplayedBackendAndOverride()
+{
+    EntryListModel model;
+    model.setPauseCapableBackends({BackendId::YtDlp});
+    const auto candidate = entry(QStringLiteral("abc"), QStringLiteral("标题"));
+    model.sync({withTwoRoutes(candidate)}, {});
+    // 路由默认是 douyin-downloader：不支持暂停（三路灰掉 + 原因 tooltip）。
+    QVERIFY(!roleAt(model, 0, EntryListModel::PauseSupportedRole).toBool());
+    // 用户覆盖到 yt-dlp：能力随出处那一格的选择走。
+    model.setBackendChoice(0, 1);
+    QVERIFY(roleAt(model, 0, EntryListModel::PauseSupportedRole).toBool());
+
+    // 库行认既成事实的出处；没有出处的行（routes 空）不支持。
+    EntryListModel libraryModel;
+    libraryModel.setPauseCapableBackends({BackendId::YtDlp});
+    libraryModel.sync({}, {ingested(candidate)});
+    QVERIFY(libraryModel.data(libraryModel.index(0), EntryListModel::PauseSupportedRole).toBool());
+    EntryListModel bareModel;
+    bareModel.setPauseCapableBackends({BackendId::YtDlp});
+    bareModel.sync({candidate}, {});
+    QVERIFY(!roleAt(bareModel, 0, EntryListModel::PauseSupportedRole).toBool());
 }
 
 QTEST_GUILESS_MAIN(TstEntryList)

@@ -1,0 +1,30 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+[youtube] dQw4w9WgXcQ: Downloading webpage
+[youtube] dQw4w9WgXcQ: Downloading visionos player API JSON
+[youtube] dQw4w9WgXcQ: Downloading m3u8 information
+[info] dQw4w9WgXcQ: Downloading 1 format(s): 139
+[download] Resuming download at byte 525307
+[download] Destination: D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-kill\dQw4w9WgXcQ.m4a
+downloading|526331|1300631|NA|6936.4735249181995|111|youtube|dQw4w9WgXcQ
+downloading|528379|1300631|NA|20738.04819118099|37|youtube|dQw4w9WgXcQ
+downloading|532475|1300631|NA|48267.589061724866|15|youtube|dQw4w9WgXcQ
+downloading|540667|1300631|NA|51017.595514693654|14|youtube|dQw4w9WgXcQ
+downloading|557051|1300631|NA|51120.59021358353|14|youtube|dQw4w9WgXcQ
+downloading|589819|1300631|NA|51153.829727164266|13|youtube|dQw4w9WgXcQ
+downloading|641005|1300631|NA|51164.79327981585|12|youtube|dQw4w9WgXcQ
+downloading|692183|1300631|NA|51177.33945798406|11|youtube|dQw4w9WgXcQ
+downloading|743388|1300631|NA|51183.97462048262|10|youtube|dQw4w9WgXcQ
+downloading|794593|1300631|NA|51186.14562138469|9|youtube|dQw4w9WgXcQ
+downloading|845788|1300631|NA|51190.26359905216|8|youtube|dQw4w9WgXcQ
+downloading|896999|1300631|NA|51189.31401308111|7|youtube|dQw4w9WgXcQ
+downloading|948182|1300631|NA|51194.5424085872|6|youtube|dQw4w9WgXcQ
+downloading|999414|1300631|NA|51193.13991532809|5|youtube|dQw4w9WgXcQ
+downloading|1050595|1300631|NA|51194.44170055185|4|youtube|dQw4w9WgXcQ
+downloading|1101801|1300631|NA|51195.04106185597|3|youtube|dQw4w9WgXcQ
+downloading|1153002|1300631|NA|51195.23638586019|2|youtube|dQw4w9WgXcQ
+downloading|1204199|1300631|NA|51193.98413875761|1|youtube|dQw4w9WgXcQ
+downloading|1255377|1300631|NA|51197.596576179334|0|youtube|dQw4w9WgXcQ
+downloading|1300631|1300631|NA|51194.70846904479|0|youtube|dQw4w9WgXcQ
+finished|1300631|1300631|NA|78247.61744162058|NA|youtube|dQw4w9WgXcQ
+[FixupM4a] Correcting container of "D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-kill\dQw4w9WgXcQ.m4a"
+[info] Writing '%(filepath)s' to: D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-kill\.result

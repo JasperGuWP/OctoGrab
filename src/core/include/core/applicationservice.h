@@ -135,6 +135,23 @@ public:
     // 媒体文件与 sidecar 一起移除；删不掉时返回 false，条目留在库里。
     bool removeFromLibrary(const QString &libraryPath);
 
+    // ---- 行内暂停 / 恢复 / 取消（v0.3 票 09，只 yt-dlp 路成立）----
+    //
+    // 机制 = 杀+重启（定案 2）：暂停杀进程留 .part、让出并发名额；恢复同参重新入队，
+    // yt-dlp 原生 --continue 续传。三个动作都只作用于声明了 canPauseDownloads 的后端
+    //（douyin 杀进程 = 整批取消、微信没有逐条进程、dtk 是服务端下载，三路灰掉）。
+    // 暂停是会话态（定案 3）：重启即散，.part 留临时区无害，零新增持久化。
+    //
+    // 暂停一条在飞的下载：杀进程（留半截产物）+ 尝试停进暂停账 + 让出名额泵队列。
+    // 不在飞、或后端不支持时返回 false，什么都不动。
+    bool pauseDownload(const QString &platform, const QString &contentId);
+    // 恢复一条已暂停的下载：同参重新入队等名额（定案 7，尊重并发上限，不立即起进程），
+    // 派发承诺（档位/格式/钉死/字幕/音频格式）原样继承。续传失败走既有失败态。
+    bool resumeDownload(const QString &platform, const QString &contentId);
+    // 取消一条在飞或已暂停的下载：杀进程 + 删净半截产物，行回未下载态（定案 5，
+    // 取消不是失败：不标红、不写失败原因）。不确认（非破坏性，可重下）。
+    bool cancelDownload(const QString &platform, const QString &contentId);
+
     // ---- 导出 / 导入下载列表（v0.3 票 07，对齐 4KVD+）----
     //
     // 导出 = 聚合 sidecar：全部库条目按库序（最近入库在前）写进单个 JSON 信封
@@ -166,6 +183,11 @@ signals:
     void downloadProgressed(const DownloadProgress &progress);
     // 回退穷尽之后才发。回退本身是内部过程，界面上不单独标（ui.md 状态与反馈 1）。
     void downloadFailed(const DownloadFailure &failure);
+    // 暂停/恢复/取消三态（v0.3 票 09）：行上分别是「已暂停」（进度冻结）、回排队态、
+    // 回未下载态。取消不是失败（ui.md 状态与反馈 5），所以不走 downloadFailed。
+    void downloadPaused(const QString &platform, const QString &contentId);
+    void downloadResumed(const QString &platform, const QString &contentId);
+    void downloadCancelled(const QString &platform, const QString &contentId);
     // 一次下载跑完了、一个产物都没有，而后端认为这不是失败（票 17：抖音上游认这条链接已在
     // 它自己的下载历史里）。文案是适配器翻译好的那一句，界面只负责把它说出来，而且是 info 级——
     // 它不需要用户修复任何东西，所以不走 downloadFailed 那条路（那条会在行上留一个失败态）。
@@ -274,6 +296,16 @@ private:
     std::optional<Attempt> takeRunning(BackendAdapter *adapter,
                                        const QString &platform,
                                        const QString &contentId);
+    // 按去重键找尝试（不摘账）：pause/cancel 先问能力再决定摘不摘。adapter 非空时
+    // 还要求是同一个适配器（takeRunning 认迟到事件用）。找不到返回 end()。
+    QList<Attempt>::iterator peekAttempt(QList<Attempt> &list,
+                                         const QString &platform,
+                                         const QString &contentId,
+                                         BackendAdapter *adapter = nullptr);
+    // 按去重键找并摘账：暂停/恢复/取消与 takeRunning 共用的形状。
+    std::optional<Attempt> takeAttempt(QList<Attempt> &list,
+                                       const QString &platform,
+                                       const QString &contentId);
 
     MediaLibrary m_library;
     Router m_router;
@@ -284,6 +316,9 @@ private:
     // 磁盘与内存也扛不住。同时在飞的上限可配（setMaxConcurrentDownloads），默认 3——
     // 桌面下载器的通行值（对标的 4K Video Downloader+ 同款默认）。
     QList<Attempt> m_queued;
+    // 已暂停的尝试（v0.3 票 09）：进程已杀、.part 在临时区，恢复就是把它重新入队。
+    // 会话态：不持久化，重启即散（定案 3）。
+    QList<Attempt> m_paused;
     int m_maxConcurrentDownloads = 3;
     QUrl m_pendingResolveUrl;
     QString m_resolveFailureReason;

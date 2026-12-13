@@ -1913,6 +1913,66 @@ TestCase {
         }
     }
 
+    // v0.3 票 09 的样张：行内暂停/恢复/取消三形——下载中（yt-dlp：速度 + 暂停 + 取消）、
+    // 下载中（后端不支持：两钮灰掉）、已暂停（进度冻结 + 恢复主按钮 + 取消）。
+    // 灰掉原因 tooltip 单独抓整窗（弹层挂在钮上，抓前把样张临时挪上屏）。
+    Column {
+        id: v03ticket09Demos
+        x: -6800
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: 900 + Theme.space4 * 2
+            height: Theme.entryRowHeight * 3 + Theme.space3 * 2
+
+            Column {
+                x: Theme.space4
+                y: Theme.space3
+                spacing: 0
+
+                EntryRow {
+                    width: 900
+                    downloadState: "downloading"
+                    progress: 0.4
+                    speedText: "1.2 MB/s"
+                    pauseSupported: true
+                    title: "Big Buck Bunny (4K)"
+                    author: "Blender Foundation"
+                    sizeText: "926 MB"
+                    resolutionText: "2160p"
+                    fpsText: "60fps"
+                    backendName: "yt-dlp"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    id: ticket09UnsupportedRow
+                    width: 900
+                    downloadState: "downloading"
+                    progress: 0.4
+                    speedText: "800 KB/s"
+                    pauseSupported: false
+                    title: "抖音作品（整批下载中）"
+                    author: "抖音作者"
+                    backendName: "douyin-downloader"
+                    watermarkFree: true
+                }
+                EntryRow {
+                    width: 900
+                    downloadState: "paused"
+                    progress: 0.42
+                    pauseSupported: true
+                    title: "已暂停的下载"
+                    author: "作者"
+                    sizeText: "158 MB"
+                    resolutionText: "1080p"
+                    backendName: "yt-dlp"
+                    watermarkFree: true
+                }
+            }
+        }
+    }
+
     Column {
         id: ticket02Demos
         x: -5000
@@ -2196,6 +2256,20 @@ TestCase {
             grabItem(ticket08ConfiguredStrip, "v03ticket08-connection-configured-" + schemes[s].name + ".png")
             grabItem(ticket08UnconfiguredStrip, "v03ticket08-connection-unconfigured-" + schemes[s].name + ".png")
 
+            // v0.3 票 09：行内暂停/恢复/取消三形整列 + 灰掉原因 tooltip 整窗
+            //（弹层挂在钮上，样张临时挪上屏才抓得到，抓完挪回离屏区）。
+            grabItem(v03ticket09Demos, "v03ticket09-pause-rows-" + schemes[s].name + ".png")
+            v03ticket09Demos.x = Theme.space4
+            v03ticket09Demos.y = 300
+            ticket09UnsupportedRow.pauseButton.hintTooltip.open()
+            wait(500)
+            grabItem(testCase.Window.window.contentItem,
+                     "v03ticket09-pause-gray-tooltip-" + schemes[s].name + ".png")
+            ticket09UnsupportedRow.pauseButton.hintTooltip.close()
+            wait(300)
+            v03ticket09Demos.x = -6800
+            v03ticket09Demos.y = 60
+
             startProxyDialogDemo.open()
             wait(500)
             grabItem(testCase.Window.window.contentItem,
@@ -2215,7 +2289,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 66  // 每主题三十三张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 70  // 每主题三十五张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
@@ -2224,7 +2298,7 @@ TestCase {
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
                            // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层、
                            // v0.3 票 05 字幕下拉两形与多选弹层、v0.3 票 06 音频格式两态与单级菜单、
-                           // v0.3 票 08 连接卡两态
+                           // v0.3 票 08 连接卡两态、v0.3 票 09 暂停三形与灰掉原因 tooltip
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

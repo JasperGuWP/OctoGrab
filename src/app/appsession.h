@@ -343,6 +343,11 @@ public:
     // 不监听剪贴板，不点不读；空 / 提不出链接时 notice 里有一句能直接显示的话。
     Q_INVOKABLE bool pasteAndResolve();
     Q_INVOKABLE bool download(int row);
+    // 行内暂停/恢复/取消（v0.3 票 09，只主列表）：认行取条目，动作归服务层。
+    // 恢复走与下载/重试同一颗主按钮，但调的是 resumeDownload（重新入队等名额）。
+    Q_INVOKABLE bool pauseDownload(int row);
+    Q_INVOKABLE bool resumeDownload(int row);
+    Q_INVOKABLE bool cancelDownload(int row);
 
     // 批量（票 05，票 18 移进解析窗）：勾选、全选与「下载所选」，全作用于批次模型。
     // 档位与类型取的还是工具条上那两个下拉——批量不是另一套参数，是同一个选择用在一批上。

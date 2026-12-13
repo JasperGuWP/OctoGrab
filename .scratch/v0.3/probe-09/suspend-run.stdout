@@ -1,0 +1,40 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+[youtube] dQw4w9WgXcQ: Downloading webpage
+[youtube] dQw4w9WgXcQ: Downloading visionos player API JSON
+[youtube] dQw4w9WgXcQ: Downloading m3u8 information
+[info] dQw4w9WgXcQ: Downloading 1 format(s): 139
+[download] Destination: D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-suspend\dQw4w9WgXcQ.m4a
+downloading|1024|1300631|NA|6905.891511557608|188|youtube|dQw4w9WgXcQ
+downloading|3072|1300631|NA|20650.20496185653|62|youtube|dQw4w9WgXcQ
+downloading|7168|1300631|NA|48077.63333109454|26|youtube|dQw4w9WgXcQ
+downloading|15360|1300631|NA|51117.09409901518|25|youtube|dQw4w9WgXcQ
+downloading|31744|1300631|NA|51128.30507715673|24|youtube|dQw4w9WgXcQ
+downloading|64512|1300631|NA|51126.9207858775|24|youtube|dQw4w9WgXcQ
+downloading|115637|1300631|NA|51174.33467197961|23|youtube|dQw4w9WgXcQ
+downloading|166871|1300631|NA|51183.317097599276|22|youtube|dQw4w9WgXcQ
+downloading|218074|1300631|NA|51189.418280123224|21|youtube|dQw4w9WgXcQ
+downloading|269283|1300631|NA|51190.66756219553|20|youtube|dQw4w9WgXcQ
+downloading|320478|1300631|NA|51193.66602746732|19|youtube|dQw4w9WgXcQ
+downloading|371687|1300631|NA|51194.461731755066|18|youtube|dQw4w9WgXcQ
+downloading|422886|1300631|NA|51194.6476394128|17|youtube|dQw4w9WgXcQ
+downloading|474081|1300631|NA|51195.657123260266|16|youtube|dQw4w9WgXcQ
+downloading|525284|1300631|NA|51195.64115781392|15|youtube|dQw4w9WgXcQ
+downloading|576479|1300631|NA|51195.606981882316|14|youtube|dQw4w9WgXcQ
+downloading|627674|1300631|NA|51195.56643416016|13|youtube|dQw4w9WgXcQ
+downloading|678869|1300631|NA|51194.24427143425|12|youtube|dQw4w9WgXcQ
+downloading|730047|1300631|NA|51196.99971831977|11|youtube|dQw4w9WgXcQ
+downloading|781280|1300631|NA|51195.97295141638|10|youtube|dQw4w9WgXcQ
+downloading|832461|1300631|NA|51197.438536678834|9|youtube|dQw4w9WgXcQ
+downloading|883680|1300631|NA|51197.17715976106|8|youtube|dQw4w9WgXcQ
+downloading|934872|1300631|NA|51197.14297684675|7|youtube|dQw4w9WgXcQ
+downloading|986068|1300631|NA|51197.07349285573|6|youtube|dQw4w9WgXcQ
+downloading|1037263|1300631|NA|51198.36290728334|5|youtube|dQw4w9WgXcQ
+downloading|1088486|1300631|NA|51197.609244876614|4|youtube|dQw4w9WgXcQ
+downloading|1139668|1300631|NA|51197.63733759316|3|youtube|dQw4w9WgXcQ
+downloading|1190866|1300631|NA|51197.57526183046|2|youtube|dQw4w9WgXcQ
+downloading|1242062|1300631|NA|51198.12920764534|1|youtube|dQw4w9WgXcQ
+downloading|1293273|1300631|NA|51197.828837434754|0|youtube|dQw4w9WgXcQ
+downloading|1300631|1300631|NA|51198.197822831906|0|youtube|dQw4w9WgXcQ
+finished|1300631|1300631|NA|46651.87458014319|NA|youtube|dQw4w9WgXcQ
+[FixupM4a] Correcting container of "D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-suspend\dQw4w9WgXcQ.m4a"
+[info] Writing '%(filepath)s' to: D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-suspend\.result

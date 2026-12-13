@@ -780,6 +780,16 @@ private slots:
     void raisingTheLimitPumpsQueuedDownloadsImmediately();
     void loweringTheLimitLetsInFlightDownloadsFinish();
     void concurrentLimitIsClampedToTheSupportedRange();
+    // v0.3 票 09：行内暂停/恢复/取消（只 yt-dlp 路，杀+重启机制）。
+    void pauseFreesTheSlotAndParksTheAttempt();
+    void resumeRequeuesBehindTheConcurrencyCapWithCommitments();
+    void resumedDownloadIngestsNormally();
+    void cancelRunningKillsDiscardsAndFreesTheSlot();
+    void cancelPausedDiscardsFilesWithoutAProcess();
+    void pauseAndCancelAreRejectedOnUnsupportedBackends();
+    void pauseResumeCancelRejectUnknownKeys();
+    void pauseAndCancelOnlyApplyToRunningOrPausedDownloads();
+    void pausedAttemptSurvivesANewResolveBatch();
 };
 
 // 主接缝端到端：假适配器发出解析与完成事件后，媒体库状态与条目记录符合断言。
@@ -4084,6 +4094,208 @@ void TstApplicationService::concurrentLimitIsClampedToTheSupportedRange()
 
     seam.service.setMaxConcurrentDownloads(99);
     QCOMPARE(seam.adapter.startedDownloads(), 8);
+}
+
+// ---- v0.3 票 09：行内暂停/恢复/取消 ----
+//
+// 机制 = 杀+重启（定案 2）：暂停 = 杀进程留 .part + 让出并发名额 + 尝试停进暂停账；
+// 恢复 = 同参重新入队等名额（定案 7，不立即起进程）；取消 = 杀进程 + 删半截产物 +
+// 行回未下载（定案 5，取消不是失败）。只有声明了 canPauseDownloads 的后端成立（定案 1/6）。
+
+void TstApplicationService::pauseFreesTheSlotAndParksTheAttempt()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.service.setMaxConcurrentDownloads(1);
+    const MediaEntry first = candidate(kTitle, kAuthor, QStringLiteral("idA"));
+    const MediaEntry second = candidate(kTitle, kAuthor, QStringLiteral("idB"));
+    seam.adapter.scriptResolution({first, second});
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor({first, second}), TierSelection{}).size(), 2);
+    QCOMPARE(seam.adapter.startedDownloads(), 1);
+
+    QSignalSpy paused(&seam.service, &ApplicationService::downloadPaused);
+    QSignalSpy failed(&seam.service, &ApplicationService::downloadFailed);
+    QVERIFY(seam.service.pauseDownload(kPlatform, QStringLiteral("idA")));
+    QCOMPARE(paused.count(), 1);
+    QCOMPARE(paused.first().at(0).toString(), kPlatform);
+    QCOMPARE(paused.first().at(1).toString(), QStringLiteral("idA"));
+    // 让出名额：排队的那条立刻起（定案 2 的核心理由）。
+    QCOMPARE(seam.adapter.startedDownloads(), 2);
+    // 暂停不是失败：不发失败事件，适配器被要求杀进程但留半截产物。
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(seam.adapter.cancelCalls().size(), qsizetype{1});
+    QVERIFY(!seam.adapter.cancelCalls().first().discard);
+    QVERIFY(!seam.service.library().contains(kPlatform, QStringLiteral("idA")));
+}
+
+void TstApplicationService::resumeRequeuesBehindTheConcurrencyCapWithCommitments()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.service.setMaxConcurrentDownloads(1);
+    MediaEntry first = candidate(kTitle, kAuthor, QStringLiteral("idA"));
+    // 派发承诺（票 04/05/06）：恢复重下必须原样继承，不事后反推。
+    first.pinTierFormats = true;
+    first.requestedSubtitles = {QStringLiteral("en")};
+    first.requestedAudioFormat = AudioFormat::Mp3;
+    const MediaEntry second = candidate(kTitle, kAuthor, QStringLiteral("idB"));
+    seam.adapter.scriptResolution({first, second});
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    seam.adapter.holdDownload(true);
+    const TierSelection tier{MediaType::Video, QualityTier::Resolution1080};
+    QCOMPARE(seam.service.downloadBatch(requestsFor({first, second}), tier).size(), 2);
+    QVERIFY(seam.service.pauseDownload(kPlatform, QStringLiteral("idA")));
+
+    QSignalSpy resumed(&seam.service, &ApplicationService::downloadResumed);
+    QVERIFY(seam.service.resumeDownload(kPlatform, QStringLiteral("idA")));
+    QCOMPARE(resumed.count(), 1);
+    // 恢复 = 重新入队等名额（定案 7）：上限 1 被 idB 占着，idA 不许立即起进程。
+    QCOMPARE(seam.adapter.startedDownloads(), 2);
+
+    seam.adapter.completeNextDownload(); // idB 走完，名额腾出来才轮到 idA。
+    QCOMPARE(seam.adapter.startedDownloads(), 3);
+    QVERIFY(seam.adapter.lastRequestedTier().has_value());
+    QCOMPARE(seam.adapter.lastRequestedTier()->quality, QualityTier::Resolution1080);
+    QVERIFY(seam.adapter.lastRequestedEntry().has_value());
+    QCOMPARE(seam.adapter.lastRequestedEntry()->contentId, QStringLiteral("idA"));
+    QVERIFY(seam.adapter.lastRequestedEntry()->pinTierFormats);
+    QCOMPARE(seam.adapter.lastRequestedEntry()->requestedSubtitles,
+             QStringList({QStringLiteral("en")}));
+    QVERIFY(seam.adapter.lastRequestedEntry()->requestedAudioFormat.has_value());
+    QVERIFY(*seam.adapter.lastRequestedEntry()->requestedAudioFormat == AudioFormat::Mp3);
+}
+
+void TstApplicationService::resumedDownloadIngestsNormally()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    const MediaEntry scripted = candidate();
+    seam.adapter.scriptResolution({scripted});
+    QVERIFY(seam.service.resolveUrl(scripted.sourceUrl));
+    seam.adapter.holdDownload(true);
+    QVERIFY(seam.service.download(scripted, TierSelection{}));
+    QVERIFY(seam.service.pauseDownload(kPlatform, kContentId));
+    QVERIFY(seam.service.resumeDownload(kPlatform, kContentId));
+    seam.adapter.completeNextDownload();
+    QVERIFY(seam.service.library().contains(kPlatform, kContentId));
+}
+
+void TstApplicationService::cancelRunningKillsDiscardsAndFreesTheSlot()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.service.setMaxConcurrentDownloads(1);
+    const MediaEntry first = candidate(kTitle, kAuthor, QStringLiteral("idA"));
+    const MediaEntry second = candidate(kTitle, kAuthor, QStringLiteral("idB"));
+    seam.adapter.scriptResolution({first, second});
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor({first, second}), TierSelection{}).size(), 2);
+
+    QSignalSpy cancelled(&seam.service, &ApplicationService::downloadCancelled);
+    QSignalSpy failed(&seam.service, &ApplicationService::downloadFailed);
+    QVERIFY(seam.service.cancelDownload(kPlatform, QStringLiteral("idA")));
+    QCOMPARE(cancelled.count(), 1);
+    QCOMPARE(cancelled.first().at(1).toString(), QStringLiteral("idA"));
+    // 取消不是失败（ui.md 状态与反馈 5）：不标红、不发失败事件。
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(seam.adapter.cancelCalls().size(), qsizetype{1});
+    QVERIFY(seam.adapter.cancelCalls().first().discard);
+    QCOMPARE(seam.adapter.startedDownloads(), 2);
+    // 取消掉的尝试不留在暂停账上：恢复无从谈起。
+    QVERIFY(!seam.service.resumeDownload(kPlatform, QStringLiteral("idA")));
+}
+
+void TstApplicationService::cancelPausedDiscardsFilesWithoutAProcess()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    seam.adapter.holdDownload(true);
+    QVERIFY(seam.service.download(candidate(), TierSelection{}));
+    QVERIFY(seam.service.pauseDownload(kPlatform, kContentId));
+
+    QSignalSpy cancelled(&seam.service, &ApplicationService::downloadCancelled);
+    QVERIFY(seam.service.cancelDownload(kPlatform, kContentId));
+    QCOMPARE(cancelled.count(), 1);
+    // 第二次进适配器：没有在飞进程，只为删净半截产物（discard=true）。
+    QCOMPARE(seam.adapter.cancelCalls().size(), qsizetype{2});
+    QVERIFY(seam.adapter.cancelCalls().at(1).discard);
+    QVERIFY(!seam.service.resumeDownload(kPlatform, kContentId));
+    QVERIFY(!seam.service.library().contains(kPlatform, kContentId));
+}
+
+void TstApplicationService::pauseAndCancelAreRejectedOnUnsupportedBackends()
+{
+    MainSeam seam; // 假适配器默认不支持暂停（douyin/微信/dtk 三路的矩阵）。
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    seam.adapter.holdDownload(true);
+    QVERIFY(seam.service.download(candidate(), TierSelection{}));
+
+    QSignalSpy paused(&seam.service, &ApplicationService::downloadPaused);
+    QSignalSpy cancelled(&seam.service, &ApplicationService::downloadCancelled);
+    QVERIFY(!seam.service.pauseDownload(kPlatform, kContentId));
+    QVERIFY(!seam.service.cancelDownload(kPlatform, kContentId));
+    QCOMPARE(paused.count(), 0);
+    QCOMPARE(cancelled.count(), 0);
+    QCOMPARE(seam.adapter.cancelCalls().size(), qsizetype{0});
+    // 下载不受影响：照旧能走完入库。
+    seam.adapter.completeNextDownload();
+    QVERIFY(seam.service.library().contains(kPlatform, kContentId));
+}
+
+void TstApplicationService::pauseResumeCancelRejectUnknownKeys()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    QSignalSpy paused(&seam.service, &ApplicationService::downloadPaused);
+    QSignalSpy resumed(&seam.service, &ApplicationService::downloadResumed);
+    QSignalSpy cancelled(&seam.service, &ApplicationService::downloadCancelled);
+    QVERIFY(!seam.service.pauseDownload(kPlatform, QStringLiteral("ghost")));
+    QVERIFY(!seam.service.resumeDownload(kPlatform, QStringLiteral("ghost")));
+    QVERIFY(!seam.service.cancelDownload(kPlatform, QStringLiteral("ghost")));
+    QCOMPARE(paused.count(), 0);
+    QCOMPARE(resumed.count(), 0);
+    QCOMPARE(cancelled.count(), 0);
+}
+
+void TstApplicationService::pauseAndCancelOnlyApplyToRunningOrPausedDownloads()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.service.setMaxConcurrentDownloads(1);
+    const MediaEntry first = candidate(kTitle, kAuthor, QStringLiteral("idA"));
+    const MediaEntry second = candidate(kTitle, kAuthor, QStringLiteral("idB"));
+    seam.adapter.scriptResolution({first, second});
+    QVERIFY(seam.service.resolveUrl(first.sourceUrl));
+    seam.adapter.holdDownload(true);
+    QCOMPARE(seam.service.downloadBatch(requestsFor({first, second}), TierSelection{}).size(), 2);
+    // idB 还在排队（没起进程）：行上只有禁用的「排队中…」，暂停/取消都不适用。
+    QVERIFY(!seam.service.pauseDownload(kPlatform, QStringLiteral("idB")));
+    QVERIFY(!seam.service.cancelDownload(kPlatform, QStringLiteral("idB")));
+    QCOMPARE(seam.adapter.cancelCalls().size(), qsizetype{0});
+}
+
+void TstApplicationService::pausedAttemptSurvivesANewResolveBatch()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.adapter.scriptResolution({candidate()});
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    seam.adapter.holdDownload(true);
+    QVERIFY(seam.service.download(candidate(), TierSelection{}));
+    QVERIFY(seam.service.pauseDownload(kPlatform, kContentId));
+
+    // 用户中途粘了新链接：解析结果整个换掉，但暂停账上的尝试不受影响（会话态）。
+    seam.adapter.scriptResolution({candidate(kTitle, kAuthor, QStringLiteral("idC"))});
+    QVERIFY(seam.service.resolveUrl(kOtherYouTubeUrl));
+    QVERIFY(seam.service.resumeDownload(kPlatform, kContentId));
+    seam.adapter.completeNextDownload();
+    QVERIFY(seam.service.library().contains(kPlatform, kContentId));
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QTimer>
 
 #include <core/platform.h>
 #include <core/ytdlpoutput.h>
@@ -22,6 +23,15 @@ const QString kReasonProductMissing =
     QStringLiteral("没能从临时区取到 yt-dlp 的产物。再试一次。");
 
 const QString kResultFileSuffix = QStringLiteral(".octograb-result");
+
+// 被 cancelDownload 杀掉的进程打这个标记：finished 仍会来（CrashExit），但那是用户
+// 主动的暂停/取消，不是失败——事件全吞，状态迁移由服务层驱动（票 09 定案 2/5）。
+const char kKilledProperty[] = "octograbKilled";
+// 取消（而非暂停）再打这个标记：删文件推迟到 finished 再做——Windows 上
+// 杀进程是异步的，垂死进程还握着 .part 句柄，立即删会撞共享冲突。
+const char kDiscardOnDeathProperty[] = "octograbDiscardOnDeath";
+// 取消那一刻的删净代际：finished 迟到时新下载可能已递增代际，守卫要认取消时的值。
+const char kDiscardRevisionProperty[] = "octograbDiscardRevision";
 
 bool succeeded(int exitCode, QProcess::ExitStatus exitStatus)
 {
@@ -190,9 +200,17 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
         ytdlp::downloadArguments(tier, m_stagingDirectory, resultFilePath, entry.sourceUrl,
                                  m_ffmpegLocation, ytdlp::pinnedFormatFor(entry, tier),
                                  entry.requestedSubtitles, m_proxyUrl, m_limitRate));
+    const QString key = dedupeKey(entry.platform, entry.contentId);
+    m_downloadProcesses.insert(key, process);
+    // 代际递增：取消后立刻重下时，旧进程迟到的退避删文件认代际即弃，
+    // 不许删新下载的半截产物（与摘账「只认自己」同一条守卫理由）。
+    ++m_discardRevision[key];
 
     // --newline 保证一行一条进度，所以能按行读；半行留在 QIODevice 的行缓冲里等下一次。
+    // 被杀的进程缓冲里可能还有迟到的进度行：不吞掉会把已暂停的行翻回下载中（票 09）。
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
+        if (process->property(kKilledProperty).toBool())
+            return;
         while (process->canReadLine()) {
             const auto progress = ytdlp::parseProgressLine(QString::fromUtf8(process->readLine()));
             if (progress.has_value())
@@ -203,8 +221,26 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     connect(process,
             &QProcess::finished,
             this,
-            [this, entry, resultFilePath, process](int exitCode, QProcess::ExitStatus exitStatus) {
+            [this, entry, resultFilePath, process, key](int exitCode, QProcess::ExitStatus exitStatus) {
+                // 摘账只认自己：暂停后立刻恢复时新进程已登记同一个键，旧进程的迟到
+                // finished 不许把新进程的账摘掉。
+                if (m_downloadProcesses.value(key) == process)
+                    m_downloadProcesses.remove(key);
+                const bool killed = process->property(kKilledProperty).toBool();
+                const bool discardOnDeath = process->property(kDiscardOnDeathProperty).toBool();
                 const FinishedReport report = takeFinished(process, exitCode, exitStatus);
+                if (killed) {
+                    // 进程已死，但 Windows 上句柄释放比退出通知晚（真窗口验收实测 200ms
+                    // 时还锁着）：退避重试删几轮。删不掉的不算失败：.part 留临时区无害
+                    //（重粘同链下载自然续上，定案 3）。
+                    if (discardOnDeath) {
+                        const int revision = process->property(kDiscardRevisionProperty).toInt();
+                        QTimer::singleShot(200, this, [this, key, revision] {
+                            scheduleDiscard(key, 0, revision);
+                        });
+                    }
+                    return;
+                }
 
                 if (!report.ok) {
                     qWarning() << "yt-dlp 下载失败:" << entry.sourceUrl.toString()
@@ -258,15 +294,69 @@ void YtDlpAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     connect(process,
             &QProcess::errorOccurred,
             this,
-            [this, entry, process](QProcess::ProcessError error) {
+            [this, entry, process, key](QProcess::ProcessError error) {
                 if (error != QProcess::FailedToStart)
                     return;
+                if (m_downloadProcesses.value(key) == process)
+                    m_downloadProcesses.remove(key);
                 process->deleteLater();
                 emit downloadFailed(
                     DownloadFailure{entry.platform, entry.contentId, kReasonNotStarted});
             });
 
     process->start();
+}
+
+bool YtDlpAdapter::canPauseDownloads() const
+{
+    return true;
+}
+
+void YtDlpAdapter::cancelDownload(const QString &platform,
+                                  const QString &contentId,
+                                  bool discardStagedFiles)
+{
+    QProcess *process = m_downloadProcesses.value(dedupeKey(platform, contentId));
+    if (process) {
+        // 先打标记再杀：finished 是异步来的，标记必须在它之前立好。
+        process->setProperty(kKilledProperty, true);
+        if (discardStagedFiles) {
+            process->setProperty(kDiscardOnDeathProperty, true);
+            process->setProperty(kDiscardRevisionProperty,
+                                 m_discardRevision.value(dedupeKey(platform, contentId)));
+        }
+        process->kill();
+        return;
+    }
+    // 没有在飞进程（已暂停的那条取消）：直接删。
+    if (discardStagedFiles)
+        removeStagedFilesFor(contentId);
+}
+
+bool YtDlpAdapter::removeStagedFilesFor(const QString &contentId)
+{
+    // 取消删净这条内容的全部临时区文件（.part / 续传账 / 分流中间态 / 字幕 / 结果文件）。
+    // 暂停不走这里：.part 留着，恢复时 yt-dlp 原生续传（探针 09 实测）。
+    QDir staging(m_stagingDirectory);
+    const QStringList names =
+        ytdlp::stagedFilesForContent(staging.entryList(QDir::Files), contentId);
+    for (const QString &name : names)
+        QFile::remove(staging.absoluteFilePath(name));
+    return !ytdlp::stagedFilesForContent(staging.entryList(QDir::Files), contentId).isEmpty();
+}
+
+void YtDlpAdapter::scheduleDiscard(const QString &key, int attempt, int revision)
+{
+    // 代际守卫：这条内容取消后已重下就停手——旧进程的迟到清理不许碰新 .part。
+    if (m_discardRevision.value(key) != revision)
+        return;
+    const QString contentId = key.section(QLatin1Char('\n'), 1);
+    const bool anyLeft = removeStagedFilesFor(contentId);
+    if (!anyLeft || attempt >= 4)
+        return;
+    QTimer::singleShot(800 * (attempt + 1), this, [this, key, attempt, revision] {
+        scheduleDiscard(key, attempt + 1, revision);
+    });
 }
 
 } // namespace octograb

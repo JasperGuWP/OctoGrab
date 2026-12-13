@@ -440,8 +440,12 @@ Window {
                     failureReason: model.failureReason
                     selectable: model.selectable
                     selected: model.selected
+                    pauseSupported: model.pauseSupported
 
                     onDownloadClicked: app.download(index)
+                    onPauseClicked: app.pauseDownload(index)
+                    onResumeClicked: app.resumeDownload(index)
+                    onCancelClicked: app.cancelDownload(index)
                     // 主列表没有勾选（票 18：批次只住解析窗），不接 onSelectionToggled——
                     // 接了就会把主列表行号递进批次模型，是一条跨模型的暗线。
                     onBackendChoiceSelected: function (choice) {

@@ -94,6 +94,10 @@ QtObject {
     readonly property string iconWarning: "\ue7ba"
     // Smart Mode 灯泡（v0.3 票 03）：E82F 两族栅格化比对确认是灯泡（2026-12-10）。
     readonly property string iconLightbulb: "\ue82f"
+    // 行内暂停/取消（v0.3 票 09）：E769 暂停（与 E768 播放同族）、E711 取消（×）。
+    // 码点经两族图标字体栅格化比对验过字形（2026-12-11），钉死在 tst_visualfoundation.qml。
+    readonly property string iconPause: "\ue769"
+    readonly property string iconCancel: "\ue711"
 
     // ---- 字号五档 / 字重两档 / 行高 ----
 

@@ -111,6 +111,37 @@ const std::optional<TierSelection> &FakeBackendAdapter::lastRequestedTier() cons
     return m_lastRequestedTier;
 }
 
+const std::optional<MediaEntry> &FakeBackendAdapter::lastRequestedEntry() const
+{
+    return m_lastRequestedEntry;
+}
+
+void FakeBackendAdapter::scriptPauseSupport(bool supported)
+{
+    m_pauseSupported = supported;
+}
+
+bool FakeBackendAdapter::canPauseDownloads() const
+{
+    return m_pauseSupported;
+}
+
+void FakeBackendAdapter::cancelDownload(const QString &platform,
+                                        const QString &contentId,
+                                        bool discardStagedFiles)
+{
+    m_cancelCalls.append(CancelCall{platform, contentId, discardStagedFiles});
+    // 被杀的进程不发任何事件：挂住的那条直接收掉，completeNextDownload 不会再走到它。
+    m_heldDownloads.removeIf([&](const MediaEntry &held) {
+        return held.platform == platform && held.contentId == contentId;
+    });
+}
+
+const QList<FakeBackendAdapter::CancelCall> &FakeBackendAdapter::cancelCalls() const
+{
+    return m_cancelCalls;
+}
+
 void FakeBackendAdapter::resolve(const QUrl &url)
 {
     ++m_resolveCalls;
@@ -126,6 +157,7 @@ void FakeBackendAdapter::resolve(const QUrl &url)
 void FakeBackendAdapter::download(const MediaEntry &entry, const TierSelection &tier)
 {
     m_lastRequestedTier = tier;
+    m_lastRequestedEntry = entry;
     ++m_startedDownloads;
 
     if (!m_downloadFailureReason.isEmpty()) {

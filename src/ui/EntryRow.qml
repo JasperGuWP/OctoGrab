@@ -13,8 +13,8 @@ Item {
     property string resolutionText
     property string fpsText
     property url thumbnailSource
-    // 七个取值来自 EntryListModel 的 downloadState 角色：
-    // pending / queued / downloading / waitingConvert / converting / library / failed。
+    // 八个取值来自 EntryListModel 的 downloadState 角色：
+    // pending / queued / downloading / paused / waitingConvert / converting / library / failed。
     property string downloadState: "pending"
     // <0 表示没有可显示的进度，缩略图下沿那条 overlay 就不画。
     property real progress: -1
@@ -31,17 +31,31 @@ Item {
     // 排队与下载中的行已经在这一次批量里了（理由见 EntryListModel::isSelectable）。
     property bool selectable: false
     property bool selected: false
+    // 这一行显示的后端支不支持暂停/恢复/取消（v0.3 票 09）：不支持时下载中态的
+    // 暂停/取消两钮灰掉 + 原因 tooltip（interactive 机制，票 22 先例），不装作全能。
+    property bool pauseSupported: false
+
+    // 测试与样张入口（照 FormatSelect.hintTooltip 先例）：灰掉原因 tooltip 挂在钮上。
+    readonly property alias pauseButton: pauseAction
+    readonly property alias cancelButton: cancelAction
 
     signal downloadClicked()
     signal playClicked()
     signal openFolderClicked()
     signal removeClicked()
+    // 行内暂停/恢复/取消（v0.3 票 09）。恢复走与下载/重试同一颗主按钮（位置不变），
+    // 以单独的信号递出——它调的是 resumeDownload 而不是 download。
+    signal pauseClicked()
+    signal resumeClicked()
+    signal cancelClicked()
     // 票 04：用户在出处那一格换选了后端。递下标而不是后端名——名字是显示用的，认后端靠 id。
     signal backendChoiceSelected(int choice)
     signal selectionToggled(bool selected)
 
     readonly property bool queued: downloadState === "queued"
     readonly property bool downloading: downloadState === "downloading"
+    // 已暂停（v0.3 票 09）：进度冻结当前百分比、速度文字换「已暂停」、主按钮换「恢复」。
+    readonly property bool paused: downloadState === "paused"
     // 转换两态（票 22）：下载收尾、产物在转换队列里排队 / 正在转换。
     readonly property bool waitingConvert: downloadState === "waitingConvert"
     readonly property bool converting: downloadState === "converting"
@@ -125,7 +139,8 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         source: row.thumbnailSource
         durationText: row.durationText
-        progress: row.downloading || row.converting ? row.progress : -1
+        // 已暂停也画冻结的进度（v0.3 票 09 定案 4）：进度条停在暂停那一刻的百分比。
+        progress: row.downloading || row.converting || row.paused ? row.progress : -1
         playOverlayVisible: row.inLibrary
         onPlayOverlayClicked: row.playClicked()
     }
@@ -167,33 +182,21 @@ Item {
             onClicked: row.removeClicked()
         }
 
-        Button {
-            id: downloadButton
-
-            role: Button.Primary
-            // 三种文案共用一个按钮、位置与尺寸都不动（ui.md：不换图标位置）：
-            // 待下载是「下载」，失败之后同一个按钮就是「重试」，排队中是禁用进行时。
-            text: row.failed ? qsTr("重试")
-                               : row.queued ? qsTr("排队中…") : qsTr("下载")
-            height: Theme.controlHeight
-            enabled: !row.queued
-            visible: !row.downloading && !row.inLibrary && !row.waitingConvert && !row.converting
-            onClicked: row.downloadClicked()
-        }
-
         Text {
             id: speedLabel
 
             height: Theme.controlHeight
-            // 下载中显速度；转换两态显「等待转换」/「转换中 x%」（票 22：转码速度波动大，
-            // 不显速度/剩余，百分比来自 ffmpeg -progress；探不到时长就只显「转换中…」）。
+            // 下载中显速度；已暂停显「已暂停」（v0.3 票 09）；转换两态显「等待转换」/
+            //「转换中 x%」（票 22：转码速度波动大，不显速度/剩余，百分比来自 ffmpeg -progress；
+            // 探不到时长就只显「转换中…」）。
             text: row.downloading ? row.speedText
+                  : row.paused ? qsTr("已暂停")
                   : row.waitingConvert ? qsTr("等待转换")
                   : row.converting ? (row.progress >= 0
                                       ? qsTr("转换中 %1%").arg(Math.round(row.progress * 100))
                                       : qsTr("转换中…"))
                   : ""
-            visible: row.downloading || row.waitingConvert || row.converting
+            visible: row.downloading || row.paused || row.waitingConvert || row.converting
             color: Theme.fgMuted
             font.pixelSize: Theme.fontSizeBody
             font.weight: Theme.fontWeightRegular
@@ -202,6 +205,50 @@ Item {
             verticalAlignment: Text.AlignVCenter
             lineHeightMode: Text.FixedHeight
             lineHeight: Theme.lineHeightBody
+        }
+
+        Button {
+            id: downloadButton
+
+            role: Button.Primary
+            // 四种文案共用一个按钮、位置与尺寸都不动（ui.md：不换图标位置）：
+            // 待下载是「下载」，失败之后同一个按钮就是「重试」，已暂停是「恢复」
+            //（v0.3 票 09），排队中是禁用进行时。
+            text: row.failed ? qsTr("重试")
+                               : row.queued ? qsTr("排队中…")
+                               : row.paused ? qsTr("恢复") : qsTr("下载")
+            height: Theme.controlHeight
+            enabled: !row.queued
+            visible: !row.downloading && !row.inLibrary && !row.waitingConvert && !row.converting
+            onClicked: row.paused ? row.resumeClicked() : row.downloadClicked()
+        }
+
+        // 行内暂停/取消（v0.3 票 09，对齐 4KVD+）：下载中态速度旁并排常驻显形
+        //（照库行三钮「不悬停才显形」先例）；已暂停态留取消（恢复是主按钮）。
+        // 不支持的后端两钮灰掉 + 原因 tooltip：interactive 机制（票 22 先例），
+        // 控件保持 enabled 悬停才活得下来，点击在这里拦。
+        IconButton {
+            id: pauseAction
+
+            glyph: Theme.iconPause
+            text: qsTr("暂停")
+            visible: row.downloading
+            interactive: row.pauseSupported
+            hint: interactive ? qsTr("暂停下载") : qsTr("此后端不支持断点续传")
+            anchors.verticalCenter: parent.verticalCenter
+            onClicked: if (interactive) row.pauseClicked()
+        }
+
+        IconButton {
+            id: cancelAction
+
+            glyph: Theme.iconCancel
+            text: qsTr("取消下载")
+            visible: row.downloading || row.paused
+            interactive: row.pauseSupported
+            hint: interactive ? qsTr("取消下载") : qsTr("此后端暂不支持取消")
+            anchors.verticalCenter: parent.verticalCenter
+            onClicked: if (interactive) row.cancelClicked()
         }
     }
 

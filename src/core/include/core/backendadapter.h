@@ -133,6 +133,27 @@ public:
         return {};
     }
 
+    // 能不能对一条在飞的下载做「杀进程 + 同参重启续传」（v0.3 票 09 的暂停/恢复/取消）。
+    // 默认不能：这是例外，由那个适配器自己说——探针 09 实测只有 yt-dlp 路成立
+    //（.part 断点续传是上游文档化特性），douyin 杀进程 = 整批取消、微信没有逐条进程、
+    // dtk 是服务端下载，三路各自灰掉 + 原因 tooltip，不装作全能。
+    virtual bool canPauseDownloads() const { return false; }
+
+    // 杀掉这一条在飞的下载进程（暂停与取消共用的接缝，v0.3 票 09）。
+    // 被杀的进程此后不再发任何事件（进度 / 完成 / 失败全吞掉）——状态迁移由服务层驱动：
+    // 暂停 = 杀 + 留半截产物 + 行转已暂停；取消 = 杀 + 删半截产物 + 行回未下载。
+    // discardStagedFiles 为真时把这条内容在临时区的全部文件删净（.part / 续传账 /
+    // 分流中间态 / 字幕 / 结果文件）；没有在飞进程时只删文件（已暂停的那条取消走这里）。
+    // 不支持的后端默认什么都不做——服务层先问 canPauseDownloads，不会递到这里。
+    virtual void cancelDownload(const QString &platform,
+                                const QString &contentId,
+                                bool discardStagedFiles)
+    {
+        Q_UNUSED(platform);
+        Q_UNUSED(contentId);
+        Q_UNUSED(discardStagedFiles);
+    }
+
     // 两个动作都是异步的：返回后结果由下面的事件送达，事件里回带请求 URL，
     // 使调用方能丢弃已经过期（被更新的一次请求取代）的结果。
     virtual void resolve(const QUrl &url) = 0;

@@ -4,6 +4,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QUrl>
 
 #include <QtTest>
@@ -11,6 +13,7 @@
 #include <core/backendadapter.h>
 #include <core/mediaentry.h>
 #include <core/tier.h>
+#include <core/ytdlpadapter.h>
 #include <core/ytdlpoutput.h>
 
 using namespace octograb;
@@ -88,6 +91,8 @@ private slots:
     void subtitleArgumentsWriteSrtOnlyWhenLanguagesRequested();
     void downloadArgumentsCarrySubtitlesBeforeTheUrl();
     void stagedSubtitleFilesPicksOnlyThisContentSrts();
+    // v0.3 票 09：取消下载要删净这条内容的半截产物（.part / .ytdl / 分流 / 字幕 / 结果文件）。
+    void stagedFilesForContentPicksEverythingBelongingToThisId();
     void subtitlePresetExpandsToGlobsOrTheEntryCandidates();
     // v0.3 票 08：下载代理与限速（设置窗「连接」类）。参数构造是纯函数，照钉死/字幕先例。
     void proxyTypeNamesRoundTripAndUnknownIsRejected();
@@ -100,6 +105,14 @@ private slots:
     void loginRequirementIsNotReportedAsInvisibleContent();
     void unsupportedPrivateAndNetworkFailuresGetTheirOwnReasons();
     void reasonsStayWithinTwoSentencesAndNeverQuoteTheBackend();
+    // v0.3 票 09：暂停/恢复/取消的杀进程接缝（起假 yt-dlp 真进程，照 fakeffmpeg 先例）。
+    void cleanup();
+    void pauseKillsTheProcessSilentlyAndKeepsThePartFile();
+    void cancelDiscardsEveryStagedFileOfTheContent();
+    void resumeRerunsTheSameCommandAndCompletes();
+    void pauseDuringMergeSelfHealsOnResume();
+    void cancelWithoutRunningProcessStillDiscardsFiles();
+    void redownloadRightAfterCancelKeepsItsOwnFiles();
 };
 
 // 适配器接缝：给定录制的真实后端输出，产出的条目是什么。
@@ -784,6 +797,32 @@ void TstYtDlpAdapter::stagedSubtitleFilesPicksOnlyThisContentSrts()
     QVERIFY(ytdlp::stagedSubtitleFiles(names, QStringLiteral("vid3")).isEmpty());
 }
 
+// v0.3 票 09：取消 = 杀进程 + 删净这条内容在临时区的全部文件。命名约定与字幕附件
+// 同一条（%(id)s 开头）：.part 半截媒体、.ytdl 续传账、分流中间态、字幕、结果文件都认
+// 「contentId.」前缀；相邻 ID（vid10 对 vid1）不许被误删。
+void TstYtDlpAdapter::stagedFilesForContentPicksEverythingBelongingToThisId()
+{
+    const QStringList names{QStringLiteral("vid1.mp4.part"),
+                            QStringLiteral("vid1.mp4.part.ytdl"),
+                            QStringLiteral("vid1.f160.mp4.part"),
+                            QStringLiteral("vid1.f139.m4a"),
+                            QStringLiteral("vid1.en.srt"),
+                            QStringLiteral("vid1.octograb-result"),
+                            QStringLiteral("vid1.mp4"),
+                            QStringLiteral("vid10.mp4.part"),
+                            QStringLiteral("vid2.mp4.part")};
+    QCOMPARE(ytdlp::stagedFilesForContent(names, QStringLiteral("vid1")),
+             QStringList({QStringLiteral("vid1.en.srt"),
+                          QStringLiteral("vid1.f139.m4a"),
+                          QStringLiteral("vid1.f160.mp4.part"),
+                          QStringLiteral("vid1.mp4"),
+                          QStringLiteral("vid1.mp4.part"),
+                          QStringLiteral("vid1.mp4.part.ytdl"),
+                          QStringLiteral("vid1.octograb-result")}));
+    QVERIFY(ytdlp::stagedFilesForContent(names, QStringLiteral("vid3")).isEmpty());
+    QVERIFY(ytdlp::stagedFilesForContent(names, QString()).isEmpty());
+}
+
 // v0.3 票 05：Smart Mode 字幕预设展开。中文+英文用 glob（匹配交给 yt-dlp，probe-05
 // 实测 zh.*,en.* 命中 zh-CN/zh-TW/en）；全部可用语言 = 该条的人工字幕候选。
 void TstYtDlpAdapter::subtitlePresetExpandsToGlobsOrTheEntryCandidates()
@@ -932,6 +971,226 @@ void TstYtDlpAdapter::downloadArgumentsCarryLimitRateButResolveDoesNot()
     QVERIFY(!unlimited.contains(QStringLiteral("--limit-rate")));
     QVERIFY(!unlimited.contains(QStringLiteral("--proxy")));
     QVERIFY(!ytdlp::resolveArguments(kYouTubeUrl).contains(QStringLiteral("--limit-rate")));
+}
+
+// ---- v0.3 票 09：暂停/恢复/取消的杀进程接缝 ----
+//
+// 起假 yt-dlp 真进程（tests/fakeytdlp，照 fakeffmpeg 先例）：慢速下载、挂死等杀、
+// 合并中途挂死三种演法。断言的是接缝行为——杀了之后事件全吞、.part 留盘 / 删净、
+// 同参重启能走完——不断言真 yt-dlp 的续传字节数（那是探针 09 实测过的上游行为）。
+
+namespace {
+
+MediaEntry pauseCandidate(const QString &contentId)
+{
+    MediaEntry entry;
+    entry.platform = kPlatform;
+    entry.contentId = contentId;
+    entry.title = QStringLiteral("暂停测试条目");
+    entry.sourceUrl = QUrl{QStringLiteral("https://www.youtube.com/watch?v=%1").arg(contentId)};
+    return entry;
+}
+
+QString fakeYtdlpPath()
+{
+    return QDir{QStringLiteral(OCTOGRAB_FAKEYTDLP_DIR)}.filePath(QStringLiteral("fakeytdlp.exe"));
+}
+
+} // namespace
+
+void TstYtDlpAdapter::cleanup()
+{
+    qunsetenv("OCTOGRAB_FAKEYTDLP_MODE");
+    qunsetenv("OCTOGRAB_FAKEYTDLP_LOG");
+}
+
+// 暂停 = 杀进程，但被杀的进程不许再发任何事件（失败 / 完成 / 迟到进度都不许）：
+// 状态迁移由服务层驱动，适配器若把 CrashExit 翻译成失败，行上就会标红一个用户主动的暂停。
+// .part 留在临时区（恢复靠它续传）。
+void TstYtDlpAdapter::pauseKillsTheProcessSilentlyAndKeepsThePartFile()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    qputenv("OCTOGRAB_FAKEYTDLP_MODE", "hang");
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+    QVERIFY(adapter.canPauseDownloads());
+
+    const MediaEntry entry = pauseCandidate(QStringLiteral("pausevid0001"));
+    QSignalSpy progressed(&adapter, &BackendAdapter::downloadProgressed);
+    QSignalSpy failed(&adapter, &BackendAdapter::downloadFailed);
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    adapter.download(entry, TierSelection{});
+    QVERIFY(progressed.wait(5000));
+
+    adapter.cancelDownload(entry.platform, entry.contentId, false);
+    QTest::qWait(300);
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(completed.count(), 0);
+    const int progressAtPause = progressed.count();
+    QTest::qWait(200);
+    QCOMPARE(progressed.count(), progressAtPause);
+
+    QVERIFY(QFileInfo::exists(staging.filePath(entry.contentId + QStringLiteral(".mp4.part"))));
+}
+
+// 取消 = 杀进程 + 删净这条内容在临时区的全部文件（.part / 续传账 / 字幕 / 结果文件），
+// 相邻 ID 的文件不许被误删。事件同样全吞。
+void TstYtDlpAdapter::cancelDiscardsEveryStagedFileOfTheContent()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    qputenv("OCTOGRAB_FAKEYTDLP_MODE", "hang");
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+
+    const MediaEntry entry = pauseCandidate(QStringLiteral("cancelvid01"));
+    QSignalSpy progressed(&adapter, &BackendAdapter::downloadProgressed);
+    QSignalSpy failed(&adapter, &BackendAdapter::downloadFailed);
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    adapter.download(entry, TierSelection{});
+    QVERIFY(progressed.wait(5000));
+
+    // 续传账与字幕附件也在这条内容的名下（命名约定 %(id)s 开头）。
+    const QString id = entry.contentId;
+    for (const QString &name : {id + QStringLiteral(".mp4.part.ytdl"),
+                                id + QStringLiteral(".en.srt"),
+                                QStringLiteral("neighbor01.mp4.part")}) {
+        QFile file(staging.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("x");
+    }
+
+    adapter.cancelDownload(entry.platform, entry.contentId, true);
+    QTest::qWait(300);
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(completed.count(), 0);
+    QVERIFY(!QFileInfo::exists(staging.filePath(id + QStringLiteral(".mp4.part"))));
+    QVERIFY(!QFileInfo::exists(staging.filePath(id + QStringLiteral(".mp4.part.ytdl"))));
+    QVERIFY(!QFileInfo::exists(staging.filePath(id + QStringLiteral(".en.srt"))));
+    QVERIFY(QFileInfo::exists(staging.filePath(QStringLiteral("neighbor01.mp4.part"))));
+}
+
+// 恢复 = 同参重新起进程（服务层重新入队后走的就是 download()）：命令逐字相同，
+// 盘上的 .part 被续上、下满转正、完成事件照常报。
+void TstYtDlpAdapter::resumeRerunsTheSameCommandAndCompletes()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    const QString logPath = staging.filePath(QStringLiteral("runs.log"));
+    qputenv("OCTOGRAB_FAKEYTDLP_LOG", logPath.toUtf8());
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+
+    const MediaEntry entry = pauseCandidate(QStringLiteral("resumevid01"));
+    QSignalSpy progressed(&adapter, &BackendAdapter::downloadProgressed);
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    adapter.download(entry, TierSelection{});
+    QVERIFY(progressed.wait(5000));
+    adapter.cancelDownload(entry.platform, entry.contentId, false);
+    QTest::qWait(200);
+    const QString partPath = staging.filePath(entry.contentId + QStringLiteral(".mp4.part"));
+    QVERIFY(QFileInfo::exists(partPath));
+    QVERIFY(QFileInfo(partPath).size() > 0);
+
+    adapter.download(entry, TierSelection{});
+    QVERIFY(completed.wait(5000));
+    QCOMPARE(completed.count(), 1);
+    const DownloadOutcome outcome = completed.first().first().value<DownloadOutcome>();
+    QCOMPARE(outcome.artifacts.size(), qsizetype{1});
+    const QString product = outcome.artifacts.first().stagedFilePath;
+    QCOMPARE(product, staging.filePath(entry.contentId + QStringLiteral(".mp4")));
+    QCOMPARE(QFileInfo(product).size(), qint64(65536));
+    QVERIFY(!QFileInfo::exists(partPath));
+
+    // 同参重启：两次启动的命令逐字相同（续传是 yt-dlp 默认 --continue，无需额外参数）。
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    const QList<QByteArray> lines = log.readAll().split('\n');
+    QList<QByteArray> runs;
+    for (const QByteArray &line : lines) {
+        if (!line.trimmed().isEmpty())
+            runs.append(line.trimmed());
+    }
+    QCOMPARE(runs.size(), qsizetype{2});
+    QCOMPARE(runs.at(0), runs.at(1));
+}
+
+// 探针 09 的窄窗口边界：恰好杀在 ffmpeg 合并中途会留分流中间态。恢复重跑整条命令
+// 自愈——中间态被消费、最终产物完整，不把半截合并结果当产物报上去。
+void TstYtDlpAdapter::pauseDuringMergeSelfHealsOnResume()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    qputenv("OCTOGRAB_FAKEYTDLP_MODE", "merge-hang");
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+
+    const MediaEntry entry = pauseCandidate(QStringLiteral("mergevid001"));
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    QSignalSpy failed(&adapter, &BackendAdapter::downloadFailed);
+    adapter.download(entry, TierSelection{});
+    const QString videoStream = staging.filePath(entry.contentId + QStringLiteral(".f160.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(videoStream), 5000);
+
+    adapter.cancelDownload(entry.platform, entry.contentId, false);
+    QTest::qWait(200);
+    QCOMPARE(failed.count(), 0);
+    QVERIFY(QFileInfo::exists(videoStream)); // 暂停留中间态，恢复负责自愈。
+
+    qputenv("OCTOGRAB_FAKEYTDLP_MODE", "run");
+    adapter.download(entry, TierSelection{});
+    QVERIFY(completed.wait(5000));
+    QCOMPARE(failed.count(), 0);
+    const DownloadOutcome outcome = completed.first().first().value<DownloadOutcome>();
+    QCOMPARE(outcome.artifacts.first().stagedFilePath,
+             staging.filePath(entry.contentId + QStringLiteral(".mp4")));
+    QVERIFY(!QFileInfo::exists(videoStream));
+    QVERIFY(!QFileInfo::exists(staging.filePath(entry.contentId + QStringLiteral(".f139.m4a"))));
+}
+
+// 已暂停的那条再取消：没有在飞进程，只删文件——不崩、不发事件。
+void TstYtDlpAdapter::cancelWithoutRunningProcessStillDiscardsFiles()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+
+    const QString id = QStringLiteral("pausedvid01");
+    QFile part(staging.filePath(id + QStringLiteral(".mp4.part")));
+    QVERIFY(part.open(QIODevice::WriteOnly));
+    part.write("half");
+    part.close();
+
+    QSignalSpy failed(&adapter, &BackendAdapter::downloadFailed);
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    adapter.cancelDownload(kPlatform, id, true);
+    QTest::qWait(100);
+    QCOMPARE(failed.count(), 0);
+    QCOMPARE(completed.count(), 0);
+    QVERIFY(!QFileInfo::exists(part.fileName()));
+}
+
+// 取消后立刻重下：退避删旧文件的定时器不许误删新下载的文件（代际守卫）。
+// 真竞态在新下载**走完关句柄**之后：残留的 discard 重试会把新产物当旧文件删掉
+//（在飞时 Windows 句柄锁着反而删不掉）。第二条用 run 模式快速走完复现这条时序。
+void TstYtDlpAdapter::redownloadRightAfterCancelKeepsItsOwnFiles()
+{
+    QTemporaryDir staging;
+    QVERIFY(staging.isValid());
+    YtDlpAdapter adapter(fakeYtdlpPath(), QString(), staging.path());
+
+    const MediaEntry entry = pauseCandidate(QStringLiteral("redlvid0001"));
+    QSignalSpy progressed(&adapter, &BackendAdapter::downloadProgressed);
+    QSignalSpy completed(&adapter, &BackendAdapter::downloadCompleted);
+    adapter.download(entry, TierSelection{});
+    QVERIFY(progressed.wait(5000));
+    adapter.cancelDownload(entry.platform, entry.contentId, true);
+    // 不等旧进程收尾就重下：行回未下载态后用户立刻点「下载」就是这条时序。
+    adapter.download(entry, TierSelection{});
+    QVERIFY(completed.wait(5000));
+    const QString product = staging.filePath(entry.contentId + QStringLiteral(".mp4"));
+    QVERIFY(QFileInfo::exists(product));
+
+    // 退避重试跨约 8 秒：等过前几轮，新产物必须还在。
+    QTest::qWait(3000);
+    QVERIFY(QFileInfo::exists(product));
 }
 
 QTEST_GUILESS_MAIN(TstYtDlpAdapter)

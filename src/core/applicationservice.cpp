@@ -674,6 +674,59 @@ bool ApplicationService::removeFromLibrary(const QString &libraryPath)
     return true;
 }
 
+bool ApplicationService::pauseDownload(const QString &platform, const QString &contentId)
+{
+    const auto attempt = peekAttempt(m_running, platform, contentId);
+    if (attempt == m_running.end() || !attempt->adapter->canPauseDownloads())
+        return false;
+
+    // 先摘账再杀（照 setFfmpegPath 摘账先例）：被杀的进程事件全吞，但账先离位，
+    // 迟到的任何事件都认不到这次尝试。
+    Attempt taken = std::move(*attempt);
+    m_running.erase(attempt);
+    taken.adapter->cancelDownload(platform, contentId, false);
+    m_paused.append(std::move(taken));
+    emit downloadPaused(platform, contentId);
+    // 暂停让出并发名额（定案 2 选杀+重启的核心理由）：排队的下一条立刻补上。
+    pumpQueue();
+    return true;
+}
+
+bool ApplicationService::resumeDownload(const QString &platform, const QString &contentId)
+{
+    auto taken = takeAttempt(m_paused, platform, contentId);
+    if (!taken)
+        return false;
+
+    // 恢复 = 重新入队等名额（定案 7，照下载派发）：不立即起进程，承诺随尝试原样继承。
+    m_queued.append(std::move(*taken));
+    emit downloadResumed(platform, contentId);
+    pumpQueue();
+    return true;
+}
+
+bool ApplicationService::cancelDownload(const QString &platform, const QString &contentId)
+{
+    const auto running = peekAttempt(m_running, platform, contentId);
+    if (running != m_running.end()) {
+        if (!running->adapter->canPauseDownloads())
+            return false;
+        Attempt taken = std::move(*running);
+        m_running.erase(running);
+        taken.adapter->cancelDownload(platform, contentId, true);
+        emit downloadCancelled(platform, contentId);
+        pumpQueue();
+        return true;
+    }
+    auto paused = takeAttempt(m_paused, platform, contentId);
+    if (!paused)
+        return false;
+    // 没有在飞进程：适配器只删净临时区的半截产物。
+    paused->adapter->cancelDownload(platform, contentId, true);
+    emit downloadCancelled(platform, contentId);
+    return true;
+}
+
 bool ApplicationService::exportLibrary(const QString &filePath) const
 {
     // 顶层信封（定案 7）：version 必须是 1，entries 是库条目的 sidecar 形状数组。
@@ -877,18 +930,38 @@ void ApplicationService::recomputeRoutes()
     emit resolvedEntriesChanged();
 }
 
+QList<ApplicationService::Attempt>::iterator ApplicationService::peekAttempt(
+    QList<Attempt> &list,
+    const QString &platform,
+    const QString &contentId,
+    BackendAdapter *adapter)
+{
+    return std::ranges::find_if(list, [&](const Attempt &candidate) {
+        return candidate.entry.platform == platform && candidate.entry.contentId == contentId
+               && (!adapter || candidate.adapter == adapter);
+    });
+}
+
+std::optional<ApplicationService::Attempt> ApplicationService::takeAttempt(
+    QList<Attempt> &list,
+    const QString &platform,
+    const QString &contentId)
+{
+    const auto attempt = peekAttempt(list, platform, contentId);
+    if (attempt == list.end())
+        return std::nullopt;
+    Attempt taken = std::move(*attempt);
+    list.erase(attempt);
+    return taken;
+}
+
 std::optional<ApplicationService::Attempt> ApplicationService::takeRunning(
     BackendAdapter *adapter,
     const QString &platform,
     const QString &contentId)
 {
-    const auto attempt = std::ranges::find_if(m_running,
-                                              [&](const Attempt &candidate) {
-                                                  return candidate.adapter == adapter
-                                                         && candidate.entry.platform == platform
-                                                         && candidate.entry.contentId == contentId;
-                                              });
-    if (attempt == m_running.cend())
+    const auto attempt = peekAttempt(m_running, platform, contentId, adapter);
+    if (attempt == m_running.end())
         return std::nullopt;
 
     Attempt taken = std::move(*attempt);

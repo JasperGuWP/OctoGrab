@@ -1,0 +1,42 @@
+[youtube] Extracting URL: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+[youtube] dQw4w9WgXcQ: Downloading webpage
+[youtube] dQw4w9WgXcQ: Downloading visionos player API JSON
+[youtube] dQw4w9WgXcQ: Downloading m3u8 information
+[info] dQw4w9WgXcQ: Downloading 1 format(s): 139
+[download] Destination: D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-kill\dQw4w9WgXcQ.m4a
+downloading|1024|1300631|NA|5450.929579037812|238|youtube|dQw4w9WgXcQ
+downloading|3072|1300631|NA|16312.253067828346|79|youtube|dQw4w9WgXcQ
+downloading|7168|1300631|NA|37985.12557613002|34|youtube|dQw4w9WgXcQ
+downloading|15360|1300631|NA|51099.25461542611|25|youtube|dQw4w9WgXcQ
+downloading|31744|1300631|NA|51095.224146433284|24|youtube|dQw4w9WgXcQ
+downloading|64512|1300631|NA|51154.74845590262|24|youtube|dQw4w9WgXcQ
+downloading|115724|1300631|NA|51177.64556167904|23|youtube|dQw4w9WgXcQ
+downloading|166930|1300631|NA|51179.67245397536|22|youtube|dQw4w9WgXcQ
+downloading|218114|1300631|NA|51186.561245795936|21|youtube|dQw4w9WgXcQ
+downloading|269323|1300631|NA|51189.24881330408|20|youtube|dQw4w9WgXcQ
+downloading|320523|1300631|NA|51190.82944616294|19|youtube|dQw4w9WgXcQ
+downloading|371722|1300631|NA|51193.02369349548|18|youtube|dQw4w9WgXcQ
+downloading|422928|1300631|NA|51193.12883054853|17|youtube|dQw4w9WgXcQ
+downloading|474121|1300631|NA|51192.37033190297|16|youtube|dQw4w9WgXcQ
+downloading|525307|1300631|NA|51194.63636538958|15|youtube|dQw4w9WgXcQ
+downloading|576522|1300631|NA|51195.74774010453|14|youtube|dQw4w9WgXcQ
+downloading|627729|1300631|NA|51195.993488941655|13|youtube|dQw4w9WgXcQ
+downloading|678927|1300631|NA|51195.39465401385|12|youtube|dQw4w9WgXcQ
+downloading|730115|1300631|NA|51197.385648110416|11|youtube|dQw4w9WgXcQ
+downloading|781338|1300631|NA|51195.95754257274|10|youtube|dQw4w9WgXcQ
+downloading|832513|1300631|NA|51197.14732061581|9|youtube|dQw4w9WgXcQ
+downloading|883728|1300631|NA|51197.22763414779|8|youtube|dQw4w9WgXcQ
+downloading|934926|1300631|NA|51197.0734115927|7|youtube|dQw4w9WgXcQ
+downloading|986120|1300631|NA|51198.2789184408|6|youtube|dQw4w9WgXcQ
+downloading|1037340|1300631|NA|51197.04537748531|5|youtube|dQw4w9WgXcQ
+downloading|1088513|1300631|NA|51198.43768691188|4|youtube|dQw4w9WgXcQ
+downloading|1139739|1300631|NA|51198.21504829236|3|youtube|dQw4w9WgXcQ
+downloading|1190932|1300631|NA|51197.43146834979|2|youtube|dQw4w9WgXcQ
+downloading|1242111|1300631|NA|51197.98341183694|1|youtube|dQw4w9WgXcQ
+downloading|1293321|1300631|NA|51197.16603834953|0|youtube|dQw4w9WgXcQ
+downloading|1300631|1300631|NA|51197.87300543383|0|youtube|dQw4w9WgXcQ
+[download] Unable to rename file: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a.part' -> 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a'. Retrying (1/3)...
+[download] Unable to rename file: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a.part' -> 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a'. Retrying (2/3)...
+[download] Unable to rename file: [WinError 32] 另一个程序正在使用此文件，进程无法访问。: 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a.part' -> 'D:\\Work\\Dev\\OctoGrab\\.scratch\\v0.3\\probe-09\\staging-kill\\dQw4w9WgXcQ.m4a'. Retrying (3/3)...
+finished|1300631|1300631|NA|47769.49094107742|NA|youtube|dQw4w9WgXcQ
+[FixupM4a] Correcting container of "D:\Work\Dev\OctoGrab\.scratch\v0.3\probe-09\staging-kill\dQw4w9WgXcQ.m4a"

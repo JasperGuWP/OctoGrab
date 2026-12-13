@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QString>
 #include <QStringList>
 
@@ -31,6 +32,14 @@ public:
     void resolve(const QUrl &url) override;
     void download(const MediaEntry &entry, const TierSelection &tier) override;
 
+    // 暂停/恢复/取消（v0.3 票 09）：yt-dlp 的 .part 断点续传是上游默认 --continue 行为
+    //（探针 09 实测 Resuming download at byte N），所以机制是杀进程 + 同参重启，
+    // 不用挂起（占并发名额、长暂停可能断连、不冻 ffmpeg 合并子进程、Windows 专属）。
+    bool canPauseDownloads() const override;
+    void cancelDownload(const QString &platform,
+                        const QString &contentId,
+                        bool discardStagedFiles) override;
+
     // 供给刚装好一份托管副本、或用户在设置窗改了路径时换掉它。
     // 已经起来的进程不受影响（它们的程序名早就传给了系统），改的是下一次起哪个。
     void setExecutablePath(const QString &executablePath);
@@ -48,12 +57,23 @@ private:
     // 建好进程、填上程序与参数，但不 start()：调用方连完信号再启动，
     // 因为 FailedToStart 可能是同步发出的，先启动后连接就会漏掉它。
     QProcess *prepareProcess(const QStringList &arguments);
+    // 删净这条内容在临时区的全部文件（取消用，命名约定 %(id)s 开头）。
+    // 返回是否还有剩（被锁删不掉的），供退避重试判断。
+    bool removeStagedFilesFor(const QString &contentId);
+    // 取消后的删净退避重试（Windows 句柄释放比进程退出通知晚）：200ms 首发、
+    // 800ms 步进退避共五轮，删净即停；代际不符（取消后已重下）即弃。
+    void scheduleDiscard(const QString &key, int attempt, int revision);
 
     QString m_executablePath;
     QString m_ffmpegLocation;
     QString m_stagingDirectory;
     QString m_proxyUrl;
     QString m_limitRate;
+    // 在飞的下载进程（键 = 平台 + 内容 ID）：cancelDownload 靠它找到该杀谁。
+    // finished / FailedToStart 时摘账；被杀的进程打标记，事件全吞（票 09）。
+    QHash<QString, QProcess *> m_downloadProcesses;
+    // 删净代际（票 09）：每次 download() 递增；退避清理认代际，取消后重下的新 .part 不被误删。
+    QHash<QString, int> m_discardRevision;
 };
 
 } // namespace octograb

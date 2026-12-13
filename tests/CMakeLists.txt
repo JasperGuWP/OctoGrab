@@ -61,6 +61,21 @@ target_compile_definitions(tst_ytdlpadapter PRIVATE
     OCTOGRAB_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
 )
 
+# 假 yt-dlp（v0.3 票 09）：暂停/恢复/取消的杀进程接缝起真进程跑——慢速下载、
+# 挂死等杀、合并中途挂死三种演法，不依赖网络与真 yt-dlp（照 fakeffmpeg 先例）。
+qt_add_executable(fakeytdlp
+    fakeytdlp/main.cpp
+)
+
+target_link_libraries(fakeytdlp PRIVATE
+    Qt6::Core
+)
+
+add_dependencies(tst_ytdlpadapter fakeytdlp)
+target_compile_definitions(tst_ytdlpadapter PRIVATE
+    OCTOGRAB_FAKEYTDLP_DIR="$<TARGET_FILE_DIR:fakeytdlp>"
+)
+
 # douyin 适配器。fixtures/douyin-upstream/run.py 是顶替上游的假 run.py：
 # 它照真上游演「单条失败退出码仍是 0」与「产物落在配置 path 底下还套层级」，
 # 于是起进程 → 认产物 → 报出处这条链能真跑一遍，不依赖本机装没装 douyin-downloader。
