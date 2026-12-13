@@ -49,7 +49,22 @@ target_link_libraries(octograb PRIVATE
 # 发布 manifest：把执行级别钉成 asInvoker（只有微信装证书那一步单独提权），
 # 并声明 Win10/11、PerMonitorV2、长路径。理由写在文件里。MSVC 认 .manifest 源，
 # 会把它并进 exe 内嵌的那份。
-target_sources(octograb PRIVATE octograb.manifest)
+# 应用图标：Windows 资源 .rc 把多分辨率 .ico 嵌进 exe（Explorer / 快捷方式），
+# 下面的 qt_add_resources 把对应尺寸 PNG 打进 qrc，供 QGuiApplication::setWindowIcon 使用。
+target_sources(octograb PRIVATE
+    octograb.manifest
+    octograb.rc
+)
+
+qt_add_resources(octograb "octograb_icons"
+    PREFIX "/OctoGrab"
+    FILES
+        resources/octograb-16.png
+        resources/octograb-24.png
+        resources/octograb-32.png
+        resources/octograb-48.png
+        resources/octograb-256.png
+)
 
 # 单目录发布：`cmake --install <build> --prefix <stage>` 把 octograb.exe 放到包根，
 # 剩下的 Qt 运行时由 scripts/package.bat 调 windeployqt 补齐（见该脚本）。

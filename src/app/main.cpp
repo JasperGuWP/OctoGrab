@@ -1,4 +1,5 @@
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 
@@ -9,6 +10,14 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("OctoGrab"));
     app.setOrganizationName(QStringLiteral("OctoGrab"));
+
+    QIcon appIcon;
+    appIcon.addFile(QStringLiteral(":/OctoGrab/resources/octograb-16.png"), QSize(16, 16));
+    appIcon.addFile(QStringLiteral(":/OctoGrab/resources/octograb-24.png"), QSize(24, 24));
+    appIcon.addFile(QStringLiteral(":/OctoGrab/resources/octograb-32.png"), QSize(32, 32));
+    appIcon.addFile(QStringLiteral(":/OctoGrab/resources/octograb-48.png"), QSize(48, 48));
+    appIcon.addFile(QStringLiteral(":/OctoGrab/resources/octograb-256.png"), QSize(256, 256));
+    app.setWindowIcon(appIcon);
 
     // 中英混排的多族列表只能在 C++ 侧给（QML 的 font 只有单值 family）：应用默认字体带
     // [UI 族, 中文族]，QML 靠继承拿。不设的话 Qt 对 Han 的回退是 SimSun，中文掉宋体。

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="AppIcon_x5F_Light" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 512 512">
+  <!-- Generator: Adobe Illustrator 29.8.2, SVG Export Plug-In . SVG Version: 2.1.1 Build 3)  -->
+  <g id="OctoGrab_x5F_Light_x5F_Icon">
+    <rect id="TileBg" x="24" y="24" width="464" height="464" rx="104" ry="104" fill="#0fbf3e"/>
+    <path id="CloudBody" d="M151,245.14c-.08-49.71,40.15-90.06,89.86-90.14,37.43-.06,70.99,23.05,84.28,58.04,28.33,1.04,51.76,22.42,55.39,50.54,25.09,8.57,38.47,35.86,29.9,60.94-6.64,19.42-24.89,32.48-45.42,32.48h-210c-30.93,0-56-25.07-56-56,0-29.38,22.7-53.76,52-55.86Z" fill="#fff"/>
+    <g id="DownloadArrow">
+      <line x1="242" y1="225" x2="242" y2="305" fill="none" stroke="#0fbf3e" stroke-linecap="round" stroke-width="24"/>
+      <polyline points="206 273 242 309 278 273" fill="none" stroke="#0fbf3e" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"/>
+    </g>
+  </g>
+</svg>

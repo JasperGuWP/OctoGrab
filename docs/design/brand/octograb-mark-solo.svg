@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="Mark_x5F_Solo" xmlns="http://www.w3.org/2000/svg" version="1.1" viewBox="0 0 512 512">
+  <!-- Generator: Adobe Illustrator 29.8.2, SVG Export Plug-In . SVG Version: 2.1.1 Build 3)  -->
+  <g id="OctoGrab_x5F_Solo_x5F_Mark">
+    <path id="CloudBody" d="M114.21,241.35c-.11-67.11,54.21-121.6,121.33-121.71,50.54-.08,95.85,31.12,113.8,78.36,38.26,1.41,69.89,30.27,74.79,68.24,33.87,11.57,51.95,48.41,40.37,82.28-8.96,26.23-33.61,43.85-61.33,43.85H119.61c-41.76,0-75.61-33.85-75.61-75.61,0-39.66,30.65-72.58,70.21-75.42Z" fill="#0fbf3e"/>
+    <g id="DownloadArrow">
+      <line x1="237.09" y1="214.15" x2="237.09" y2="322.16" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="24"/>
+      <polyline points="188.48 278.96 237.09 327.56 285.7 278.96" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="24"/>
+    </g>
+  </g>
+</svg>
