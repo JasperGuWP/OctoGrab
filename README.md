@@ -18,7 +18,10 @@
 
 <br>
 
-<img src="docs/screenshots/main.png" width="780" alt="OctoGrab 主窗口">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/main-dark.png">
+  <img src="docs/screenshots/main-light.png" width="780" alt="OctoGrab 主窗口">
+</picture>
 
 主窗口顶部一条工具栏管完常用操作：左侧「粘贴链接」直接读剪贴板并识别分享口令，紧跟 Smart Mode 开关、类型 / 档位 / 格式与保存位置预设，右侧常驻微信视频号代理芯片与设置入口；下方通栏列出本地媒体库与正在下载的任务。
 
@@ -40,12 +43,18 @@
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/screenshots/settings-general.png" alt="常规设置与路由默认表"><br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-general-dark.png">
+  <img src="docs/screenshots/settings-general-light.png" alt="常规设置与路由默认表">
+</picture><br>
 <b>常规设置与路由表</b><br>
 切换跟随系统 / 浅色 / 深色双主题，管理库目录、导出或导入 JSON 下载清单，并为不同平台指定默认后端。
 </td>
 <td width="50%" valign="top">
-<img src="docs/screenshots/settings-ytdlp.png" alt="后端状态卡与字幕设置"><br>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/settings-ytdlp-dark.png">
+  <img src="docs/screenshots/settings-ytdlp-light.png" alt="后端状态卡与字幕设置">
+</picture><br>
 <b>托管后端与字幕预设</b><br>
 自动检测并更新 <code>yt-dlp</code> 与 <code>ffmpeg</code>（支持手动覆盖路径），也可配置 Smart Mode 的字幕预设与容器内嵌开关。
 </td>

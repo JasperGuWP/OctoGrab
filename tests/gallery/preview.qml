@@ -1054,6 +1054,66 @@ TestCase {
         }
     }
 
+    // 2026-12-13 定案样张：工具条三颗下拉统一取最宽候选宽（短值也吃统一宽），
+    // 箭头钉盒内右缘、多出的宽是值与箭头之间的空档；余量归空位 spacer（票 19 样张照旧）。
+    Column {
+        id: toolbarWidthDemos
+        x: -7200
+        y: 60
+        spacing: Theme.space3
+
+        Strip {
+            width: toolbarWidthRow.implicitWidth + Theme.space4 * 2
+            height: toolbarWidthRow.implicitHeight + Theme.space3 * 2
+
+            RowLayout {
+                id: toolbarWidthRow
+
+                anchors.centerIn: parent
+                spacing: Theme.space2
+
+                readonly property real uniformWidth: Theme.toolbarSelectWidth(
+                    [["视频", "音频"],
+                     ["原始", "最高可用", "4K", "1080p", "720p"],
+                     ["保持原样", "MP4", "MKV"],
+                     ["保持原样", "MP3", "M4A", "OGG"]])
+
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "类型"
+                }
+                TierSelect {
+                    labels: ["视频", "音频"]
+                    reasons: ["", ""]
+                    selected: 0
+                    uniformWidth: toolbarWidthRow.uniformWidth
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "档位"
+                }
+                TierSelect {
+                    labels: ["原始", "最高可用", "4K", "1080p", "720p"]
+                    reasons: ["", "", "", "", ""]
+                    selected: 0
+                    uniformWidth: toolbarWidthRow.uniformWidth
+                }
+                StripLabel {
+                    Layout.alignment: Qt.AlignVCenter
+                    text: "格式"
+                }
+                FormatSelect {
+                    containerLabels: ["保持原样", "MP4", "MKV"]
+                    codecLabels: ["跟随源", "H.264", "H.265"]
+                    containerIndex: 1
+                    codecIndex: 0
+                    summary: "MP4"
+                    uniformWidth: toolbarWidthRow.uniformWidth
+                }
+            }
+        }
+    }
+
     // ToolTip 弹出层挂在 Overlay 上，不是 page 的子项：单独抓窗口才带得到它。
     ToolTip {
         id: toolTipDemo
@@ -2216,6 +2276,9 @@ TestCase {
             // v0.2 票 01：工具条左段新形状（粘贴按钮 + 智能模式灯泡 Switch）两态。
             grabItem(ticket01Demos, "ticket01-paste-entry-" + schemes[s].name + ".png")
 
+            // 2026-12-13 定案：工具条三颗统一宽（短值吃统一宽、箭头钉盒内右缘）。
+            grabItem(toolbarWidthDemos, "toolbar-uniform-width-" + schemes[s].name + ".png")
+
             // v0.2 票 02：设置窗外壳（左栏六类导航 + 右 pane 顶行）。
             grabItem(ticket02Demos, "ticket02-settings-window-" + schemes[s].name + ".png")
 
@@ -2289,7 +2352,7 @@ TestCase {
         Qt.styleHints.colorScheme = Qt.ColorScheme.Unknown
 
         // 每张图都必须真存盘：存盘失败会让样张变成"跑过但什么都没留下"的假绿。
-        var expected = 70  // 每主题三十五张：combobox 弹出层、菜单弹出层、整页、
+        var expected = 72  // 每主题三十六张：combobox 弹出层、菜单弹出层、整页、
                            // 票 03 控件列、票 03 对话框、票 04 控件列、票 05 批量列、
                            // 票 06 档位列、票 06 类型弹出层、票 06 档位弹出层、票 07 状态卡、
                            // 票 08 芯片与状态卡列、票 08 确认对话框、票 19 路径列、票 19 提示弹出层、
@@ -2298,7 +2361,8 @@ TestCase {
                            // v0.2 票 02 设置窗外壳、v0.3 票 01 帧率列与播放叠层、
                            // v0.3 票 03 Smart Mode 开关三态、v0.3 票 04 增强档位列与撑宽弹层、
                            // v0.3 票 05 字幕下拉两形与多选弹层、v0.3 票 06 音频格式两态与单级菜单、
-                           // v0.3 票 08 连接卡两态、v0.3 票 09 暂停三形与灰掉原因 tooltip
+                           // v0.3 票 08 连接卡两态、v0.3 票 09 暂停三形与灰掉原因 tooltip、
+                           // 2026-12-13 工具条三颗统一宽
         for (var e = 0; e < matrix.length; ++e)
             expected += matrix[e].cells.length * 2
         compare(savedCount, expected)

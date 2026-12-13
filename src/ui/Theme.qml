@@ -182,8 +182,34 @@ QtObject {
     // fillWidth 路径盒饿成一条缝）。120 保证中间省略后还读得出盘符与尾段。
     readonly property int toolbarSelectMinWidth: 120
 
-    // 类型/档位/格式三颗下拉自 v0.3 票 02 起内联文字式、按内容自然宽（反转 2026-11-29
-    // 定型的 88 统一固定宽盒子政策，对齐 4KVD+）；余量与收缩仍全落保存位置组。
+    // 类型/档位/格式三颗下拉自 v0.3 票 02 起内联文字式（反转 2026-11-29 定型的 88 统一
+    // 固定宽盒子政策，对齐 4KVD+）；2026-12-13 用户定案改统一取最宽候选宽：短值自然宽
+    // 把盒子饿窄、余量全堆去保存位置组，再分配回三颗「刚刚够」——宽 = 三颗最宽候选文字
+    // + 内联内衬，不随选择跳动；多出的宽是值与箭头之间的空档，箭头钉盒内右缘
+    // （三轮定案反转二轮「紧跟值文字」）。余量归空位 spacer、收缩先让保存位置。
+    // 量字体与 ComboBox 盒面同款（14px regular、等宽数字、中英混排合并）；族不写、
+    // 继承应用默认字体（与 QML Text 同一个分工）。
+    readonly property FontMetrics toolbarSelectMetrics: FontMetrics {
+        font.pixelSize: fontSizeBody
+        font.weight: fontWeightRegular
+        font.contextFontMerging: true
+        font.features: fontFeaturesTabular
+    }
+    // labelGroups = 三颗下拉的候选文案集合（类型 / 档位 / 格式容器与音频）。
+    // 内衬按 ComboBox inline 那一档取：左 space1 + 右（space1 + 箭头槽 + space1）；
+    // FormatSelect 内衬比它窄一点，多出的几像素同样是尾部点击区。
+    // 下限取弹层可读下限（2026-12-13 二轮反馈：盒 84 弹层 100 宽窄割裂）——
+    // 盒宽不低于 100 时弹层 max(盒宽,100) 恰等于盒宽，盒与弹层同宽。
+    function toolbarSelectWidth(labelGroups) {
+        let widest = 0
+        for (let g = 0; g < labelGroups.length; ++g) {
+            const group = labelGroups[g]
+            for (let i = 0; i < group.length; ++i)
+                widest = Math.max(widest, toolbarSelectMetrics.advanceWidth(group[i]))
+        }
+        return Math.max(Math.ceil(widest) + space1 * 3 + indicatorSize, selectPopupMinWidth)
+    }
+
     // 就地弹层（ComboBox 弹层 / 格式菜单）的可读下限：盒宽比它窄时弹层不跟着缩。
     // 按格式菜单最坏项实测（14px 字）：子菜单父项「封装格式」56 + 左 8 + 右箭头槽 28 +
     // 弹层内 padding 8 = 100；可勾项「保持原样」56 + 勾槽 24 + 右 8 + 8 = 96，取 100。

@@ -3,7 +3,8 @@ import QtQuick.Templates as T
 import QtQuick.Window
 
 // 工具条「格式」下拉（票 22，ADR-0014；v0.3 票 02 改内联文字式）：无盒底无边框、
-// 按内容自然宽，值黑字 + 常驻灰箭头，悬停/按压走 invisible 底纹（与类型/档位同款），
+// 统一宽取最宽候选（uniformWidth 外喂，2026-12-13 定案）、值黑字 + 钉盒内右缘的常驻灰箭头，
+// 悬停/按压走 invisible 底纹（与类型/档位同款），
 // 盒面显示当前选择摘要（只报封装：「保持原样」/「MP4」，编码详情在子菜单里），
 // 点击 / Enter / 空格就地展开菜单，
 // 菜单里两个子菜单：封装格式 ▸ / 编码格式 ▸（参考 4K Video Downloader 的形状，用户定案）。
@@ -20,6 +21,10 @@ T.AbstractButton {
     property int containerIndex: 0
     property int codecIndex: 0
     property string summary: ""
+    // 工具条统一宽（2026-12-13 定案）：外面按 Theme.toolbarSelectWidth 算好喂进来，
+    // 与类型/档位同宽（取三颗最宽候选）；0 = 摘要自然宽（样张不写）。
+    // 多出的宽是值与箭头之间的空档（箭头钉盒内右缘，三轮定案）。
+    property real uniformWidth: 0
     // 音频模式（v0.3 票 06）：类型=音频时同一颗盒子换单级四项菜单（保持原样/MP3/M4A/OGG），
     // 视频两级子菜单整体退场。盒面摘要由外面喂（音频时即当前音频格式名）。
     property bool audioMode: false
@@ -46,7 +51,8 @@ T.AbstractButton {
     text: summary
     focusPolicy: interactive ? Qt.StrongFocus : Qt.NoFocus
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
-                            implicitContentWidth + leftPadding + rightPadding)
+                            implicitContentWidth + leftPadding + rightPadding,
+                            uniformWidth)
     implicitHeight: Theme.controlHeight
     leftPadding: Theme.space1
     rightPadding: Theme.space1
@@ -71,6 +77,8 @@ T.AbstractButton {
 
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
+            // 箭头钉盒内右缘（2026-12-13 三轮定案）：摘要取可用宽减去箭头槽，
+            // 统一宽多出的部分是值与箭头之间的空档；收缩时省略让位箭头。
             width: parent.width - chevronGlyph.width - Theme.space1
             height: control.height
             text: control.text

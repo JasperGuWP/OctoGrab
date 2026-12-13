@@ -931,6 +931,11 @@ TestCase {
         verify(Qt.colorEqual(label.color, Theme.fgDefault))
         compare(label.font.family, Theme.fontFamilyMono)
         compare(label.elide, Text.ElideMiddle)
+        // 动态宽（2026-12-13 二轮）：隐式宽 = 路径自然宽 + 内衬。Control 默认隐式宽
+        // 不吃自定义 contentItem（实测 0），显式公式是契约，preferred 靠它等于内容宽。
+        compare(savePath.implicitWidth,
+                label.implicitWidth + Theme.space1 + savePath.chevron.implicitWidth
+                + savePath.leftPadding + savePath.rightPadding)
 
         compare(savePath.chevron.text, Theme.iconChevronDown)
         verify(savePath.chevron.visible, "下拉箭头必须常驻：纯路径静置时与只读文本无异")
@@ -1144,6 +1149,61 @@ TestCase {
         verify(Qt.colorEqual(comboBox.contentItem.color, Theme.fgDefault), "inline 值是黑字")
         comboBox.inline = false
         verify(Qt.colorEqual(surface.color, Theme.buttonDefaultBg), "复原盒子")
+    }
+
+    // 工具条统一宽（2026-12-13 定案）：三颗下拉取最宽候选而不是当前值自然宽，
+    // 宽度不随选择跳动；箭头钉盒内右缘（三轮定案），多出的宽是值与箭头之间的空档。
+    function test_toolbar_select_uniform_width_and_inner_right_chevron() {
+        const groups = [["视频", "音频"],
+                        ["原始", "最高可用", "4K", "1080p", "720p"],
+                        ["保持原样", "MP4", "MKV"]]
+        const uniform = Theme.toolbarSelectWidth(groups)
+        // 宽 = max(最宽候选 + 内联内衬, 弹层可读下限)：四字候选 84 < 100 取下限——
+        // 盒与弹层同宽不割裂（2026-12-13 二轮反馈）。
+        compare(uniform, Math.max(Math.ceil(Theme.toolbarSelectMetrics.advanceWidth("最高可用"))
+                + Theme.space1 * 3 + Theme.indicatorSize, Theme.selectPopupMinWidth))
+        compare(uniform, Theme.selectPopupMinWidth)
+        verify(uniform < Theme.controlImplicitWidth, "统一宽仍是内联量级，不背盒子隐式宽")
+
+        const savedModel = comboBox.model
+        const savedWidth = comboBox.width
+        comboBox.model = ["视频", "最高可用"]
+        comboBox.inline = true
+        comboBox.uniformWidth = uniform
+        comboBox.width = comboBox.implicitWidth
+        comboBox.currentIndex = 0
+        compare(comboBox.implicitWidth, uniform, "短值也吃统一宽")
+        compare(comboBox.popup.width, comboBox.width, "弹层与盒同宽，不割裂")
+        // 箭头钉盒内右缘：值与箭头之间留统一宽的空档（字段形状）。
+        compare(comboBox.indicator.x,
+                comboBox.width - comboBox.indicator.width - Theme.space1)
+        comboBox.currentIndex = 1
+        compare(comboBox.implicitWidth, uniform, "换选择不跳宽")
+        comboBox.currentIndex = 0
+        // 收缩到比自然宽还窄时箭头仍钉内右缘，值省略让位箭头槽。
+        comboBox.width = comboBox.leftPadding + Theme.indicatorSize + Theme.space1 * 2
+        compare(comboBox.indicator.x,
+                comboBox.width - comboBox.indicator.width - Theme.space1)
+        comboBox.uniformWidth = 0
+        comboBox.inline = false
+        comboBox.model = savedModel
+        comboBox.width = savedWidth
+
+        formatSelect.uniformWidth = uniform
+        // 字母序在前的菜单几何测试把 width 静态写过（脱离 implicit 默认绑定），这里对齐回来。
+        formatSelect.width = formatSelect.implicitWidth
+        compare(formatSelect.implicitWidth, uniform, "格式与类型/档位同宽")
+        compare(formatSelect.menu.width, formatSelect.width, "格式菜单与盒同宽")
+        compare(formatSelect.chevron.x,
+                formatSelect.summaryLabel.parent.width - formatSelect.chevron.width,
+                "格式箭头钉盒内右缘")
+        formatSelect.summary = "MP4"
+        compare(formatSelect.implicitWidth, uniform, "摘要换短不跳宽")
+        compare(formatSelect.chevron.x,
+                formatSelect.summaryLabel.parent.width - formatSelect.chevron.width)
+        formatSelect.summary = "保持原样"
+        formatSelect.uniformWidth = 0
+        formatSelect.width = formatSelect.implicitWidth
     }
 
     // 点击开就地菜单，两个子菜单（封装 ▸ / 编码 ▸），当前项打勾；

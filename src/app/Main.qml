@@ -108,9 +108,17 @@ Window {
         // 读剪贴板、提取第一条链接、走既有解析链路，一键流程优先，就地修复让位。
         // 「智能模式」紧跟按钮——它管的就是按钮那一下的行为，摆在一起关系最直白。
         Rectangle {
+            id: toolbar
+
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
             color: Theme.canvasSubtle
+
+            // 三颗下拉统一宽（2026-12-13 定案）：取三颗最宽候选而不是当前值自然宽，
+            // 余量仍落保存位置组；解析窗镜像同一算法（ResolveWindow）。
+            readonly property real selectWidth: Theme.toolbarSelectWidth(
+                [app.mediaTypeLabels, app.qualityTierLabels,
+                 app.formatContainerLabels, app.formatAudioLabels])
 
             // 分层靠 1px border.default 与 canvas 亮度差，不出阴影（ui.md 阴影一节）。
             Rectangle {
@@ -176,6 +184,7 @@ Window {
                     labels: app.mediaTypeLabels
                     reasons: app.mediaTypeReasons
                     selected: app.mediaTypeIndex
+                    uniformWidth: toolbar.selectWidth
                     onChosen: function (index) { app.setMediaType(index) }
                 }
 
@@ -188,6 +197,7 @@ Window {
                     labels: app.qualityTierLabels
                     reasons: app.qualityReasons
                     selected: app.qualityTierIndex
+                    uniformWidth: toolbar.selectWidth
                     onChosen: function (index) { app.setQualityTier(index) }
                 }
 
@@ -208,6 +218,7 @@ Window {
                     audioIndex: app.formatAudioIndex
                     summary: app.formatSummary
                     disabledReason: app.formatEnabled ? "" : app.formatReason
+                    uniformWidth: toolbar.selectWidth
                     onContainerChosen: function (index) { app.setFormatContainer(index) }
                     onCodecChosen: function (index) { app.setFormatCodec(index) }
                     onAudioChosen: function (index) { app.setFormatAudio(index) }
@@ -227,9 +238,12 @@ Window {
                     }
 
                     SaveLocationPath {
+                        // 宽随路径内容动态（2026-12-13 二轮定案）：fillWidth 但封顶
+                        // implicitWidth——有余量时只长到内容宽（再多归 spacer），
+                        // 紧张时作为 fill 项先让位收缩到 120（非 fill 项不参与收缩，
+                        // 实测会把齿轮推出窗），中间省略后还读得出盘符与尾段。
                         Layout.fillWidth: true
-                        // 可读下限：收缩分配会把 fillWidth 的路径盒饿成一条缝（用户验收抓到），
-                        // 120 保证中间省略后还读得出盘符与尾段。
+                        Layout.maximumWidth: implicitWidth
                         Layout.minimumWidth: Theme.toolbarSelectMinWidth
                         session: app
                     }
@@ -240,6 +254,12 @@ Window {
                         text: qsTr("未找到。到设置窗下载一份，或指定 yt-dlp.exe 的位置。")
                         color: Theme.severeFg
                         elide: Text.ElideMiddle
+                    }
+
+                    // 余量空位（2026-12-13 二轮定案）：芯片/齿轮钉右端靠它吃余量，
+                    // 空白不归属任何控件的悬停区或弹层宽。
+                    Item {
+                        Layout.fillWidth: true
                     }
 
                     // 「待挑选 N 条」芯片（票 18，ui.md 屏幕骨架 11）：解析窗的重开入口，

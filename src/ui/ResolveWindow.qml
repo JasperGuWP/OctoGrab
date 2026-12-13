@@ -89,9 +89,17 @@ Window {
         // 三颗下拉与主工具条绑同一份全局状态（一份状态、两个视图，任一侧改另一侧跟着变）——
         // 批量不是另一套参数。保存位置可点换目录（票 19），格式两维子菜单（票 22），均与主工具条镜像。
         Rectangle {
+            id: resolveToolbar
+
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.controlHeight + Theme.space3 * 2
             color: Theme.canvasSubtle
+
+            // 三颗下拉统一宽与主工具条镜像（2026-12-13 定案）：同一算法同一份候选集合，
+            // 两窗列位同源；字幕下拉不在三颗之列，照旧自然宽。
+            readonly property real selectWidth: Theme.toolbarSelectWidth(
+                [session.mediaTypeLabels, session.qualityTierLabels,
+                 session.formatContainerLabels, session.formatAudioLabels])
 
             Rectangle {
                 anchors.left: parent.left
@@ -115,6 +123,7 @@ Window {
                     labels: session.mediaTypeLabels
                     reasons: session.mediaTypeReasons
                     selected: session.mediaTypeIndex
+                    uniformWidth: resolveToolbar.selectWidth
                     onChosen: function (index) { session.setMediaType(index) }
                 }
 
@@ -131,6 +140,7 @@ Window {
                     details: session.qualityTierDetails
                     fitPopupToContent: session.qualityTierDetailsEnhanced
                     selected: session.qualityTierIndex
+                    uniformWidth: resolveToolbar.selectWidth
                     onChosen: function (index) { session.setQualityTier(index) }
                 }
 
@@ -150,6 +160,7 @@ Window {
                     audioIndex: session.formatAudioIndex
                     summary: session.formatSummary
                     disabledReason: session.formatEnabled ? "" : session.formatReason
+                    uniformWidth: resolveToolbar.selectWidth
                     onContainerChosen: function (index) { session.setFormatContainer(index) }
                     onCodecChosen: function (index) { session.setFormatCodec(index) }
                     onAudioChosen: function (index) { session.setFormatAudio(index) }
@@ -182,8 +193,10 @@ Window {
                 }
 
                 SaveLocationPath {
+                    // 宽随路径内容动态（2026-12-13 二轮定案，与主工具条镜像）：
+                    // fillWidth 封顶 implicitWidth，余量不吃、紧张先让位到 120。
                     Layout.fillWidth: true
-                    // 可读下限与主工具条同款：防收缩分配把路径盒饿成一条缝。
+                    Layout.maximumWidth: implicitWidth
                     Layout.minimumWidth: Theme.toolbarSelectMinWidth
                     session: resolveWindow.session
                 }

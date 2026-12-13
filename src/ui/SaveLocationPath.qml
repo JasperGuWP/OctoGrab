@@ -25,6 +25,10 @@ T.AbstractButton {
     readonly property alias menu: locationMenu
 
     text: session ? session.libraryDirectory : ""
+    // 与 ComboBox/FormatSelect 同款显式公式：Control 默认隐式宽不吃自定义 contentItem
+    // 的隐式宽（实测 0），动态 preferred 靠它才等于路径自然宽。
+    implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
+                            implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: Theme.controlHeight
     leftPadding: Theme.space1
     rightPadding: Theme.space1

@@ -11,14 +11,20 @@ Basic.ComboBox {
     id: control
 
     implicitWidth: Math.max(implicitBackgroundWidth + leftInset + rightInset,
-                            implicitContentWidth + leftPadding + rightPadding)
+                            implicitContentWidth + leftPadding + rightPadding,
+                            uniformWidth)
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
                              implicitContentHeight + topPadding + bottomPadding)
 
-    // 内联文字式（v0.3 票 02，对齐 4KVD+ 工具条）：无盒底无边框、按内容自然宽，
+    // 内联文字式（v0.3 票 02，对齐 4KVD+ 工具条）：无盒底无边框、值黑字，
     // 悬停/按压走 invisible 底纹、焦点环照旧（IconButton 同款透明 ControlSurface）。
     // 设置窗的下拉保留盒子（默认 false）——一份控件两种上下文。
     property bool inline: false
+
+    // 工具条统一宽（2026-12-13 定案）：外面按 Theme.toolbarSelectWidth 算好喂进来，
+    // 取三颗最宽候选而不是当前值自然宽；0 = 自然宽（样张与设置窗不写）。
+    // 多出的宽是值与箭头之间的空档（箭头钉盒内右缘，三轮定案）。
+    property real uniformWidth: 0
 
     leftPadding: control.inline ? Theme.space1
                                 : Theme.space2 + (mirrored ? Theme.indicatorSize + Theme.space1 : 0)
@@ -91,6 +97,9 @@ Basic.ComboBox {
     }
 
     indicator: Text {
+        // 箭头钉盒内右缘（2026-12-13 三轮定案，反转二轮「紧跟值文字」）：
+        // 统一宽多出的部分是值与箭头之间的空档，字段形状；收缩省略让位箭头槽。
+        // 盒子变体同形状（右缘内衬 space2）。
         x: control.mirrored ? Theme.space2
                             : control.width - width - (control.inline ? Theme.space1 : Theme.space2)
         y: control.topPadding + (control.availableHeight - height) / 2
