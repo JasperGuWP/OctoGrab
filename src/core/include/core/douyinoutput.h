@@ -26,6 +26,9 @@ namespace octograb::douyin {
 // 处理（ui.md 状态与反馈 4），填零值会在界面上显示成一个看得见的谎。
 MediaEntry urlOnlyEntry(const QUrl &url);
 
+// 只接作品 ID 明确的单条视频。主页和无法确认目标的链接保持上游的结果。
+QString segmentVideoId(const QUrl &url);
+
 // 一次 run 落下的一个产物的真元数据。
 struct ProductMeta {
     // 内容 ID 是去重键的一半，也是库文件名最后那一段，空了 sidecar 就读不回来

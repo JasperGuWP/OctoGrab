@@ -57,4 +57,4 @@ if "%~1"=="" (
     %*
 )
 
-endlocal
+endlocal & exit /b %errorlevel%

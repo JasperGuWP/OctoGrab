@@ -1,3 +1,6 @@
+qt_add_executable(tst_secretsettings tst_secretsettings.cpp)
+target_link_libraries(tst_secretsettings PRIVATE Qt6::Test octograb_core)
+
 qt_add_executable(tst_applicationservice
     tst_applicationservice.cpp
     fakebackendadapter.cpp
@@ -251,12 +254,21 @@ target_link_libraries(tst_pastedlink PRIVATE
     Qt6::Test
 )
 
-foreach(test IN ITEMS tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_proxyprobe tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont tst_pastedlink)
+# 分段索引与文件重组测试不启动浏览器，也不联网。
+add_test(NAME tst_douyin_segments COMMAND python -I -B "${CMAKE_CURRENT_SOURCE_DIR}/tst_douyin_segments.py")
+set_tests_properties(tst_douyin_segments PROPERTIES
+    ENVIRONMENT "TEMP=${CMAKE_CURRENT_BINARY_DIR}/tmp;TMP=${CMAKE_CURRENT_BINARY_DIR}/tmp"
+)
+
+foreach(test IN ITEMS tst_secretsettings tst_applicationservice tst_ytdlpadapter tst_coverfetcher tst_mediatranscoder tst_douyinadapter tst_dtkadapter tst_proxyprobe tst_provisioning tst_douyinenvironment tst_wechatoutput tst_wechatadapter tst_backendstatus tst_entrylist tst_uifont tst_pastedlink)
     add_test(NAME ${test} COMMAND ${test})
+    # 并行运行时隔离各测试的临时文件，也适用于只能写入构建目录的环境。
+    set(testTemp "${CMAKE_CURRENT_BINARY_DIR}/tmp/${test}")
+    file(MAKE_DIRECTORY "${testTemp}")
 
     # Qt 在 stderr 不是控制台时会丢弃 QTest 的输出，ctest 里失败的测试就会一点诊断信息都没有。
     set_tests_properties(${test} PROPERTIES
-        ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1"
+        ENVIRONMENT "QT_FORCE_STDERR_LOGGING=1;TEMP=${testTemp};TMP=${testTemp};TMPDIR=${testTemp}"
     )
 endforeach()
 

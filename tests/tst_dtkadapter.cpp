@@ -170,6 +170,12 @@ class TstDtkAdapter : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+        QTemporaryDir probe;
+        QVERIFY2(probe.isValid(), qPrintable(probe.errorString()));
+    }
+
     // ---- 纯函数：链接识别 ----
     void identifyLinkRecognizesVideo();
     void identifyLinkRecognizesProfile();

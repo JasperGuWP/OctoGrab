@@ -28,6 +28,7 @@ struct ReleaseAsset {
     QString version;
     QUrl downloadUrl;
     qint64 sizeBytes = 0;
+    QString digest;
 };
 
 // 从 GitHub `releases/latest` 的响应里挑出本机要装的那个资产。
@@ -86,8 +87,7 @@ bool collectNestedExecutable(const QString &directory, const QString &executable
 // （发行版撤了、限流之外的拒绝），重试只让用户白等几秒。
 bool isTransientTransferError(const QString &transferError);
 
-// 镜像拼法（ADR-0008）：前缀 + 完整原生 URL。api.github.com 与发行版资产一个规则，
-// 代理返回的 JSON 不改写 browser_download_url，所以资产走镜像时由我们拼。
+// 仅发行资产使用镜像，发行信息和摘要始终查询 GitHub。
 // 公益代理域名会轮换，失效时改 mirrorUrl 里的常量（连带修订 ADR-0008）。
 QUrl mirrorUrl(const QUrl &nativeUrl);
 
@@ -219,9 +219,8 @@ private:
 
     void startReleaseQuery(BackendId backend, bool isInstall);
     void applyRelease(BackendId backend, const QByteArray &releaseJson);
-    // 换到另一条链路重发本阶段失败的请求（ADR-0008）：重试预算清零重来，
-    // failedUrl 指明败在查发行版还是下载资产那一步。
-    void switchDomain(int index, const QUrl &failedUrl);
+    // 仅下载资产时允许切换镜像。校验值始终从官方 API 获取。
+    void switchDomain(int index);
     // 装 yt-dlp 时链一步：合并依赖 ffmpeg 缺着或有过期版本就一起装/升。
     void ensureFfmpegSupply();
     void startAssetDownload(BackendId backend, const ReleaseAsset &asset);

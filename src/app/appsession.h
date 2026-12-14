@@ -217,6 +217,7 @@ class AppSession : public QObject
     // 输入框要显示用户填的，状态卡要显示实际会用的。
     Q_PROPERTY(QString ytdlpOverride READ ytdlpOverride NOTIFY backendsChanged)
     Q_PROPERTY(QString douyinDirectory READ douyinDirectory NOTIFY backendsChanged)
+    Q_PROPERTY(bool douyinSegments READ douyinSegments NOTIFY backendsChanged)
     Q_PROPERTY(QString libraryDirectory READ libraryDirectory NOTIFY libraryDirectoryChanged)
     // 托管后端的根目录。界面上只读显示：它不是设置项（那是"统一后端根目录"那个决定，
     // 推迟到 v0.1 的规划票之后），但用户有权知道东西下载到哪去了。
@@ -325,6 +326,7 @@ public:
     bool ytdlpReady() const;
     QString ytdlpOverride() const;
     QString douyinDirectory() const;
+    bool douyinSegments() const { return m_douyinSegments; }
     QString libraryDirectory() const;
     QString backendRoot() const;
     QStringList themeModeLabels() const;
@@ -426,7 +428,8 @@ public:
     Q_INVOKABLE void startDouyinCookieLogin();
     Q_INVOKABLE void setYtdlpOverride(const QString &path);
     Q_INVOKABLE void setDouyinDirectory(const QString &path);
-    // dtk 自托管服务（票 23）：地址与 key 存 QSettings 明文；测试连接打 /system/status，
+    Q_INVOKABLE void setDouyinSegments(bool enabled);
+    // dtk 自托管服务（票 23）：key 用 DPAPI 加密；测试连接打 /system/status，
     // 结论由 connectionTested 异步送到状态卡。改地址/key 会把上一次测试结论清回未测试。
     Q_INVOKABLE void setDtkAddress(const QString &address);
     Q_INVOKABLE void setDtkApiKey(const QString &apiKey);
@@ -589,6 +592,7 @@ private:
     QString m_ytdlpOverride;
     QString m_ytdlpVersion;
     QString m_douyinDirectory;
+    bool m_douyinSegments = true;
     // dtk 自托管服务（票 23）：地址默认预填 127.0.0.1:8000，key 默认空。
     QString m_dtkAddress;
     QString m_dtkApiKey;
@@ -651,7 +655,7 @@ private:
 
     // ---- 连接（v0.3 票 08）----
     // 已提交的合法值（A 案：非法输入不落这里）。默认类型 SOCKS5（本地 Clash 类混合
-    // 端口最常见形态，定案 5）；账密可空 = 无鉴权，密码明文存 QSettings 照 dtk key 先例。
+    // 端口最常见形态，定案 5）；账密可空 = 无鉴权，密码用 DPAPI 加密。
     bool m_proxyEnabled = false;
     ytdlp::ProxyType m_proxyType = ytdlp::ProxyType::Socks5;
     QString m_proxyHost;

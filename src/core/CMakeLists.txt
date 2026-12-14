@@ -18,6 +18,7 @@ qt_add_library(octograb_core STATIC
     include/core/provisioning.h
     include/core/proxyprobe.h
     include/core/router.h
+    include/core/secretsettings.h
     include/core/routedentry.h
     include/core/tier.h
     include/core/thumbnailextractor.h
@@ -29,6 +30,7 @@ qt_add_library(octograb_core STATIC
     backendid.cpp
     coverfetcher.cpp
     douyinadapter.cpp
+    douyinsegments.cpp
     douyinenvironment.cpp
     douyinoutput.cpp
     dtkadapter.cpp
@@ -41,11 +43,18 @@ qt_add_library(octograb_core STATIC
     provisioning.cpp
     proxyprobe.cpp
     router.cpp
+    secretsettings.cpp
     thumbnailextractor.cpp
     wechatadapter.cpp
     wechatoutput.cpp
     ytdlpoutput.cpp
     ytdlpadapter.cpp
+)
+
+# 抖音分段助手随程序嵌入，使用已配置的 Python 环境，无需单独拷贝脚本。
+qt_add_resources(octograb_core "douyin_segments"
+    PREFIX "/octograb"
+    FILES douyin_segments.py
 )
 
 target_include_directories(octograb_core
@@ -62,4 +71,6 @@ target_link_libraries(octograb_core
         Qt6::Core
         Qt6::Network
         Qt6::Gui
+    PRIVATE
+        Crypt32
 )

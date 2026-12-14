@@ -10,6 +10,8 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QSet>
+#include <QScopedValueRollback>
+#include <utility>
 
 #include <core/platform.h>
 
@@ -259,7 +261,6 @@ void ApplicationService::addWeChatAdapter(WeChatAdapter *adapter)
                 // 条目候选是适配器从产物本身认出来的（没有解析那一步），所以这里不再去
                 // 已解析的列表里找它。入库走与 URL 下载同一条接缝（票 22）：要转换的先进
                 // 转换队列，格式取当前全局选择（微信路没有「收下」那一刻，产物到达即快照）。
-                // 入库失败只留一条日志：文件还在临时区里，下一次启动会重扫一遍再给一次机会。
                 const int runId = newRun(artifact.entry.platform, artifact.entry.contentId, false, 1);
                 beginIngest(artifact.entry,
                             artifact.stagedFilePath,
@@ -464,7 +465,7 @@ int ApplicationService::newRun(const QString &platform,
                                int total)
 {
     const int runId = m_nextRunId++;
-    m_pendingRuns.insert(runId, PendingRun{platform, contentId, carrierRow, total, total, false});
+    m_pendingRuns.insert(runId, PendingRun{platform, contentId, carrierRow, total, total, 0});
     return runId;
 }
 
@@ -558,7 +559,7 @@ void ApplicationService::ingestArtifact(const MediaEntry &entry,
     // 临时区有封面就转正、没有就抽首帧，落盘后再刷新那一行。
     if (const auto ingested = m_library.ingest(entry, stagedFilePath, provenance, subtitleFiles)) {
         queueThumbnailFor(*ingested);
-        m_pendingRuns[runId].anyIngested = true;
+        ++m_pendingRuns[runId].ingested;
     } else {
         qWarning() << "产物没能入库:" << stagedFilePath;
     }
@@ -570,29 +571,27 @@ void ApplicationService::finalizeRun(int runId)
 {
     const PendingRun run = m_pendingRuns.take(runId);
 
-    // 直投的载体行在 run 结束时消失（票 17，ADR-0010）：产物各有各的内容 ID，
-    // 没有一个是载体行自己的，所以它不会被任何库行吸收（票 05 的吸收靠去重键相同），
-    // 留着就是一条永远停在「待下载」的僵尸行。常规后端的产物就是那一条本身，
-    // 键对得上，行照旧留着并被库行吸收——那条规则一个字都不改。
-    //
-    // 产物一个都没入库时不收：那次 run 对用户来说等于没发生，行留着才能就地重试；
-    // 只有一条 qWarning 而把行收掉，用户看到的是它凭空消失。
-    const bool dropped = run.carrierRow && (run.anyIngested || run.total == 0)
-                         && dropResolvedEntry(run.platform, run.contentId);
+    const bool succeeded = run.ingested > 0;
+    if (run.ingested < run.total) {
+        const QString reason = QStringLiteral("%1 个文件未能入库。请检查保存目录权限和剩余空间。")
+                                   .arg(run.total - run.ingested);
+        if (!succeeded)
+            emit downloadFailed({run.platform, run.contentId, reason});
+        // 微信没有下载行，批量直投也可能仅有部分文件失败。
+        emit ingestFailed(reason);
+    }
 
-    // 排在 resolvedEntriesChanged 之前：界面那一层要先把这一行标记成「已收尾」，
-    // 再按新的条目列表重排——它的模型会留住「还在飞」的行，顺序反了那一行就成了
-    // 永远停在「排队中…」的僵尸行。
-    if (dropped)
+    // 粘贴新链接后旧载体可能只在界面模型里，仍须通知它退役。
+    const bool retire = run.carrierRow && (succeeded || run.total == 0);
+    if (retire) {
+        dropResolvedEntry(run.platform, run.contentId);
         emit resolvedEntryRetired(run.platform, run.contentId);
-
-    // 一次收尾只发一次通知：ingest 与载体行消失是同一个用户看得见的事实
-    //（「这一批进库了，那一行没了」），分两发会让列表重排两遍。
-    if (run.anyIngested)
+    }
+    if (succeeded)
         markProcessed();
-    if (run.anyIngested || dropped)
+    if (succeeded || retire)
         emit resolvedEntriesChanged();
-    if (run.anyIngested)
+    if (succeeded)
         emit libraryChanged();
 }
 
@@ -649,13 +648,29 @@ QList<DownloadRequest> ApplicationService::downloadBatch(const QList<DownloadReq
                                                         const TierSelection &tier,
                                                         const FormatSelection &format)
 {
+    // 同一平台和内容 ID 共用进度、临时文件和取消句柄。只排除尚未结束的任务，
+    // 用户在入库之后仍可选择其它档位或后端重新下载。
+    QSet<QString> busy;
+    for (const auto *attempts : {&m_running, &m_queued, &m_paused}) {
+        for (const Attempt &attempt : std::as_const(*attempts))
+            busy.insert(dedupeKey(attempt.entry));
+    }
+    for (const PendingRun &run : std::as_const(m_pendingRuns))
+        busy.insert(dedupeKey(run.platform, run.contentId));
+
     QList<DownloadRequest> accepted;
     for (const DownloadRequest &request : requests) {
+        const QString key = dedupeKey(request.entry);
+        if (busy.contains(key))
+            continue;
         if (BackendAdapter *adapter = adapterForEntry(request.entry, request.backend)) {
             m_queued.append(Attempt{adapter, request.entry, tier, format});
             accepted.append(request);
+            busy.insert(key);
         }
     }
+    if (!accepted.isEmpty())
+        emit downloadsAccepted(accepted);
     // 排完再泵一次，不是每收一条泵一次：一次用户动作就是一个批次，
     // 谁先起由入队顺序决定，不由「哪一条恰好赶上还有空名额」决定。
     pumpQueue();
@@ -826,8 +841,10 @@ void ApplicationService::setMaxConcurrentDownloads(int count)
 
 void ApplicationService::pumpQueue()
 {
-    // 条件是每一轮重新算的，所以同步应答的假适配器在下载里就把完成事件发完、
-    // 并在这一句里递归回来泵一次，也不会把在飞的数量顶过上限。
+    // 同步失败时由外层循环继续派发，避免每条失败都递归进入一层。
+    if (m_pumping)
+        return;
+    QScopedValueRollback<bool> pumping(m_pumping, true);
     while (m_running.size() < m_maxConcurrentDownloads && !m_queued.isEmpty()) {
         const Attempt next = m_queued.takeFirst();
         // 先记账再启动：同步应答的适配器会在 download() 里就把完成事件发完，
@@ -899,8 +916,7 @@ BackendAdapter *ApplicationService::genericFallback(BackendAdapter *failed, cons
     // 回退只有一个方向：专用 → 通用。反过来不叫回退，通用后端失败时没别的可退。
     if (failed->id() == kGenericBackend)
         return nullptr;
-    // 那个后端自己说不要回退就不要（票 17：抖音两个后端实测必败，回退只是白等一轮，
-    // 而穷尽之后的最终话术会是通用后端那句误导句）。这是后端的知识，不是服务层的一张平台表。
+    // 尊重适配器的回退策略，以免覆盖专用后端的错误提示。
     if (!failed->fallsBackToGeneric())
         return nullptr;
 

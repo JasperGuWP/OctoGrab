@@ -133,9 +133,7 @@ bool DouyinAdapter::resolvesToUrlOnly() const
 
 bool DouyinAdapter::fallsBackToGeneric() const
 {
-    // 抖音不跑自动回退（票 17，ADR-0010）：两个后端对它实测必败，回退只是白等一轮，
-    // 而穷尽之后的最终话术会是 yt-dlp 那句误导句。手动覆盖与路由表仍可选 yt-dlp——
-    // 那是「覆盖」，是逃生门，也是平台门禁松动时的恢复口。
+    // 保留抖音专用后端给出的失败原因，用户仍可手动切换路由。
     return false;
 }
 
@@ -162,10 +160,7 @@ TierSupport DouyinAdapter::supportsQuality(QualityTier quality) const
 
 void DouyinAdapter::resolve(const QUrl &url)
 {
-    // 直投（票 17，ADR-0010）：上游的 CLI 一跑就是下载、没有「只取元数据」那一步，
-    // 而 yt-dlp 对抖音恒被门禁与登录态挡住——两步里的第一步没有任何后端能承担。
-    // 所以这里的「解析」不发任何请求，只合成一条 URL-only 载体行就收尾。
-    //
+    // 当前集成使用 run.py -c 直接下载，作品元数据会随下载产物返回。
     // 同步发是安全的：服务层在调用之前就把「有一次解析在飞」立起来了，
     // 而且它明写着两个通知必须排在 adapter->resolve() 之前，正是为了这条路。
     emit resolved(url, {douyin::urlOnlyEntry(url)});
@@ -216,17 +211,21 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
     // 上游打印的失败原因是中文，而 Python 在 Windows 上把 stdout 重定向进管道时默认按本地
     // 代码页编码（简中系统是 GBK），我们这边按 UTF-8 读就是乱码，特征串一个也匹配不上——
     // 于是每一次风控命中都会被翻译成「检查目录与依赖」那句没用的兜底话。
-    // PYTHONUTF8=1 打开 Python 的 UTF-8 模式（3.7 起，上游要求 3.9+），
+    // PYTHONUTF8=1 打开 Python 的 UTF-8 模式，
     // 顺带让它读我们写的那份 UTF-8 配置时也按 UTF-8 解，路径里有中文才不会被吃掉。
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
     process->setProcessEnvironment(environment);
 
+    // 任务启动时固定解释器和策略，运行中更改设置只影响新任务。
+    const QString videoId = m_segmentFallback && tier.mediaType == MediaType::Video
+                                ? douyin::segmentVideoId(entry.sourceUrl) : QString();
     connect(process,
             &QProcess::finished,
             this,
-            [this, entry, runDirectory, process](int, QProcess::ExitStatus) {
-                // 退出码不看：上游单条失败也以 0 退出。后端自己说的话只进日志与原因翻译。
+            [this, entry, runDirectory, process, videoId, ffmpeg = m_segmentFfmpeg](
+                int, QProcess::ExitStatus exitStatus) {
+                // 兼容旧版失败也以 0 退出的行为，始终以实际产物为准。
                 const QString backendOutput =
                     (QString::fromUtf8(process->readAllStandardOutput()) + QLatin1Char('\n')
                      + QString::fromUtf8(process->readAllStandardError()))
@@ -248,11 +247,19 @@ void DouyinAdapter::download(const MediaEntry &entry, const TierSelection &tier)
                         return;
                     }
 
-                    qWarning() << "douyin-downloader 没产出文件:" << entry.sourceUrl.toString()
-                               << backendOutput;
-                    emit downloadFailed(DownloadFailure{entry.platform,
-                                                        entry.contentId,
-                                                        douyin::failureReason(backendOutput)});
+                    if (!videoId.isEmpty() && exitStatus == QProcess::NormalExit
+                        && !backendOutput.contains(u"付费作品") && !backendOutput.contains(u"加密视频")
+                        && (backendOutput.contains(u"未返回作品详情")
+                            || backendOutput.contains(u"视频所有下载线路均失败")
+                            || backendOutput.contains(u"未返回可下载的视频地址")
+                            || backendOutput.contains(u"视频下载超过单条时限"))) {
+                        downloadSegments(entry, videoId, process->program(), ffmpeg, runDirectory);
+                        return;
+                    }
+                    const QString reason = douyin::failureReason(backendOutput);
+                    // 原始输出可能含分享链接及登录信息，只记录翻译后的原因。
+                    qWarning() << "douyin-downloader 没产出文件:" << reason;
+                    emit downloadFailed(DownloadFailure{entry.platform, entry.contentId, reason});
                     return;
                 }
 

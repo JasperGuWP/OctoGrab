@@ -17,6 +17,7 @@
 #include <core/medialibrary.h>
 #include <core/platform.h>
 #include <core/routedentry.h>
+#include <core/secretsettings.h>
 #include <core/ytdlpoutput.h>
 
 #include "tierchoices.h"
@@ -30,8 +31,9 @@ namespace {
 // 设置键。全项目只在这一处出现字面量：散在各处的键名改一个漏一个，
 // 表现出来是"设置存了但重启就没了"，很难查。
 const QLatin1StringView kKeyYtdlpOverride{"backend/ytdlp/executablePath"};
+const QLatin1StringView kKeyDouyinSegments{"backend/douyin/segmentFallback"};
 const QLatin1StringView kKeyDouyinDirectory{"backend/douyin/directory"};
-// dtk 自托管服务（票 23）：地址与 key 明文存 QSettings（照项目现有持久化，不加密）。
+// dtk 自托管服务（票 23）：地址存普通设置，key 由 Windows DPAPI 保护。
 const QLatin1StringView kKeyDtkBaseUrl{"backend/dtk/baseUrl"};
 const QLatin1StringView kKeyDtkApiKey{"backend/dtk/apiKey"};
 const QLatin1StringView kKeyLibraryDirectory{"library/directory"};
@@ -56,7 +58,7 @@ const QLatin1StringView kKeyEmbedSubtitles{"download/embedSubtitles"};
 // 旧键（票 16 的「解析后自动下载」）：只在启动迁移时读一次，读旧写新后删除。
 const QLatin1StringView kKeyAutoDownloadLegacy{"download/autoAfterResolve"};
 // 连接（v0.3 票 08）：八键住 download 组（照 audioFormat 先例）。代理类型存名字不存
-// 下标；密码明文（照 dtk key 先例，卡面注明）；限速存规范化字符串；并发存整数。
+// 下标；密码用 DPAPI 保护；限速存规范化字符串；并发存整数。
 const QLatin1StringView kKeyProxyEnabled{"download/proxyEnabled"};
 const QLatin1StringView kKeyProxyType{"download/proxyType"};
 const QLatin1StringView kKeyProxyHost{"download/proxyHost"};
@@ -115,11 +117,6 @@ QString resolvedDtkBaseUrl()
     if (!stored.isEmpty())
         return stored;
     return QStringLiteral("http://127.0.0.1:8000");
-}
-
-QString resolvedDtkApiKey()
-{
-    return storedValue(QString::fromLatin1(kKeyDtkApiKey));
 }
 
 QString resolvedYtdlpOverride()
@@ -216,7 +213,6 @@ AppSession::AppSession(QObject *parent)
       m_ytdlpOverride(resolvedYtdlpOverride()),
       m_douyinDirectory(resolvedDouyinDirectory()),
       m_dtkAddress(resolvedDtkBaseUrl()),
-      m_dtkApiKey(resolvedDtkApiKey()),
       m_provisioner(defaultBackendRoot(), &m_transfer, &m_linkProbe),
       m_adapter(QString(), QString(), stagingDirectory()),
       m_douyinAdapter(QString(), QString(), stagingDirectory()),
@@ -329,6 +325,9 @@ AppSession::AppSession(QObject *parent)
             &ApplicationService::downloadProgressed,
             &m_model,
             &EntryListModel::applyProgress);
+    connect(&m_service, &ApplicationService::downloadsAccepted, this, &AppSession::enqueueAccepted);
+    connect(&m_service, &ApplicationService::ingestFailed, this,
+            [this](const QString &reason) { setNotice(reason); });
     // 回退穷尽之后才会到这里：行上留着原因，用户能就地看懂并再试一次（ui.md 反馈三级）。
     connect(&m_service, &ApplicationService::downloadFailed, &m_model, &EntryListModel::applyFailure);
     // 暂停/恢复/取消三态（v0.3 票 09）：只住主列表（在飞与暂停的行都在那边，批次是纯挑选面）。
@@ -898,13 +897,7 @@ bool AppSession::download(int row)
     dispatched.pinTierFormats = pinFormatsFor(dispatched);
     // 用户在出处那一格换选过后端就照他选的走（覆盖）；没换选、或这一行压根没有候选
     // （已入库的条目）就交给服务层按路由表决定。
-    if (!m_service.download(dispatched, m_tier, m_model.backendChoiceAt(row), m_format))
-        return false;
-
-    // 排队态而不是下载态：服务层有并发上限，这一条可能还在等名额。
-    // 进度事件一到，行自己会提成下载中。
-    m_model.markQueued(row);
-    return true;
+    return m_service.download(dispatched, m_tier, m_model.backendChoiceAt(row), m_format);
 }
 
 bool AppSession::pauseDownload(int row)
@@ -953,16 +946,11 @@ bool AppSession::downloadSelected()
         request.entry.requestedAudioFormat = audioFormatFor(request.entry);
     }
 
-    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
-    if (accepted.isEmpty()) {
-        // 一条都没收下：这些链接没有后端接得了。行还挂着勾选，用户能改完再点一次。
-        setNotice(QStringLiteral("这批条目一条都没能开始下载。检查它们指向的平台是否受支持。"));
+    setNotice(QString());
+    if (m_service.downloadBatch(requests, m_tier, m_format).isEmpty()) {
+        setNotice(QStringLiteral("没有新增下载。请检查任务是否已在队列中或缺少可用后端。"));
         return false;
     }
-
-    // 入队的行离开窗口、移回主列表（票 18）：进度 / 失败 / 重试全走主列表既有状态。
-    enqueueAccepted(accepted);
-    setNotice(QString());
     return true;
 }
 
@@ -975,11 +963,7 @@ bool AppSession::downloadBatchRow(int row)
     dispatched.pinTierFormats = pinFormatsFor(dispatched);
     dispatched.requestedSubtitles = subtitleRequestsFor(dispatched);
     dispatched.requestedAudioFormat = audioFormatFor(dispatched);
-    if (!m_service.download(dispatched, m_tier, m_batchModel.backendChoiceAt(row), m_format))
-        return false;
-
-    enqueueAccepted({DownloadRequest{dispatched}});
-    return true;
+    return m_service.download(dispatched, m_tier, m_batchModel.backendChoiceAt(row), m_format);
 }
 
 void AppSession::enqueueAccepted(const QList<DownloadRequest> &accepted)
@@ -1338,8 +1322,12 @@ void AppSession::commitProxyPassword(const QString &password)
 {
     if (password == m_proxyPassword)
         return;
+    QSettings settings;
+    if (!writeSecret(settings, QString::fromLatin1(kKeyProxyPassword), password)) {
+        setSettingsWarning(QStringLiteral("无法安全保存代理密码。请检查 Windows 用户设置后重试。"));
+        return;
+    }
     m_proxyPassword = password;
-    storeValue(QString::fromLatin1(kKeyProxyPassword), password);
     clearProxyTest();
     applyConnectionSettings();
     emit proxyChanged();
@@ -1789,6 +1777,16 @@ void AppSession::setYtdlpOverride(const QString &path)
     refreshBackends();
 }
 
+void AppSession::setDouyinSegments(bool enabled)
+{
+    if (m_douyinSegments == enabled)
+        return;
+    m_douyinSegments = enabled;
+    QSettings().setValue(QString::fromLatin1(kKeyDouyinSegments), enabled);
+    m_douyinAdapter.setSegmentFallback(enabled, managedFfmpegOrEmpty());
+    emit backendsChanged();
+}
+
 void AppSession::setDouyinDirectory(const QString &path)
 {
     const QString trimmed = QDir::toNativeSeparators(path.trimmed());
@@ -1824,8 +1822,12 @@ void AppSession::setDtkApiKey(const QString &apiKey)
     const QString trimmed = apiKey.trimmed();
     if (trimmed == m_dtkApiKey)
         return;
+    QSettings settings;
+    if (!writeSecret(settings, QString::fromLatin1(kKeyDtkApiKey), trimmed)) {
+        setSettingsWarning(QStringLiteral("无法安全保存 API key。请检查 Windows 用户设置后重试。"));
+        return;
+    }
     m_dtkApiKey = trimmed;
-    storeValue(QString::fromLatin1(kKeyDtkApiKey), trimmed);
     m_dtkTestKey = QStringLiteral("untested");
     m_dtkTestDetail.clear();
     m_dtkVersion.clear();
@@ -1978,7 +1980,8 @@ void AppSession::stopWeChatProxy()
         return;
 
     m_wechat.stop();
-    setSettingsNotice(QStringLiteral("代理停了，系统代理已经还原成启动之前的样子。"));
+    if (m_wechat.state() == ProxyState::Stopped)
+        setSettingsNotice(QStringLiteral("代理已停止。"));
 }
 
 void AppSession::refreshBackends()
@@ -2014,7 +2017,9 @@ void AppSession::applyYtDlpPaths()
     // 首帧抽帧只认托管 ffmpeg（票 20，ADR-0012），与生效的是哪份 yt-dlp 无关：
     // 托管副本在就用、不在就算没有，不用 PATH 上用户自备的副本。缺失时服务层静默跳过，
     // 供给装好后的下一次 refreshBackends 会把真路径递进去，存量缺图行随之补齐。
-    m_service.setFfmpegPath(managedFfmpegOrEmpty());
+    const QString managed = managedFfmpegOrEmpty();
+    m_service.setFfmpegPath(managed);
+    m_douyinAdapter.setSegmentFallback(m_douyinSegments, managed);
 }
 
 QString AppSession::managedFfmpegOrEmpty() const
@@ -2145,6 +2150,7 @@ void AppSession::applyThemeMode(int mode)
 
 void AppSession::loadPersistedSettings()
 {
+    m_douyinSegments = QSettings().value(QString::fromLatin1(kKeyDouyinSegments), true).toBool();
     m_themeMode = qBound(0, QSettings().value(QString::fromLatin1(kKeyThemeMode), 0).toInt(), 2);
     applyThemeMode(m_themeMode);
 
@@ -2220,7 +2226,13 @@ void AppSession::loadPersistedSettings()
     }
     // 账密原样读（不修剪）：与提交侧同一条理由，真实凭证的首尾空格不被改写。
     m_proxyUser = settings.value(QString::fromLatin1(kKeyProxyUser)).toString();
-    m_proxyPassword = settings.value(QString::fromLatin1(kKeyProxyPassword)).toString();
+    const auto password = readSecret(settings, QString::fromLatin1(kKeyProxyPassword));
+    const auto apiKey = readSecret(settings, QString::fromLatin1(kKeyDtkApiKey));
+    if (!password || !apiKey)
+        setSettingsWarning(QStringLiteral("凭据读取或加密失败。请重新填写代理密码或 dtk API key。"));
+    m_proxyPassword = password.value_or(QString());
+    m_dtkApiKey = apiKey.value_or(QString()).trimmed();
+    m_dtkAdapter.setConfiguration(m_dtkAddress, m_dtkApiKey);
     m_proxyEnabled = settings.value(QString::fromLatin1(kKeyProxyEnabled), false).toBool()
                      && proxyConfigured();
     m_maxConcurrent = qBound(1, settings.value(QString::fromLatin1(kKeyMaxConcurrent), 3).toInt(), 8);
@@ -2358,17 +2370,7 @@ void AppSession::maybeSmartModeDownload()
 
     // backend 传 nullopt：自动入队时还没有行，也就没有「覆盖」可言，由服务层按路由表决定
     //（抖音单条于是落到专用后端上，出处徽章显示 douyin-downloader）。档位取工具条上的当前选择。
-    const QList<DownloadRequest> accepted = m_service.downloadBatch(requests, m_tier, m_format);
-    // 收不下（没有后端接）就什么都不记：行留在原处（窗口或主列表），用户还能手动下。
-    if (accepted.isEmpty())
-        return;
-
-    // 被领走的行移进主列表（票 18）；载体行不记——takeEntries 内部跳过 urlOnly，
-    // 它住在 resolvedEntries 里，run 结束时由服务层的退役信号收走（票 17）。
-    takeEntries(accepted);
-    syncModels();
-    // 界面不为自动下载加任何额外说明：那行直接进排队态，失败走现有失败态（票 16 的 E1）。
-    m_model.markQueuedFor(accepted);
+    m_service.downloadBatch(requests, m_tier, m_format);
 }
 
 void AppSession::syncModels()

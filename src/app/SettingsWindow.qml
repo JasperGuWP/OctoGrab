@@ -212,7 +212,7 @@ Window {
 
             Text {
                 Layout.fillWidth: true
-                text: qsTr("在微信里要先播放、再暂停，按钮才出现。停止代理时系统代理会还原成启动前的样子。")
+                text: qsTr("在微信里播放再暂停即可看到下载按钮。停止时会恢复代理设置，已安装的根证书会保留。")
                 color: Theme.fgMuted
                 font.pixelSize: Theme.fontSizeMeta
                 font.weight: Theme.fontWeightRegular
@@ -661,8 +661,7 @@ Window {
                             }
 
                             HintText {
-                                text: qsTr("账号与密码可留空（无鉴权）。密码与 dtk 的 API key 一样，"
-                                           + "明文保存在本机设置里。")
+                                text: qsTr("账号和密码可留空。Windows 会为当前用户加密保存密码和 dtk API key。")
                             }
 
                             RowLayout {
@@ -877,6 +876,16 @@ Window {
 
                     HintText {
                         text: qsTr("douyin-downloader 由你自备目录，OctoGrab 只检测环境与给指引。")
+                    }
+
+                    Switch {
+                        text: qsTr("单条视频下载失败时尝试分段合并")
+                        checked: settingsWindow.session.douyinSegments
+                        onToggled: settingsWindow.session.setDouyinSegments(checked)
+                    }
+                    HintText {
+                        text: qsTr("仅用于你有权保存的公开视频。使用访客浏览器播放，按网页实际画质合并为 MP4。"
+                                   + "需要 Playwright 和 FFmpeg，请粘贴含作品 ID 的视频链接。")
                     }
 
                     // 状态卡由根上的 Instantiator 重parent 进 column（行 1）。

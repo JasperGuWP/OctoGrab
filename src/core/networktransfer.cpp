@@ -20,7 +20,9 @@ void NetworkTransfer::get(const QUrl &url)
     // GitHub 的 API 要求带 User-Agent，否则一律 403。
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("OctoGrab/0.1"));
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+                         url.host() == QStringLiteral("api.github.com")
+                             ? QNetworkRequest::SameOriginRedirectPolicy
+                             : QNetworkRequest::NoLessSafeRedirectPolicy);
     // 发行资产的下载地址会跳到 CDN，跳转期间也要有进度，不然 37MB 的下载在界面上
     // 会先停一会儿在 0%。
     request.setAttribute(QNetworkRequest::HttpPipeliningAllowedAttribute, false);

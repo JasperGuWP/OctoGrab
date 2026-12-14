@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QDirIterator>
@@ -59,7 +60,7 @@ const ManagedBackend *descriptorFor(BackendId backend)
     return nullptr;
 }
 
-// 上游发行版查询的原生 URL。走不走镜像由调用方决定（ADR-0008）。
+// 校验值来自官方 API，不能让下载镜像同时提供校验值。
 QUrl nativeReleaseUrl(const ManagedBackend &descriptor)
 {
     return QUrl(QStringLiteral("https://api.github.com/repos/%1/releases/latest")
@@ -235,12 +236,18 @@ std::optional<ReleaseAsset> pickReleaseAsset(const QByteArray &releaseJson, Back
             if (!matches(asset.value(QStringLiteral("name")).toString()))
                 continue;
             const QUrl url{asset.value(QStringLiteral("browser_download_url")).toString()};
-            if (!url.isValid())
+            const auto *descriptor = descriptorFor(backend);
+            if (!descriptor || !url.isValid() || url.scheme() != QStringLiteral("https")
+                || url.host() != QStringLiteral("github.com")
+                || !url.path().startsWith(QStringLiteral("/%1/releases/download/")
+                                              .arg(descriptor->repository), Qt::CaseInsensitive)
+                || url.fileName() != asset.value(QStringLiteral("name")).toString())
                 continue;
             return ReleaseAsset{
                 tag,
                 url,
                 static_cast<qint64>(asset.value(QStringLiteral("size")).toDouble()),
+                asset.value(QStringLiteral("digest")).toString(),
             };
         }
     }
@@ -372,8 +379,9 @@ BackendProvisioner::BackendProvisioner(QString backendRoot,
                 return;
             }
             // 预算烧完（瞬时）或一次认输（永久）：换不换链路由纯函数裁决（ADR-0008）。
-            if (shouldSwitchDomain(!job.usingMirror, transientError, job.switchCount)) {
-                switchDomain(index, url);
+            if (url == job.assetUrl
+                && shouldSwitchDomain(!job.usingMirror, transientError, job.switchCount)) {
+                switchDomain(index);
                 return;
             }
             qWarning() << "供给请求失败:" << url.toString() << error;
@@ -523,7 +531,7 @@ void BackendProvisioner::startReleaseQuery(BackendId backend, bool isInstall)
     job.active = true;
     job.isInstall = isInstall;
     job.usingMirror = !m_nativePreferred;
-    job.releaseUrl = linkUrl(job.usingMirror, nativeReleaseUrl(*descriptor));
+    job.releaseUrl = nativeReleaseUrl(*descriptor);
 
     BackendSupply &supply = m_supplies[index];
     supply.state = SupplyState::Checking;
@@ -566,6 +574,10 @@ void BackendProvisioner::applyRelease(BackendId backend, const QByteArray &paylo
         return;
     }
 
+    if (!asset->digest.startsWith(QStringLiteral("sha256:")) || asset->digest.size() != 71) {
+        fail(backend, QStringLiteral("上游未提供有效的 SHA-256 校验值，已停止安装。"));
+        return;
+    }
     startAssetDownload(backend, *asset);
 }
 
@@ -601,6 +613,16 @@ void BackendProvisioner::finishInstall(BackendId backend,
         return;
 
     BackendSupply &supply = m_supplies[index];
+    const QString digest = QStringLiteral("sha256:") + QString::fromLatin1(
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex());
+    if (payload.isEmpty() || digest != asset.digest) {
+        if (m_jobs.at(index).usingMirror) {
+            switchDomain(index);
+            return;
+        }
+        fail(backend, QStringLiteral("安装包 SHA-256 校验失败，已停止安装。请稍后重试。"));
+        return;
+    }
     // 37MB 下到 100% 之后还要解包一会儿，那段时间显示"下载中 100%"像是卡死了。
     supply.state = SupplyState::Installing;
     supply.percent = -1;
@@ -641,7 +663,7 @@ QString BackendProvisioner::managedExecutablePath(BackendId backend) const
 
 // 见头文件声明与 ADR-0008。换域名不等待退避：另一边是全新的一个端点，
 // 没有理由替这一边的间歇故障再站一会儿。下载阶段换域名从 0% 重下（v0.1 无续传）。
-void BackendProvisioner::switchDomain(int index, const QUrl &failedUrl)
+void BackendProvisioner::switchDomain(int index)
 {
     Job &job = m_jobs[index];
     ++job.switchCount;
@@ -649,22 +671,12 @@ void BackendProvisioner::switchDomain(int index, const QUrl &failedUrl)
     job.attempts = 0;
     const QString link = job.usingMirror ? QStringLiteral("镜像") : QStringLiteral("原生");
 
-    if (!job.assetUrl.isEmpty() && failedUrl == job.assetUrl) {
-        job.assetUrl = linkUrl(job.usingMirror, job.asset.downloadUrl);
-        BackendSupply &supply = m_supplies[index];
-        supply.percent = supply.downloadSizeBytes > 0 ? 0 : -1;
-        emit suppliesChanged();
-        qWarning() << "供给换链路，重下资产:" << link << job.assetUrl.toString();
-        m_transfer->get(job.assetUrl);
-        return;
-    }
-
-    // 走到这里必是查发行版那一阶段失败：能进到这个 job 就保证 backend 在托管表里
-    // （startReleaseQuery 建 job 前先查过 descriptor），descriptor 恒非空。
-    const ManagedBackend &descriptor = *descriptorFor(m_supplies.at(index).backend);
-    job.releaseUrl = linkUrl(job.usingMirror, nativeReleaseUrl(descriptor));
-    qWarning() << "供给换链路，重查发行版:" << link << job.releaseUrl.toString();
-    m_transfer->get(job.releaseUrl);
+    job.assetUrl = linkUrl(job.usingMirror, job.asset.downloadUrl);
+    BackendSupply &supply = m_supplies[index];
+    supply.percent = supply.downloadSizeBytes > 0 ? 0 : -1;
+    emit suppliesChanged();
+    qWarning() << "供给换链路，重下资产:" << link << job.assetUrl.toString();
+    m_transfer->get(job.assetUrl);
 }
 
 void BackendProvisioner::fail(BackendId backend, const QString &detail)

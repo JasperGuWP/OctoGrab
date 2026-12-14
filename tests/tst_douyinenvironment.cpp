@@ -76,6 +76,12 @@ class TstDouyinEnvironment : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+        QTemporaryDir probe;
+        QVERIFY2(probe.isValid(), qPrintable(probe.errorString()));
+    }
+
     void parsesDistributionNamesFromRecordedRequirements();
     void requirementsParsingStripsExtrasCommentsAndMarkers();
     void readsUpstreamVersionFromRecordedPyproject();

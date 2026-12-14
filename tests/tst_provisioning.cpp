@@ -1,6 +1,10 @@
 #include <optional>
 
+#include <QCryptographicHash>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFile>
 #include <QFileInfo>
 #include <QSignalSpy>
@@ -26,8 +30,21 @@ QByteArray readFixture(const char *relativePath)
     return file.readAll();
 }
 
-// 按脚本应答的假下载。真实实现走网络，spec 要求测试不联网；同步应答，
-// 于是 install() 返回时整条链已经走完，断言不用等事件循环。
+// 给录制的发行信息补上测试文件的摘要。
+QByteArray fixtureWithDigest(const char *path, const QByteArray &payload)
+{
+    QJsonObject release = QJsonDocument::fromJson(readFixture(path)).object();
+    QJsonArray assets = release["assets"].toArray();
+    const auto digest = QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex();
+    for (auto asset : assets) {
+        QJsonObject item = asset.toObject();
+        item["digest"] = QStringLiteral("sha256:") + QString::fromLatin1(digest);
+        asset = item;
+    }
+    release["assets"] = assets;
+    return QJsonDocument(release).toJson();
+}
+
 class FakeTransfer : public HttpTransfer
 {
     Q_OBJECT
@@ -176,6 +193,7 @@ private slots:
     void rescanReportsInstalledCopy();
     void rescanWithoutExecutableIsNotInstalled();
     void installWritesExecutableAndManifest();
+    void refusesUnverifiedUpdates();
     void installOfArchivedBackendExtractsExecutable();
     void failedTransferLeavesReadableReason();
     void transientTransferFailureIsRetriedAndCanStillSucceed();
@@ -414,6 +432,33 @@ void TstProvisioning::rescanWithoutExecutableIsNotInstalled()
     QVERIFY(provisioner.managedExecutable(BackendId::YtDlp).isEmpty());
 }
 
+void TstProvisioning::refusesUnverifiedUpdates()
+{
+    for (const bool missing : {false, true}) {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        seedInstalled(root.path(), BackendId::YtDlp, QStringLiteral("2026.10.21"));
+        FakeTransfer transfer;
+        const char *fixture = "provisioning/yt-dlp-latest-release.json";
+        transfer.scriptResponse("releases/latest", missing ? readFixture(fixture)
+                                                          : fixtureWithDigest(fixture, "expected"));
+        transfer.scriptResponse("/yt-dlp.exe", "incorrect");
+        FakeProbe probe(false);
+        BackendProvisioner provisioner(root.path(), &transfer, &probe);
+        provisioner.rescan();
+        const QString path = provisioner.managedExecutable(BackendId::YtDlp);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto original = file.readAll();
+        file.close();
+        provisioner.install(BackendId::YtDlp);
+        QCOMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Failed);
+        QCOMPARE(countUrlsContaining(transfer, "/yt-dlp.exe"), missing ? 0 : 2);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), original);
+    }
+}
+
 void TstProvisioning::installWritesExecutableAndManifest()
 {
     QTemporaryDir temporary;
@@ -421,7 +466,8 @@ void TstProvisioning::installWritesExecutableAndManifest()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
 
     BackendProvisioner provisioner(temporary.path(), &transfer);
@@ -453,7 +499,8 @@ void TstProvisioning::installOfArchivedBackendExtractsExecutable()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/wxchannels-latest-release.json"));
+                            fixtureWithDigest("provisioning/wxchannels-latest-release.json",
+                                              readFixture("provisioning/wx-windows-x86_64.zip")));
     transfer.scriptResponse(QStringLiteral("windows_x86_64.zip"),
                             readFixture("provisioning/wx-windows-x86_64.zip"));
 
@@ -493,10 +540,9 @@ void TstProvisioning::failedTransferLeavesReadableReason()
     QCOMPARE(supply.state, SupplyState::Failed);
     QVERIFY(!supply.detail.isEmpty());
     QVERIFY(supply.executablePath.isEmpty());
-    // 查发行版阶段同样换过域名："releases/latest" 规则对 yt-dlp 与链上的 ffmpeg
-    // 两边都命中，各烧完原生 3 次 + 镜像 3 次才落到 Failed。
-    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("yt-dlp/yt-dlp/releases/latest")), 6);
-    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 6);
+    // 不允许镜像同时控制包和校验值。
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("yt-dlp/yt-dlp/releases/latest")), 3);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 0);
     // 失败不许留半个文件：下次 install 要能从干净状态重来。
     QVERIFY(!QFileInfo::exists(managedBackendDirectory(temporary.path(), BackendId::YtDlp)
                                + QStringLiteral("/yt-dlp.exe")));
@@ -511,7 +557,8 @@ void TstProvisioning::transientTransferFailureIsRetriedAndCanStillSucceed()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
 
@@ -535,7 +582,8 @@ void TstProvisioning::bothDomainsExhaustTheirRetriesBeforeFailing()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
 
     BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
@@ -556,7 +604,8 @@ void TstProvisioning::transientExhaustionSwitchesToMirrorAndCanSucceed()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     // 镜像 URL 含整个原生 URL，规则要排在原生资产那条前面才轮得到它。
     transfer.scriptResponse(QStringLiteral("gh-proxy.com"), QByteArray("假的可执行文件字节"));
     transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
@@ -580,7 +629,8 @@ void TstProvisioning::permanentHttpErrorIsNotRetried()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptError(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 404"));
 
     BackendProvisioner provisioner(temporary.path(), &transfer, /*probe=*/nullptr, nullptr,
@@ -601,8 +651,9 @@ void TstProvisioning::mirrorPermanentErrorSwitchesToNative()
     QVERIFY(temporary.isValid());
 
     FakeTransfer transfer;
-    transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://api.github.com"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("https://api.github.com"),
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptError(QStringLiteral("gh-proxy.com"), QStringLiteral("HTTP 403"));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
 
@@ -612,9 +663,7 @@ void TstProvisioning::mirrorPermanentErrorSwitchesToNative()
     provisioner.install(BackendId::YtDlp);
 
     QTRY_COMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
-    // 镜像：yt-dlp 查发行版 1 次 + 资产 403 一次，外加 install(YtDlp) 链上的 ffmpeg
-    // 查发行版 1 次（也走镜像）；原生：yt-dlp 资产 1 次成功。403 是永久错误，不重试。
-    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 3);
+    QCOMPARE(countUrlsContaining(transfer, QStringLiteral("gh-proxy.com")), 1);
     QCOMPARE(countUrlsContaining(transfer, QStringLiteral("/yt-dlp.exe")), 2);
 }
 
@@ -628,7 +677,8 @@ void TstProvisioning::mirrorPermanentErrorAfterSwitchStillReturnsToNative()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptError(QStringLiteral("gh-proxy.com"), QStringLiteral("HTTP 403"));
     transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
     transfer.scriptErrorOnce(QStringLiteral("/yt-dlp.exe"), QStringLiteral("HTTP 504"));
@@ -704,7 +754,8 @@ void TstProvisioning::probeReachableKeepsSuppliesOnNativeUrls()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
     FakeProbe probe(/*immediate=*/true);
 
@@ -718,7 +769,7 @@ void TstProvisioning::probeReachableKeepsSuppliesOnNativeUrls()
                  qPrintable(url.toString()));
 }
 
-// 探测不通 → 查发行版与下载资产都打镜像前缀 URL；清单里的 sourceUrl 仍记原生上游
+// 探测不通时仅下载资产走镜像，发行版查询和清单保持原生 URL。
 // （出处记的是"从哪个上游装的"，不是"走的哪条链路"）。
 void TstProvisioning::probeUnreachablePrefersMirrorUrls()
 {
@@ -726,8 +777,9 @@ void TstProvisioning::probeUnreachablePrefersMirrorUrls()
     QVERIFY(temporary.isValid());
 
     FakeTransfer transfer;
-    transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://api.github.com"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+    transfer.scriptResponse(QStringLiteral("https://api.github.com"),
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptResponse(QStringLiteral("gh-proxy.com/https://github.com"),
                             QByteArray("假的可执行文件字节"));
     FakeProbe probe(/*immediate=*/false);
@@ -737,9 +789,12 @@ void TstProvisioning::probeUnreachablePrefersMirrorUrls()
 
     QCOMPARE(provisioner.supply(BackendId::YtDlp).state, SupplyState::Ready);
     QVERIFY(!transfer.requestedUrls().isEmpty());
-    for (const QUrl &url : transfer.requestedUrls())
-        QVERIFY2(url.toString().startsWith(QStringLiteral("https://gh-proxy.com/")),
-                 qPrintable(url.toString()));
+    for (const QUrl &url : transfer.requestedUrls()) {
+        if (url.path().endsWith(QStringLiteral("/releases/latest")))
+            QCOMPARE(url.host(), QStringLiteral("api.github.com"));
+        else
+            QCOMPARE(url.host(), QStringLiteral("gh-proxy.com"));
+    }
 
     const auto manifest =
         readInstallManifest(managedBackendDirectory(temporary.path(), BackendId::YtDlp));
@@ -765,12 +820,15 @@ void TstProvisioning::requestsHoldUntilProbeResolves()
 
     probe.resolve(/*nativeReachable=*/false);
 
-    // 三个托管后端的发行版查询一起落地，全走镜像。应答没备好不要紧：
+    // 三个托管后端的发行版查询一起落地，全走官方 API。应答没备好不要紧：
     // 这里断言的是"发了哪些 URL"，重试的定时器随测试对象析构，不会漏进别的用例。
     QCOMPARE(transfer.requestedUrls().size(), 3);
-    for (const QUrl &url : transfer.requestedUrls())
-        QVERIFY2(url.toString().startsWith(QStringLiteral("https://gh-proxy.com/")),
-                 qPrintable(url.toString()));
+    for (const QUrl &url : transfer.requestedUrls()) {
+        if (url.path().endsWith(QStringLiteral("/releases/latest")))
+            QCOMPARE(url.host(), QStringLiteral("api.github.com"));
+        else
+            QCOMPARE(url.host(), QStringLiteral("gh-proxy.com"));
+    }
 }
 
 // 赛跑的合并规则（ADR-0008 门控）：探测窗口里 checkForUpdates 先压进来，
@@ -783,7 +841,8 @@ void TstProvisioning::pendingStartsMergeAndInstallWinsTheRace()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), QByteArray("假的可执行文件字节"));
     FakeProbe probe; // 悬着不出答案
 
@@ -811,9 +870,11 @@ void TstProvisioning::checkForUpdatesFlagsOnlyNewerRelease()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("yt-dlp/yt-dlp/releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              QByteArray("假的可执行文件字节")));
     transfer.scriptResponse(QStringLiteral("wx_channels_download/releases/latest"),
-                            readFixture("provisioning/wxchannels-latest-release.json"));
+                            fixtureWithDigest("provisioning/wxchannels-latest-release.json",
+                                              readFixture("provisioning/wx-windows-x86_64.zip")));
 
     BackendProvisioner provisioner(temporary.path(), &transfer);
     provisioner.rescan();
@@ -838,7 +899,8 @@ void TstProvisioning::installMissingSkipsBackendsThatAlreadyHaveACopy()
 
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/wxchannels-latest-release.json"));
+                            fixtureWithDigest("provisioning/wxchannels-latest-release.json",
+                                              readFixture("provisioning/wx-windows-x86_64.zip")));
     transfer.scriptResponse(QStringLiteral("windows_x86_64.zip"),
                             readFixture("provisioning/wx-windows-x86_64.zip"));
 
@@ -864,7 +926,8 @@ void TstProvisioning::downloadProgressReachesSupplyAsPercent()
     const QByteArray payload(1000, 'x');
     FakeTransfer transfer;
     transfer.scriptResponse(QStringLiteral("releases/latest"),
-                            readFixture("provisioning/yt-dlp-latest-release.json"));
+                            fixtureWithDigest("provisioning/yt-dlp-latest-release.json",
+                                              payload));
     transfer.scriptResponse(QStringLiteral("/yt-dlp.exe"), payload, /*progressSteps=*/4);
 
     BackendProvisioner provisioner(temporary.path(), &transfer);

@@ -596,6 +596,12 @@ class TstApplicationService : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase()
+    {
+        QTemporaryDir probe;
+        QVERIFY2(probe.isValid(), qPrintable(probe.errorString()));
+    }
+
     void resolvedEntryIsIngestedIntoLibraryWithProvenance();
     void urlNoAdapterAcceptsIsRejected();
     void ingestedFileFollowsUnifiedNamingTemplate();
@@ -603,6 +609,9 @@ private slots:
     void charactersWindowsRejectsAreSanitized();
     void longFieldsAreTruncatedWithinTheBaseNameBudget();
     void secondVersionOfSameContentGetsItsOwnName();
+    void duplicateAttemptsAreRejectedUntilCompletion();
+    void carrierRetiresAfterNewResolve();
+    void failedSidecarCommitKeepsMedia();
     void sidecarSitsBesideMediaFileWithSameStem();
     void sidecarOmitsFieldsTheBackendDidNotReport();
     void resolvingStateSpansTheRequest();
@@ -1607,9 +1616,14 @@ void TstApplicationService::aRunWhoseProductsCannotIngestKeepsTheCarrierRow()
     douyin.scriptProducts({douyinProduct(QStringLiteral("7400000000000000001"),
                                          QStringLiteral("第一条作品"))});
 
+    QSignalSpy failed(&service, &ApplicationService::downloadFailed);
+    QSignalSpy notice(&service, &ApplicationService::ingestFailed);
     QVERIFY(service.resolveUrl(kDouyinUrl));
     QVERIFY(service.download(service.resolvedEntries().first().entry, TierSelection{}));
 
+    QCOMPARE(failed.size(), 1);
+    QCOMPARE(failed.first().first().value<DownloadFailure>().contentId, carrier.contentId);
+    QCOMPARE(notice.size(), 1);
     QCOMPARE(service.library().entries().size(), 0);
     QCOMPARE(service.resolvedEntries().size(), qsizetype{1});
     QCOMPARE(service.resolvedEntries().first().entry.contentId, carrier.contentId);
@@ -3051,6 +3065,7 @@ void TstApplicationService::carrierRowRetiresOnlyAfterConversion()
     const FormatSelection format{ContainerFormat::Mp4, VideoCodec::Source};
     QVERIFY(seam.service.download(seam.service.resolvedEntries().first().entry, {}, std::nullopt, format));
     QCOMPARE(seam.transcoder.jobs.size(), qsizetype{1});
+    QVERIFY(!seam.service.download(candidate(), {}));
     QCOMPARE(retired.size(), 0);
     QCOMPARE(seam.service.resolvedEntries().size(), qsizetype{1});
 
@@ -4296,6 +4311,72 @@ void TstApplicationService::pausedAttemptSurvivesANewResolveBatch()
     QVERIFY(seam.service.resumeDownload(kPlatform, kContentId));
     seam.adapter.completeNextDownload();
     QVERIFY(seam.service.library().contains(kPlatform, kContentId));
+}
+
+void TstApplicationService::duplicateAttemptsAreRejectedUntilCompletion()
+{
+    MainSeam seam;
+    seam.adapter.scriptPauseSupport(true);
+    seam.adapter.holdDownload(true);
+    seam.service.setMaxConcurrentDownloads(1);
+    const auto first = candidate();
+    const auto second = candidate(kTitle, kAuthor, QStringLiteral("second"));
+    seam.adapter.scriptResolution({first});
+    const auto batch = requestsFor({first, first, second});
+    QCOMPARE(seam.service.downloadBatch(batch, {}).size(), 2);
+    QVERIFY(seam.service.resolveUrl(kYouTubeUrl));
+    QVERIFY(seam.service.downloadBatch(smartModeRequests(seam.service.resolvedEntries()), {}).isEmpty());
+    QVERIFY(!seam.service.download(second, {}));
+    QCOMPARE(seam.adapter.startedDownloads(), 1);
+    QVERIFY(seam.service.pauseDownload(first.platform, first.contentId));
+    QVERIFY(!seam.service.download(first, {}));
+    QVERIFY(seam.service.cancelDownload(first.platform, first.contentId));
+    QVERIFY(seam.service.download(first, {}));
+    seam.adapter.completeNextDownload();
+    seam.adapter.completeNextDownload();
+    QVERIFY(seam.service.download(first, {}));
+}
+
+void TstApplicationService::carrierRetiresAfterNewResolve()
+{
+    DouyinSeam seam;
+    const auto carrier = douyin::urlOnlyEntry(kDouyinUrl);
+    seam.specialized.scriptResolution({carrier});
+    seam.specialized.scriptProducts({douyinProduct("7400000000000000001", "product")});
+    seam.specialized.holdDownload(true);
+    QVERIFY(seam.service.resolveUrl(kDouyinUrl));
+    QVERIFY(seam.service.download(carrier, {}));
+    const QUrl next("https://www.douyin.com/user/another");
+    const auto other = douyin::urlOnlyEntry(next);
+    seam.specialized.scriptResolution({other});
+    QVERIFY(seam.service.resolveUrl(next));
+    QSignalSpy retired(&seam.service, &ApplicationService::resolvedEntryRetired);
+    seam.specialized.completeNextDownload();
+    QCOMPARE(retired.size(), 1);
+    QCOMPARE(retired.first().at(1).toString(), carrier.contentId);
+    QCOMPARE(seam.service.resolvedEntries().size(), 1);
+    QCOMPARE(seam.service.resolvedEntries().first().entry.contentId, other.contentId);
+    QCOMPARE(seam.service.library().entries().size(), 1);
+}
+
+void TstApplicationService::failedSidecarCommitKeepsMedia()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    MediaLibrary library(root.filePath("library"));
+    QFile media(root.filePath("clip.a"));
+    QVERIFY(media.open(QIODevice::WriteOnly));
+    media.write("original");
+    media.close();
+    // Windows 单个文件名上限 255。主名 252，.a 可落盘，.json 无法提交。
+    auto item = candidate();
+    item.platform = "x";
+    item.contentId = QString(245, u'a');
+    QVERIFY(!library.ingest(item, media.fileName(), {BackendId::YtDlp}));
+    QVERIFY(media.open(QIODevice::ReadOnly));
+    QCOMPARE(media.readAll(), QByteArray("original"));
+    QVERIFY(library.entries().isEmpty());
+    QVERIFY(QDir(library.directory()).entryList(QDir::Files).isEmpty());
 }
 
 QTEST_GUILESS_MAIN(TstApplicationService)

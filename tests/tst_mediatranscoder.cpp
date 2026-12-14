@@ -584,7 +584,7 @@ void TstMediaTranscoder::subtitleTagsOffsetBySourceSubtitleTracks()
 
     const QStringList trans = MediaTranscoder::transcodeArguments(
         QStringLiteral("in.mp4"), QStringLiteral("out.mp4"), VideoCodec::H264, true, srts, 1);
-    QVERIFY(trans.contains(QStringLiteral("0:s?")), "源字幕轨显式保留");
+    QVERIFY2(trans.contains(QStringLiteral("0:s?")), "源字幕轨显式保留");
     QCOMPARE(trans.at(trans.indexOf(QStringLiteral("-metadata:s:s:1")) + 1),
              QStringLiteral("language=eng"));
 }
